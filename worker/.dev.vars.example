@@ -1,7 +1,9 @@
 # Copy to .dev.vars for local `npx wrangler dev` (never commit .dev.vars)
 RUNNER_TOKEN=local-dev-runner-token-change-me
 ACCESS_RUNNER_CLIENT_ID=
+# Microsoft Entra ID secret (also set MICROSOFT_TENANT_ID and MICROSOFT_CLIENT_ID in wrangler.jsonc)
+MICROSOFT_CLIENT_SECRET=
 APP_PASSCODE=dev-passcode-change-me
 SESSION_SECRET=dev-session-secret-change-me-at-least-32-chars
-# Optional localhost-only dev auto-login when APP_PASSCODE is unused
+# Optional localhost-only dev auto-login when APP_PASSCODE and Microsoft Auth are unused
 LOCAL_DEV_EMAIL=

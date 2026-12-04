@@ -123,9 +123,18 @@ function buildRows(
   });
 }
 
+function siteControlFor(allowedSites: readonly string[] | null): HTMLElement {
+  if (allowedSites !== null) {
+    const opts = allowedSites.length > 0 ? allowedSites.map((s) => [s, s] as const) : ([["", "No site assigned"]] as const);
+    return sel({ name: "site_name", required: "" }, opts, "");
+  }
+  return el("input", { name: "site_name", type: "text", required: "", autocomplete: "off" });
+}
+
 function issueFormBlock(
   asOn: string,
   actions: SiteIssuesActions,
+  allowedSites: readonly string[] | null,
 ): { readonly node: HTMLElement; readonly prefillUpdate: (row: SiteIssueRow) => void } {
   const message = messageLine();
   const title = el("h3", {}, ["Log or update site issue"]);
@@ -140,7 +149,7 @@ function issueFormBlock(
 
   const form = el("form", { class: "priority-form entry-form", "data-form": "site-issues" }, [
     title,
-    field("Site", el("input", { name: "site_name", type: "text", required: "", autocomplete: "off" })),
+    field("Site", siteControlFor(allowedSites)),
     field("Issue", el("input", { name: "issue", type: "text", required: "", autocomplete: "off" })),
     field("Criticality", critSelect),
     field("Timeline (target date)", el("input", { name: "timeline", type: "date" })),
@@ -270,11 +279,17 @@ export function siteIssuesCard(
   list: SiteIssueList,
   canEnter: boolean,
   actions: SiteIssuesActions,
+  allowedSites: readonly string[] | null = null,
 ): HTMLElement {
-  const sites = [...new Set(list.rows.map((r) => r.site_name))].sort();
+  const sites =
+    allowedSites !== null ? [...allowedSites] : [...new Set(list.rows.map((r) => r.site_name))].sort();
+  const filterOpts: readonly (readonly [string, string])[] =
+    allowedSites !== null && sites.length === 1
+      ? [[sites[0] ?? "", sites[0] ?? ""]]
+      : [["", "All assigned sites"], ...sites.map((s) => [s, s] as const)];
   const filterSelect = sel(
     { name: "site_filter", "aria-label": "Filter issues by site" },
-    [["", "All sites"], ...sites.map((s) => [s, s] as const)],
+    filterOpts,
   );
   const exporter = actions.exportXlsx ?? exportWorkbookXlsx;
   const exportBtn = btn("btn", ["Export Excel (.xlsx)"], () => {
@@ -282,7 +297,7 @@ export function siteIssuesCard(
   });
   const toolbar = el("div", { class: "form-toolbar" }, [field("Site filter", filterSelect), exportBtn]);
   const tableHost = el("div", {});
-  const editor = canEnter ? issueFormBlock(list.as_on, actions) : null;
+  const editor = canEnter ? issueFormBlock(list.as_on, actions, allowedSites) : null;
   const actionMsg = messageLine();
   const handleResolve = makeResolveHandler(actions, actionMsg);
   const redraw = (selectedSite: string): void =>

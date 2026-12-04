@@ -122,14 +122,24 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(sheet.styledRows?.[3]).toContainEqual({ v: "CEOs", s: "vHdr" });
   });
 
-  it("renders Sign-In when unauthenticated, signs in as admin with Team Access panel, and enforces viewer read-only", async () => {
-    let signedInRole: "admin" | "viewer" | null = null;
+  it("renders Sign-In (passcode & Microsoft SSO), locks site dropdown for assigned editors, and shows Team Access", async () => {
+    let signedInRole: "admin" | "editor" | "viewer" | null = null;
+    const savedMembers: unknown[] = [];
     const api = createSiteIssuesApi(async (url, init) => {
+      if (url === "/api/v2/auth/config") {
+        return new Response(JSON.stringify({ microsoft_enabled: false, passcode_enabled: true, access_enabled: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
       if (url === "/api/v2/auth/login" && init?.method === "POST") {
         const parsed = JSON.parse(String(init.body)) as { email: string };
         signedInRole = parsed.email.startsWith("viewer") ? "viewer" : "admin";
         return new Response(
-          JSON.stringify({ authenticated: true, member: { email: parsed.email, name: "User One", role: signedInRole } }),
+          JSON.stringify({
+            authenticated: true,
+            member: { email: parsed.email, name: "User One", role: signedInRole, allowed_sites: null },
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
@@ -138,15 +148,30 @@ describe("standalone mobile daily site escalation issues UI", () => {
           return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
         }
         return new Response(
-          JSON.stringify({ authenticated: true, member: { email: "admin@variqo.in", name: "User One", role: signedInRole } }),
+          JSON.stringify({
+            authenticated: true,
+            member: {
+              email: "user@variqo.in",
+              name: "User One",
+              role: signedInRole,
+              allowed_sites: signedInRole === "admin" ? null : ["Jaipur Corridor"],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "/api/v2/admin/members" && init?.method === "POST") {
+        savedMembers.push(JSON.parse(String(init.body)));
+        return new Response(
+          JSON.stringify({ authenticated: true, member: { email: "new@variqo.in", name: "New Lead", role: "editor", allowed_sites: ["SLB"] } }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
       if (url === "/api/v2/admin/members") {
-        return new Response(JSON.stringify({ rows: [{ email: "admin@variqo.in", name: "User One", role: "admin" }] }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify({ rows: [{ email: "admin@variqo.in", name: "User One", role: "admin", allowed_sites: ["LBG", "SLB"] }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
       }
       if (init?.method === "POST") {
         return new Response(JSON.stringify({ status: "saved", entry: ROW_1 }), {
@@ -171,13 +196,38 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(root.querySelector("h1")?.textContent).toBe("Variqo Site Escalation Tracker");
     expect(root.querySelectorAll("tbody tr").length).toBe(3); // 2 issues + 1 admin member
     expect(root.querySelector('[data-card="admin-members"]')).not.toBeNull();
+    expect(root.querySelector('input[name="site_name"]')).not.toBeNull(); // admin gets free text site input
 
-    signedInRole = "viewer";
+    // Assigned site editor gets locked <select name="site_name"> with ONLY their site
+    signedInRole = "editor";
+    await mountSiteIssuesApp(root, api);
+    const siteSel = root.querySelector('select[name="site_name"]') as HTMLSelectElement;
+    expect(siteSel).not.toBeNull();
+    expect(Array.from(siteSel.options).map((o) => o.value)).toEqual(["Jaipur Corridor"]);
+
+    // Microsoft SSO mode hides passcode form and shows Sign in with Microsoft button
+    const msApi = createSiteIssuesApi(async (url) => {
+      if (url === "/api/v2/auth/config") {
+        return new Response(JSON.stringify({ microsoft_enabled: true, passcode_enabled: false, access_enabled: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
+    });
+    await mountSiteIssuesApp(root, msApi);
+    expect(root.querySelector('a[data-action="ms-login"]')?.getAttribute("href")).toBe("/api/v2/auth/microsoft/start");
+    expect(root.querySelector('form[data-form="login"]')).toBeNull();
+
     let accessLogoutCalled = 0;
     const accessApi = createSiteIssuesApi(async (url) => {
       if (url === "/api/v2/auth/me") {
         return new Response(
-          JSON.stringify({ authenticated: true, auth_mode: "access", member: { email: "v@variqo.in", name: "Viewer", role: "viewer" } }),
+          JSON.stringify({
+            authenticated: true,
+            auth_mode: "access",
+            member: { email: "v@variqo.in", name: "Viewer", role: "viewer", allowed_sites: ["Site Alpha"] },
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }

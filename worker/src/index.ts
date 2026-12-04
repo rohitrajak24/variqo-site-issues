@@ -1,38 +1,79 @@
 // Standalone Cloudflare Worker entrypoint for Variqo Daily Site Escalation Issues.
 import {
-  AccessKeyRing,
+  JwksKeyRing,
   authenticatePerson,
   authenticateRunner,
   clearSessionCookieHeader,
+  isMicrosoftAuthEnabled,
   loginWithPasscode,
   type KeyFetcher,
   type WorkerEnv,
 } from "./auth";
 import { errorResponse, HttpError, jsonResponse } from "./http";
 import { listActiveMembers, saveMember } from "./members";
-import { listSiteIssues, saveSiteIssue } from "./site-issues";
+import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
+import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue } from "./site-issues";
 
 export interface AppDeps {
   readonly now?: () => Date;
   readonly keyFetcher?: KeyFetcher;
 }
 
-const keyRings = new Map<string, AccessKeyRing>();
+const keyRings = new Map<string, JwksKeyRing>();
 
-function keyRingFor(teamDomain: string, fetcher: KeyFetcher): AccessKeyRing {
+function keyRingFor(teamDomain: string, fetcher: KeyFetcher): JwksKeyRing {
   let ring = keyRings.get(teamDomain);
   if (ring === undefined) {
-    ring = new AccessKeyRing(fetcher, teamDomain);
+    ring = new JwksKeyRing(fetcher, `${teamDomain}/cdn-cgi/access/certs`);
     keyRings.set(teamDomain, ring);
   }
   return ring;
 }
 
-async function routeAuth(request: Request, env: WorkerEnv, now: Date, requestId: string): Promise<Response | null> {
+function authFlags(env: WorkerEnv): {
+  readonly microsoft_enabled: boolean;
+  readonly passcode_enabled: boolean;
+  readonly access_enabled: boolean;
+} {
+  const accessEnabled = (env.ACCESS_TEAM_DOMAIN ?? "") !== "" && (env.ACCESS_AUD ?? "") !== "";
+  const msEnabled = isMicrosoftAuthEnabled(env);
+  const passEnabled = !msEnabled && !accessEnabled && (env.APP_PASSCODE ?? "") !== "" && (env.SESSION_SECRET ?? "") !== "";
+  return { microsoft_enabled: msEnabled, passcode_enabled: passEnabled, access_enabled: accessEnabled };
+}
+
+async function routeAuth(
+  request: Request,
+  env: WorkerEnv,
+  now: Date,
+  fetcher: KeyFetcher,
+  requestId: string,
+): Promise<Response | null> {
   const url = new URL(request.url);
+  if (url.pathname === "/api/v2/auth/config" && request.method === "GET") {
+    return jsonResponse(200, authFlags(env), requestId);
+  }
+  if (url.pathname === "/api/v2/auth/microsoft/start" && request.method === "GET") {
+    return startMicrosoftLogin(request, env, now);
+  }
+  if (url.pathname === "/api/v2/auth/microsoft/callback" && request.method === "GET") {
+    return handleMicrosoftCallback(request, env, now, fetcher);
+  }
   if (url.pathname === "/api/v2/auth/login" && request.method === "POST") {
     const res = await loginWithPasscode(request, env, await request.text(), now);
-    const out = jsonResponse(200, { authenticated: true, member: res.member }, requestId);
+    const out = jsonResponse(
+      200,
+      {
+        authenticated: true,
+        auth_mode: "passcode",
+        member: {
+          email: res.member.email,
+          name: res.member.name,
+          role: res.member.role,
+          allowed_sites: res.member.role === "admin" ? null : res.member.allowedSites,
+        },
+      },
+      requestId,
+    );
     out.headers.set("set-cookie", res.setCookie);
     return out;
   }
@@ -42,6 +83,22 @@ async function routeAuth(request: Request, env: WorkerEnv, now: Date, requestId:
     return out;
   }
   return null;
+}
+
+async function routeAdminMembers(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  requestId: string,
+): Promise<Response> {
+  if (request.method === "GET") {
+    return jsonResponse(200, await listActiveMembers(env.DB_ISSUES, member), requestId);
+  }
+  if (request.method === "POST") {
+    return jsonResponse(200, await saveMember(env.DB_ISSUES, member, await request.text(), now), requestId);
+  }
+  throw new HttpError(405, "method_not_allowed");
 }
 
 async function routePersonEndpoints(
@@ -54,24 +111,32 @@ async function routePersonEndpoints(
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/api/v2/auth/me" && request.method === "GET") {
-    const authMode = teamDomain !== "" && (env.ACCESS_AUD ?? "") !== "" ? "access" : "passcode";
-    return jsonResponse(200, { authenticated: true, auth_mode: authMode, member }, requestId);
+    const accessEnabled = teamDomain !== "" && (env.ACCESS_AUD ?? "") !== "";
+    const authMode = accessEnabled ? "access" : isMicrosoftAuthEnabled(env) ? "microsoft" : "passcode";
+    return jsonResponse(
+      200,
+      {
+        authenticated: true,
+        auth_mode: authMode,
+        member: {
+          email: member.email,
+          name: member.name,
+          role: member.role,
+          allowed_sites: member.role === "admin" ? null : member.allowedSites,
+        },
+      },
+      requestId,
+    );
   }
   if (url.pathname === "/api/v2/admin/members") {
-    if (request.method === "GET") {
-      return jsonResponse(200, await listActiveMembers(env.DB_ISSUES, member), requestId);
-    }
-    if (request.method === "POST") {
-      return jsonResponse(200, await saveMember(env.DB_ISSUES, member, await request.text(), now), requestId);
-    }
-    throw new HttpError(405, "method_not_allowed");
+    return routeAdminMembers(request, env, member, now, requestId);
   }
   if (url.pathname === "/api/v2/forms/site_issues") {
     if (request.method === "GET") {
       const rawSite = url.searchParams.get("site");
       const siteFilter = rawSite !== null && rawSite.trim() !== "" ? rawSite.trim() : null;
       const includeResolved = url.searchParams.get("include_resolved") === "1";
-      return jsonResponse(200, await listSiteIssues(env.DB_ISSUES, siteFilter, includeResolved, now), requestId);
+      return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now), requestId);
     }
     if (request.method === "POST") {
       return jsonResponse(200, await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
@@ -85,12 +150,13 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
   const url = new URL(request.url);
   const nowFn = deps.now ?? (() => new Date());
   const now = nowFn();
+  const fetcher = deps.keyFetcher ?? ((targetUrl: string, init?: RequestInit) => fetch(targetUrl, init));
 
   if (request.method === "GET" && url.pathname === "/api/v2/health") {
     const check = await env.DB_ISSUES.prepare("SELECT 1 AS ok").first<{ ok: number }>();
     return jsonResponse(200, { status: "ok", db: check?.ok === 1 ? "ready" : "error" }, requestId);
   }
-  const authRes = await routeAuth(request, env, now, requestId);
+  const authRes = await routeAuth(request, env, now, fetcher, requestId);
   if (authRes !== null) {
     return authRes;
   }
@@ -100,7 +166,6 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
     return jsonResponse(200, { as_on: data.as_on, rows: data.rows }, requestId);
   }
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
-  const fetcher = deps.keyFetcher ?? ((targetUrl: string) => fetch(targetUrl));
   const member = await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
   return routePersonEndpoints(request, env, member, teamDomain, now, requestId);
 }

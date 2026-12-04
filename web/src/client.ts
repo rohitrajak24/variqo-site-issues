@@ -5,13 +5,19 @@ import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type Site
 
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 export type MemberRole = "admin" | "editor" | "viewer";
+export type AuthMode = "access" | "microsoft" | "passcode";
 
-export type AuthMode = "access" | "passcode";
+export interface AuthConfig {
+  readonly microsoft_enabled: boolean;
+  readonly passcode_enabled: boolean;
+  readonly access_enabled: boolean;
+}
 
 export interface MemberInfo {
   readonly email: string;
   readonly name: string;
   readonly role: MemberRole;
+  readonly allowedSites: readonly string[] | null;
   readonly authMode?: AuthMode;
 }
 
@@ -20,9 +26,11 @@ export interface MemberInput {
   readonly name: string;
   readonly role: MemberRole;
   readonly active?: 0 | 1;
+  readonly allowed_sites?: readonly string[];
 }
 
 export interface SiteIssuesApi {
+  readonly authConfig: () => Promise<AuthConfig>;
   readonly me: () => Promise<MemberInfo>;
   readonly login: (email: string, passcode: string) => Promise<MemberInfo>;
   readonly logout: () => Promise<void>;
@@ -32,25 +40,54 @@ export interface SiteIssuesApi {
   readonly saveMember: (input: MemberInput) => Promise<MemberInfo>;
 }
 
+function parseSitesField(raw: unknown): readonly string[] | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((s): s is string => typeof s === "string" && s.trim() !== "");
+}
+
 function parseMember(raw: unknown): MemberInfo {
   const row = record(raw, "member");
   const roleRaw = text(row, "role", "member");
   const role: MemberRole = roleRaw === "admin" || roleRaw === "editor" || roleRaw === "viewer" ? roleRaw : "viewer";
-  return { email: text(row, "email", "member"), name: text(row, "name", "member"), role };
+  return {
+    email: text(row, "email", "member"),
+    name: text(row, "name", "member"),
+    role,
+    allowedSites: parseSitesField(row["allowed_sites"]),
+  };
 }
 
 function parseAuthMember(body: unknown): MemberInfo {
   const root = record(body, "auth");
   const modeRaw = optText(root, "auth_mode", "auth");
-  const authMode: AuthMode = modeRaw === "access" ? "access" : "passcode";
+  const authMode: AuthMode = modeRaw === "access" ? "access" : modeRaw === "microsoft" ? "microsoft" : "passcode";
   return { ...parseMember(root["member"]), authMode };
+}
+
+function parseAuthConfig(body: unknown): AuthConfig {
+  const root = record(body, "auth_config");
+  return {
+    microsoft_enabled: root["microsoft_enabled"] === true,
+    passcode_enabled: root["passcode_enabled"] !== false,
+    access_enabled: root["access_enabled"] === true,
+  };
 }
 
 function parseMembersList(body: unknown): readonly MemberInfo[] {
   const root = record(body, "members");
   return list(root, "rows", "members").map((r) => {
     const obj = record(r, "member");
-    return parseMember({ email: text(obj, "email", "m"), name: text(obj, "name", "m"), role: optText(obj, "role", "m") ?? "viewer" });
+    return parseMember({
+      email: text(obj, "email", "m"),
+      name: text(obj, "name", "m"),
+      role: optText(obj, "role", "m") ?? "viewer",
+      allowed_sites: obj["allowed_sites"] ?? [],
+    });
   });
 }
 
@@ -87,6 +124,7 @@ async function callApi<T>(
 
 export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, init)): SiteIssuesApi {
   return {
+    authConfig: () => callApi(fetcher, "/auth/config", "GET", parseAuthConfig),
     me: () => callApi(fetcher, "/auth/me", "GET", parseAuthMember),
     login: (email: string, passcode: string) =>
       callApi(fetcher, "/auth/login", "POST", parseAuthMember, { email, passcode }),

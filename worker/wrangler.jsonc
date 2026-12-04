@@ -31,6 +31,8 @@
   ],
   "vars": {
     "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_AUD": "",
+    "MICROSOFT_TENANT_ID": "",
+    "MICROSOFT_CLIENT_ID": ""
   }
 }

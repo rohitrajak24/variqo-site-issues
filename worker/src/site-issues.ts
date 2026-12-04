@@ -194,6 +194,11 @@ function newEntryId(prefix: string, now: Date): string {
   return `${prefix}${stamp}${suffix}`;
 }
 
+function findAssignedSite(allowedSites: readonly string[], requested: string): string | null {
+  const key = requested.trim().toLowerCase();
+  return allowedSites.find((s) => s.trim().toLowerCase() === key) ?? null;
+}
+
 export async function listSiteIssues(
   db: D1Database,
   siteFilter: string | null,
@@ -214,17 +219,55 @@ export async function listSiteIssues(
       throw new HttpError(500, "too_many_rows", "site_issue_updates exceeds page limit");
     }
     for (const row of result.results) {
-      collected.push({
-        ...row,
-        aging_days: agingDays(row.opened_on, asOn),
-      });
+      collected.push({ ...row, aging_days: agingDays(row.opened_on, asOn) });
     }
   }
   return { as_on: asOn, site_filter: siteFilter, rows: sortSiteIssues(collected) };
 }
 
+export async function listSiteIssuesForMember(
+  db: D1Database,
+  member: TeamMember,
+  siteFilter: string | null,
+  includeResolved: boolean,
+  now: Date,
+): Promise<{
+  readonly as_on: string;
+  readonly site_filter: string | null;
+  readonly allowed_sites: readonly string[] | null;
+  readonly rows: SiteIssueRow[];
+}> {
+  const asOn = istToday(now);
+  if (member.role === "admin") {
+    const res = await listSiteIssues(db, siteFilter, includeResolved, now);
+    return { ...res, allowed_sites: null };
+  }
+  let targetSites: readonly string[];
+  let canonicalFilter: string | null = null;
+  if (siteFilter !== null) {
+    const matched = findAssignedSite(member.allowedSites, siteFilter);
+    if (matched === null) {
+      throw new HttpError(403, "forbidden", `You are only authorized for your assigned site(s), not '${siteFilter}'`);
+    }
+    targetSites = [matched];
+    canonicalFilter = matched;
+  } else {
+    targetSites = member.allowedSites;
+  }
+  if (targetSites.length === 0) {
+    return { as_on: asOn, site_filter: canonicalFilter, allowed_sites: [], rows: [] };
+  }
+  const merged: SiteIssueRow[] = [];
+  for (const site of targetSites) {
+    const part = await listSiteIssues(db, site, includeResolved, now);
+    merged.push(...part.rows);
+  }
+  return { as_on: asOn, site_filter: canonicalFilter, allowed_sites: member.allowedSites, rows: sortSiteIssues(merged) };
+}
+
 async function resolveIssueMeta(
   db: D1Database,
+  member: TeamMember,
   entry: SiteIssueEntryInput,
   now: Date,
 ): Promise<{ readonly issueKey: string; readonly openedOn: string }> {
@@ -238,10 +281,27 @@ async function resolveIssueMeta(
   if (prev === null) {
     throw new HttpError(404, "entry_not_found");
   }
+  if (member.role !== "admin" && findAssignedSite(member.allowedSites, prev.site_name) === null) {
+    throw new HttpError(403, "forbidden", "Cannot update or resolve another site's issue");
+  }
   if (prev.replaced_by !== null) {
     throw new HttpError(409, "not_current", "the issue was already updated; reload and try again");
   }
   return { issueKey: prev.issue_key, openedOn: prev.opened_on };
+}
+
+function assertWriteSite(member: TeamMember, siteName: string): string {
+  if (member.role !== "admin" && member.role !== "editor") {
+    throw new HttpError(403, "forbidden", "editor or admin role required to submit site issues");
+  }
+  if (member.role === "admin") {
+    return siteName;
+  }
+  const matched = findAssignedSite(member.allowedSites, siteName);
+  if (matched === null) {
+    throw new HttpError(403, "forbidden", `You can only submit issues for your assigned site(s), not '${siteName}'`);
+  }
+  return matched;
 }
 
 export async function saveSiteIssue(
@@ -250,11 +310,9 @@ export async function saveSiteIssue(
   rawBody: string,
   now: Date,
 ): Promise<{ readonly status: "saved"; readonly entry: SiteIssueRow }> {
-  if (member.role !== "admin" && member.role !== "editor") {
-    throw new HttpError(403, "forbidden", "editor or admin role required to submit site issues");
-  }
   const entry = parseSiteIssueEntry(rawBody, now);
-  const { issueKey, openedOn } = await resolveIssueMeta(db, entry, now);
+  const targetSite = assertWriteSite(member, entry.siteName);
+  const { issueKey, openedOn } = await resolveIssueMeta(db, member, entry, now);
   const entryId = newEntryId("SI", now);
   const nowUtc = now.toISOString();
   try {
@@ -263,7 +321,7 @@ export async function saveSiteIssue(
       .bind(
         entryId,
         issueKey,
-        entry.siteName,
+        targetSite,
         entry.issue,
         entry.timeline,
         entry.responsibility,
@@ -292,7 +350,7 @@ export async function saveSiteIssue(
       nowUtc,
       member.email,
       "site_issue_saved",
-      `${entry.siteName}/${entryId}`,
+      `${targetSite}/${entryId}`,
       JSON.stringify({ supersedes: entry.supersedes, resolved: entry.resolved }),
     )
     .run();
@@ -302,7 +360,7 @@ export async function saveSiteIssue(
     entry: {
       entry_id: entryId,
       issue_key: issueKey,
-      site_name: entry.siteName,
+      site_name: targetSite,
       issue: entry.issue,
       timeline: entry.timeline,
       responsibility: entry.responsibility,

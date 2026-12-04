@@ -27,6 +27,8 @@ export default defineConfig({
           SESSION_SECRET: "test-session-secret-32-bytes-minimum-padding",
           ACCESS_TEAM_DOMAIN: "https://test-team.invalid",
           ACCESS_AUD: "test-audience-tag",
+          MICROSOFT_TENANT_ID: "",
+          MICROSOFT_CLIENT_ID: "",
           ACCESS_RUNNER_CLIENT_ID: "test-runner-client.access",
           TEST_MIGRATIONS: await readD1Migrations(SCHEMA_DIR),
           TEST_SQL_FILES: readSqlFiles(),

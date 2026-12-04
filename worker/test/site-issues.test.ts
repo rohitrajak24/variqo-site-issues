@@ -107,10 +107,22 @@ beforeAll(async () => {
     ).bind("lead.alpha@example.com", "Lead Alpha", "editor", 1, "2026-12-01T00:00:00Z"),
     env.DB_ISSUES.prepare(
       "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    ).bind("lead.jaipur@example.com", "Lead Jaipur", "editor", 1, "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
     ).bind("viewer.alpha@example.com", "Viewer Alpha", "viewer", 1, "2026-12-01T00:00:00Z"),
     env.DB_ISSUES.prepare(
       "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
     ).bind("inactive@example.com", "Inactive User", "editor", 0, "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)",
+    ).bind("lead.alpha@example.com", "Site Alpha", "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)",
+    ).bind("lead.jaipur@example.com", "Jaipur Corridor", "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)",
+    ).bind("viewer.alpha@example.com", "Site Alpha", "2026-12-01T00:00:00Z"),
   ]);
 });
 
@@ -171,7 +183,7 @@ describe("standalone variqo-site-issues worker", () => {
     expect(stale.body["error"]).toBe("not_current");
 
     const second = await apiCall("POST", "/api/v2/forms/site_issues", {
-      email: "lead.alpha@example.com",
+      email: "lead.jaipur@example.com",
       body: {
         site_name: "Jaipur Corridor",
         issue: "Night shift permit awaited",
@@ -182,9 +194,32 @@ describe("standalone variqo-site-issues worker", () => {
       },
     });
     expect(second.status).toBe(200);
+    const j1 = second.body["entry"] as Record<string, unknown>;
+
+    // Per-site isolation: lead.alpha sees ONLY Site Alpha and gets 403 reading, posting, or superseding Jaipur Corridor
+    const alphaView = await apiCall("GET", "/api/v2/forms/site_issues", { email: "lead.alpha@example.com" });
+    expect(alphaView.status).toBe(200);
+    expect((alphaView.body["rows"] as Array<Record<string, unknown>>).map((r) => r["site_name"])).toEqual(["Site Alpha"]);
+    expect((await apiCall("GET", "/api/v2/forms/site_issues?site=Jaipur%20Corridor", { email: "lead.alpha@example.com" })).status).toBe(403);
+    expect(
+      (
+        await apiCall("POST", "/api/v2/forms/site_issues", {
+          email: "lead.alpha@example.com",
+          body: { site_name: "Jaipur Corridor", issue: "Cross-site tamper attempt" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await apiCall("POST", "/api/v2/forms/site_issues", {
+          email: "lead.alpha@example.com",
+          body: { site_name: "Site Alpha", issue: "Supersede tamper", supersedes: j1["entry_id"] },
+        })
+      ).status,
+    ).toBe(403);
 
     const filtered = await apiCall("GET", "/api/v2/forms/site_issues?site=Jaipur%20Corridor", {
-      email: "viewer.alpha@example.com",
+      email: "admin@example.com",
     });
     expect(filtered.status).toBe(200);
     expect((filtered.body["rows"] as Array<Record<string, unknown>>).map((r) => r["site_name"])).toEqual(["Jaipur Corridor"]);
@@ -211,11 +246,14 @@ describe("standalone variqo-site-issues worker", () => {
     });
     expect(resolved.status).toBe(200);
 
-    const openAfter = await apiCall("GET", "/api/v2/forms/site_issues", { email: "viewer.alpha@example.com" });
+    const alphaOpenAfter = await apiCall("GET", "/api/v2/forms/site_issues", { email: "viewer.alpha@example.com" });
+    expect((alphaOpenAfter.body["rows"] as unknown[]).length).toBe(0);
+
+    const openAfter = await apiCall("GET", "/api/v2/forms/site_issues", { email: "admin@example.com" });
     expect((openAfter.body["rows"] as Array<Record<string, unknown>>).map((r) => r["site_name"])).toEqual(["Jaipur Corridor"]);
 
     const withResolved = await apiCall("GET", "/api/v2/forms/site_issues?include_resolved=1", {
-      email: "viewer.alpha@example.com",
+      email: "admin@example.com",
     });
     expect((withResolved.body["rows"] as unknown[]).length).toBe(2);
   });
@@ -314,7 +352,12 @@ describe("standalone variqo-site-issues worker", () => {
       new Request("https://issues.example/api/v2/admin/members", {
         method: "POST",
         headers: { cookie: cookiePair, "content-type": "application/json" },
-        body: JSON.stringify({ email: "site.jaipur@example.com", name: "Jaipur Lead", role: "editor" }),
+        body: JSON.stringify({
+          email: "site.jaipur@example.com",
+          name: "Jaipur Lead",
+          role: "editor",
+          allowed_sites: ["Jaipur Corridor"],
+        }),
       }),
       publicEnv,
       { now: () => NOW },
@@ -327,8 +370,9 @@ describe("standalone variqo-site-issues worker", () => {
       { now: () => NOW },
     );
     expect(listMembersRes.status).toBe(200);
-    const membersBody = (await listMembersRes.json()) as { rows: Array<{ email: string }> };
-    expect(membersBody.rows.some((r) => r.email === "site.jaipur@example.com")).toBe(true);
+    const membersBody = (await listMembersRes.json()) as { rows: Array<{ email: string; allowed_sites: string[] }> };
+    const added = membersBody.rows.find((r) => r.email === "site.jaipur@example.com");
+    expect(added?.allowed_sites).toEqual(["Jaipur Corridor"]);
 
     const editorAdminForbidden = await apiCall("GET", "/api/v2/admin/members", { email: "lead.alpha@example.com" });
     expect(editorAdminForbidden.status).toBe(403);
@@ -340,6 +384,125 @@ describe("standalone variqo-site-issues worker", () => {
     );
     expect(logoutRes.status).toBe(200);
     expect(logoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+
+  it("supports Microsoft Entra ID OIDC flow without OTP/passcode and verifies assigned-site session", async () => {
+    const msEnv: WorkerEnv = {
+      ...TEST_ENV,
+      ACCESS_TEAM_DOMAIN: "",
+      ACCESS_AUD: "",
+      MICROSOFT_TENANT_ID: "tenant-123",
+      MICROSOFT_CLIENT_ID: "client-456",
+      MICROSOFT_CLIENT_SECRET: "secret-789",
+    };
+
+    const cfgRes = await handleRequest(new Request("https://issues.variqo.in/api/v2/auth/config"), msEnv, { now: () => NOW });
+    expect(cfgRes.status).toBe(200);
+    expect(await cfgRes.json()).toEqual({ microsoft_enabled: true, passcode_enabled: false, access_enabled: false });
+
+    const passDisabled = await handleRequest(
+      new Request("https://issues.variqo.in/api/v2/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "admin@example.com", passcode: "test-passcode-1234" }),
+      }),
+      msEnv,
+      { now: () => NOW },
+    );
+    expect(passDisabled.status).toBe(403);
+
+    const startRes = await handleRequest(
+      new Request("https://issues.variqo.in/api/v2/auth/microsoft/start"),
+      msEnv,
+      { now: () => NOW },
+    );
+    expect(startRes.status).toBe(302);
+    const authRedirect = new URL(startRes.headers.get("location") ?? "");
+    expect(authRedirect.origin).toBe("https://login.microsoftonline.com");
+    expect(authRedirect.searchParams.get("code_challenge_method")).toBe("S256");
+    const state = authRedirect.searchParams.get("state") ?? "";
+    const nonce = authRedirect.searchParams.get("nonce") ?? "";
+    const oauthCookie = (startRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+    const signMsIdToken = async (email: string, tokNonce: string): Promise<string> => {
+      const nowSec = Math.floor(NOW.getTime() / 1000);
+      const head = b64urlJson({ alg: "RS256", kid: KID, typ: "JWT" });
+      const body = b64urlJson({
+        iss: "https://login.microsoftonline.com/tenant-123/v2.0",
+        aud: "client-456",
+        email,
+        nonce: tokNonce,
+        iat: nowSec - 10,
+        exp: nowSec + 3600,
+      });
+      const sig = new Uint8Array(
+        await crypto.subtle.sign(
+          { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+          privateKey,
+          new TextEncoder().encode(`${head}.${body}`),
+        ),
+      );
+      return `${head}.${body}.${b64url(sig)}`;
+    };
+
+    const msFetcher = async (targetUrl: string): Promise<Response> => {
+      if (targetUrl.endsWith("/discovery/v2.0/keys")) {
+        return fakeKeyFetcher();
+      }
+      const idTok = await signMsIdToken("lead.jaipur@example.com", nonce);
+      return new Response(JSON.stringify({ id_token: idTok }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const cbRes = await handleRequest(
+      new Request(`https://issues.variqo.in/api/v2/auth/microsoft/callback?code=auth-code-1&state=${encodeURIComponent(state)}`, {
+        headers: { cookie: oauthCookie },
+      }),
+      msEnv,
+      { now: () => NOW, keyFetcher: msFetcher },
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("location")).toBe("/");
+    const cookies = cbRes.headers.getSetCookie();
+    const sessPair = cookies.find((c) => c.startsWith("vsi_session="))?.split(";")[0] ?? "";
+    expect(sessPair).toContain("vsi_session=");
+
+    const meRes = await handleRequest(
+      new Request("https://issues.variqo.in/api/v2/auth/me", { headers: { cookie: sessPair } }),
+      msEnv,
+      { now: () => NOW },
+    );
+    expect(meRes.status).toBe(200);
+    const meJson = (await meRes.json()) as { auth_mode: string; member: { email: string; allowed_sites: string[] } };
+    expect(meJson.auth_mode).toBe("microsoft");
+    expect(meJson.member.email).toBe("lead.jaipur@example.com");
+    expect(meJson.member.allowed_sites).toEqual(["Jaipur Corridor"]);
+
+    // Unknown Microsoft user is rejected cleanly back to /?auth_error=unauthorized_email
+    const start2 = await handleRequest(new Request("https://issues.variqo.in/api/v2/auth/microsoft/start"), msEnv, { now: () => NOW });
+    const u2 = new URL(start2.headers.get("location") ?? "");
+    const nonce2 = u2.searchParams.get("nonce") ?? "";
+    const badFetcher = async (targetUrl: string): Promise<Response> => {
+      if (targetUrl.endsWith("/discovery/v2.0/keys")) {
+        return fakeKeyFetcher();
+      }
+      return new Response(JSON.stringify({ id_token: await signMsIdToken("stranger@variqo.in", nonce2) }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const cbBad = await handleRequest(
+      new Request(
+        `https://issues.variqo.in/api/v2/auth/microsoft/callback?code=auth-code-2&state=${encodeURIComponent(u2.searchParams.get("state") ?? "")}`,
+        { headers: { cookie: (start2.headers.get("set-cookie") ?? "").split(";")[0] ?? "" } },
+      ),
+      msEnv,
+      { now: () => NOW, keyFetcher: badFetcher },
+    );
+    expect(cbBad.status).toBe(302);
+    expect(cbBad.headers.get("location")).toBe("/?auth_error=unauthorized_email");
   });
 
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {

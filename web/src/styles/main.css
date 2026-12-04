@@ -159,6 +159,14 @@ body {
   cursor: not-allowed;
 }
 
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  width: 100%;
+}
+
 .table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);

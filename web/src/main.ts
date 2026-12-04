@@ -1,12 +1,13 @@
-// Standalone browser entrypoint with Sign-In, role-aware editing, and Admin Team Access.
+// Standalone browser entrypoint with Microsoft Entra SSO / Passcode fallback and strict per-site lock.
 import { adminMembersCard, loginCard } from "./auth-views";
-import { createSiteIssuesApi, type MemberInfo, type SiteIssuesApi } from "./client";
+import { createSiteIssuesApi, type AuthConfig, type MemberInfo, type SiteIssuesApi } from "./client";
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
 
 function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): HTMLElement {
-  const badge = el("span", { class: "role-badge" }, [`${member.name} (${member.role})`]);
+  const scopeLabel = member.role === "admin" ? "All Sites (Admin)" : (member.allowedSites ?? []).join(", ") || "No site assigned";
+  const badge = el("span", { class: "role-badge" }, [`${member.name} — ${scopeLabel}`]);
   const signOutBtn = btn("btn", ["Sign Out"], onLogout, { "data-action": "logout" });
   return el("header", { class: "app-header" }, [
     el("div", {}, [
@@ -15,6 +16,27 @@ function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): H
     ]),
     el("div", { class: "header-meta" }, [badge, signOutBtn]),
   ]);
+}
+
+async function renderLoginScreen(
+  root: HTMLElement,
+  api: SiteIssuesApi,
+  reload: () => Promise<void>,
+): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const authError = params.get("auth_error");
+  let cfg: AuthConfig;
+  try {
+    cfg = await api.authConfig();
+  } catch {
+    cfg = { microsoft_enabled: false, passcode_enabled: true, access_enabled: false };
+  }
+  root.replaceChildren(
+    loginCard(cfg, authError, async (email, passcode) => {
+      await api.login(email, passcode);
+      await reload();
+    }),
+  );
 }
 
 export async function mountSiteIssuesApp(
@@ -29,12 +51,7 @@ export async function mountSiteIssuesApp(
       member = await api.me();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        root.replaceChildren(
-          loginCard(async (email, passcode) => {
-            await api.login(email, passcode);
-            await render();
-          }),
-        );
+        await renderLoginScreen(root, api, render);
         return;
       }
       root.replaceChildren(el("p", { class: "state-error", role: "alert" }, [errorText(err)]));
@@ -42,7 +59,7 @@ export async function mountSiteIssuesApp(
     }
 
     try {
-      const canEnter = member.role === "admin" || member.role === "editor";
+      const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
       const [list, members] = await Promise.all([
         api.list(),
         member.role === "admin" ? api.listMembers() : Promise.resolve([]),
@@ -54,12 +71,17 @@ export async function mountSiteIssuesApp(
         }
         void api.logout().then(() => render());
       });
-      const issuesCard = siteIssuesCard(list, canEnter, {
-        save: (entry) => api.save(entry),
-        reload: () => {
-          void render();
+      const issuesCard = siteIssuesCard(
+        list,
+        canEnter,
+        {
+          save: (entry) => api.save(entry),
+          reload: () => {
+            void render();
+          },
         },
-      });
+        member.role === "admin" ? null : member.allowedSites,
+      );
       const nodes: HTMLElement[] = [header, issuesCard];
       if (member.role === "admin") {
         nodes.push(

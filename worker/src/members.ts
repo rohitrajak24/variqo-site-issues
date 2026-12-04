@@ -1,7 +1,10 @@
-// Admin team-member directory endpoints backed by D1 team_members + audit_log.
+// Admin team-member & per-site assignment directory backed by D1 + audit_log.
 import type { MemberRole, TeamMember } from "./auth";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
+import memberSiteInsertSql from "./sql/member_site_insert.sql";
+import memberSitesByEmailSql from "./sql/member_sites_by_email.sql";
+import memberSitesDeleteByEmailSql from "./sql/member_sites_delete_by_email.sql";
 import membersByActiveSql from "./sql/members_by_active.sql";
 import memberUpsertSql from "./sql/member_upsert.sql";
 
@@ -13,6 +16,7 @@ export interface MemberRow {
   readonly name: string;
   readonly role: MemberRole;
   readonly active: number;
+  readonly allowed_sites: readonly string[];
 }
 
 function assertAdmin(actor: TeamMember): void {
@@ -21,10 +25,44 @@ function assertAdmin(actor: TeamMember): void {
   }
 }
 
+function parseSites(raw: unknown): readonly string[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new HttpError(400, "bad_entry", "allowed_sites must be an array of site names");
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      throw new HttpError(400, "bad_entry", "Each assigned site must be a string");
+    }
+    const clean = item.trim();
+    if (clean === "" || clean.length > 120) {
+      continue;
+    }
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export async function listActiveMembers(db: D1Database, actor: TeamMember): Promise<{ readonly rows: MemberRow[] }> {
   assertAdmin(actor);
-  const res = await db.prepare(membersByActiveSql).bind(1, MEMBERS_LIMIT).all<MemberRow>();
-  return { rows: res.results };
+  const res = await db.prepare(membersByActiveSql).bind(1, MEMBERS_LIMIT).all<Omit<MemberRow, "allowed_sites">>();
+  if (res.results.length === 0) {
+    return { rows: [] };
+  }
+  const siteQueries = await db.batch(res.results.map((m) => db.prepare(memberSitesByEmailSql).bind(m.email)));
+  const rows: MemberRow[] = res.results.map((m, idx) => {
+    const sites = ((siteQueries[idx]?.results ?? []) as Array<{ site_name: string }>).map((s) => s.site_name);
+    return { ...m, allowed_sites: sites };
+  });
+  return { rows };
 }
 
 export async function saveMember(
@@ -47,7 +85,6 @@ export async function saveMember(
   const rawEmail = body["email"];
   const rawName = body["name"];
   const rawRole = body["role"];
-  const rawActive = body["active"];
   if (typeof rawEmail !== "string" || !rawEmail.includes("@") || rawEmail.trim().length > 120) {
     throw new HttpError(400, "bad_entry", "Valid email is required");
   }
@@ -57,17 +94,21 @@ export async function saveMember(
   if (typeof rawRole !== "string" || !VALID_ROLES.has(rawRole)) {
     throw new HttpError(400, "bad_entry", "role must be admin, editor, or viewer");
   }
-  const active = rawActive === 0 || rawActive === false ? 0 : 1;
+  const active = body["active"] === 0 || body["active"] === false ? 0 : 1;
   const email = rawEmail.trim().toLowerCase();
   const name = rawName.trim();
   const role = rawRole as MemberRole;
+  const allowedSites = parseSites(body["allowed_sites"]);
   const nowUtc = now.toISOString();
 
-  await db.prepare(memberUpsertSql).bind(email, name, role, active, nowUtc).run();
-  await db
-    .prepare(auditLogInsertSql)
-    .bind(nowUtc, actor.email, "member_saved", email, JSON.stringify({ role, active }))
-    .run();
-
-  return { status: "saved", member: { email, name, role, active } };
+  const stmts = [
+    db.prepare(memberUpsertSql).bind(email, name, role, active, nowUtc),
+    db.prepare(memberSitesDeleteByEmailSql).bind(email),
+    ...allowedSites.map((s) => db.prepare(memberSiteInsertSql).bind(email, s, nowUtc)),
+    db
+      .prepare(auditLogInsertSql)
+      .bind(nowUtc, actor.email, "member_saved", email, JSON.stringify({ role, active, allowed_sites: allowedSites })),
+  ];
+  await db.batch(stmts);
+  return { status: "saved", member: { email, name, role, active, allowed_sites: allowedSites } };
 }
