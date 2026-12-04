@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "site-issues-whatsapp"
+version = "1.0.0"
+description = "Daily multi-site WhatsApp escalation tracker, CEO isolation guard, PDF renderer, and Excel|Web merger."
+requires-python = ">=3.13"
+dependencies = [
+    "openpyxl>=3.1.5",
+    "python-calamine>=0.9.1",
+    "pyyaml>=6.0.3",
+]
+
+[project.scripts]
+site-issues-whatsapp = "site_issues_whatsapp.__main__:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+site_issues_whatsapp = ["py.typed"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+select = [
+    "E4", "E7", "E9",
+    "F",
+    "B",
+    "PLE",
+    "C901",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "PLR1702",
+    "BLE001",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pylint]
+max-statements = 75
+max-branches = 18
+max-args = 8
+max-nested-blocks = 5
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["C901", "PLR0912", "PLR0913", "PLR0915", "PLR1702", "E402"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"

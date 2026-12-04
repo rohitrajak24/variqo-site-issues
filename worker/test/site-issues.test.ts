@@ -1,0 +1,255 @@
+// End-to-end Worker + D1 tests for standalone variqo-site-issues.
+// Synthetic sites and names only; tests RS256 Access JWT verification, runner token auth,
+// append-only supersedes, 409 conflicts, aging math, and EXPLAIN QUERY PLAN zero table scans.
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, it } from "vitest";
+import { handleRequest } from "../src/index";
+import type { WorkerEnv } from "../src/auth";
+
+interface TestBindings extends WorkerEnv {
+  readonly TEST_SQL_FILES: Record<string, string>;
+}
+
+const TEST_ENV = env as unknown as TestBindings;
+const NOW = new Date("2026-12-04T06:00:00Z");
+const TEAM_DOMAIN = "https://test-team.invalid";
+const AUD = "test-audience-tag";
+const KID = "test-key-1";
+
+let privateKey: CryptoKey;
+let publicJwk: JsonWebKey;
+
+function b64url(bytes: Uint8Array): string {
+  const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function b64urlJson(value: unknown): string {
+  return b64url(new TextEncoder().encode(JSON.stringify(value)));
+}
+
+async function signAccessJwt(email: string): Promise<string> {
+  const nowSec = Math.floor(NOW.getTime() / 1000);
+  const head = b64urlJson({ alg: "RS256", kid: KID, typ: "JWT" });
+  const body = b64urlJson({
+    iss: TEAM_DOMAIN,
+    aud: [AUD],
+    type: "app",
+    email,
+    iat: nowSec - 60,
+    exp: nowSec + 3600,
+  });
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      privateKey,
+      new TextEncoder().encode(`${head}.${body}`),
+    ),
+  );
+  return `${head}.${body}.${b64url(sig)}`;
+}
+
+async function fakeKeyFetcher(): Promise<Response> {
+  return new Response(JSON.stringify({ keys: [{ ...publicJwk, kid: KID, alg: "RS256", use: "sig" }] }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+async function apiCall(
+  method: string,
+  path: string,
+  opts: { email?: string; body?: unknown; runnerToken?: string; runnerClientId?: string } = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const headers = new Headers();
+  if (opts.email !== undefined) {
+    headers.set("Cf-Access-Jwt-Assertion", await signAccessJwt(opts.email));
+  }
+  if (opts.runnerToken !== undefined) {
+    headers.set("x-variqo-runner-token", opts.runnerToken);
+  }
+  if (opts.runnerClientId !== undefined) {
+    headers.set("CF-Access-Client-Id", opts.runnerClientId);
+  }
+  if (opts.body !== undefined) {
+    headers.set("content-type", "application/json");
+  }
+  const req = new Request(`https://issues.example${path}`, {
+    method,
+    headers,
+    ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
+  });
+  const res = await handleRequest(req, TEST_ENV, { now: () => NOW, keyFetcher: fakeKeyFetcher });
+  const parsed = (await res.json()) as Record<string, unknown>;
+  return { status: res.status, body: parsed };
+}
+
+beforeAll(async () => {
+  const pair = (await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  privateKey = pair.privateKey;
+  publicJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
+
+  await env.DB_ISSUES.batch([
+    env.DB_ISSUES.prepare(
+      "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    ).bind("lead.alpha@example.com", "Lead Alpha", "editor", 1, "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    ).bind("viewer.alpha@example.com", "Viewer Alpha", "viewer", 1, "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    ).bind("inactive@example.com", "Inactive User", "editor", 0, "2026-12-01T00:00:00Z"),
+  ]);
+});
+
+describe("standalone variqo-site-issues worker", () => {
+  it("reports healthy D1 readiness on /api/v2/health", async () => {
+    const res = await apiCall("GET", "/api/v2/health");
+    expect(res.status).toBe(200);
+    expect(res.body["status"]).toBe("ok");
+    expect(res.body["db"]).toBe("ready");
+  });
+
+  it("creates, supersedes with aging preserved, filters by site, resolves, and serves runner pull", async () => {
+    const created = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: {
+        site_name: "Site Alpha",
+        issue: "Foundation piling slow",
+        timeline: "2026-12-11",
+        responsibility: "Lead Alpha",
+        opened_on: "2026-11-24",
+        criticality: "High",
+        impact: "Milestone 2 risk",
+        current_status: "10 piles/day",
+        ceo_name: "CEO West",
+        gm_planning: "GM Planning",
+      },
+    });
+    expect(created.status).toBe(200);
+    const e1 = created.body["entry"] as Record<string, unknown>;
+    expect(e1["aging_days"]).toBe(10);
+    expect("entered_by" in e1).toBe(false);
+
+    const updated = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: {
+        site_name: "Site Alpha",
+        issue: "Foundation piling slow",
+        timeline: "2026-12-12",
+        responsibility: "Lead Alpha",
+        criticality: "High",
+        impact: "Milestone 2 risk",
+        current_status: "18 piles/day",
+        ceo_name: "CEO West",
+        gm_planning: "GM Planning",
+        supersedes: e1["entry_id"],
+      },
+    });
+    expect(updated.status).toBe(200);
+    const e2 = updated.body["entry"] as Record<string, unknown>;
+    expect(e2["issue_key"]).toBe(e1["issue_key"]);
+    expect(e2["opened_on"]).toBe("2026-11-24");
+
+    const stale = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: { site_name: "Site Alpha", issue: "Stale edit", supersedes: e1["entry_id"] },
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body["error"]).toBe("not_current");
+
+    const second = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: {
+        site_name: "Jaipur Corridor",
+        issue: "Night shift permit awaited",
+        criticality: "Medium",
+        opened_on: "2026-12-01",
+        ceo_name: "CEO Jaipur",
+        gm_planning: "GM Planning",
+      },
+    });
+    expect(second.status).toBe(200);
+
+    const filtered = await apiCall("GET", "/api/v2/forms/site_issues?site=Jaipur%20Corridor", {
+      email: "viewer.alpha@example.com",
+    });
+    expect(filtered.status).toBe(200);
+    expect((filtered.body["rows"] as Array<Record<string, unknown>>).map((r) => r["site_name"])).toEqual(["Jaipur Corridor"]);
+
+    const runnerOk = await apiCall("GET", "/api/v2/runner/site_issues", {
+      runnerToken: "test-runner-token-not-a-secret",
+      runnerClientId: "test-runner-client.access",
+    });
+    expect(runnerOk.status).toBe(200);
+    expect((runnerOk.body["rows"] as unknown[]).length).toBe(2);
+
+    const resolved = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: {
+        site_name: "Site Alpha",
+        issue: "Foundation piling slow",
+        criticality: "High",
+        current_status: "Closed",
+        ceo_name: "CEO West",
+        gm_planning: "GM Planning",
+        resolved: 1,
+        supersedes: e2["entry_id"],
+      },
+    });
+    expect(resolved.status).toBe(200);
+
+    const openAfter = await apiCall("GET", "/api/v2/forms/site_issues", { email: "viewer.alpha@example.com" });
+    expect((openAfter.body["rows"] as Array<Record<string, unknown>>).map((r) => r["site_name"])).toEqual(["Jaipur Corridor"]);
+
+    const withResolved = await apiCall("GET", "/api/v2/forms/site_issues?include_resolved=1", {
+      email: "viewer.alpha@example.com",
+    });
+    expect((withResolved.body["rows"] as unknown[]).length).toBe(2);
+  });
+
+  it("enforces Access auth, viewer read-only 403, inactive member 403, and runner token auth", async () => {
+    const noAuth = await apiCall("GET", "/api/v2/forms/site_issues");
+    expect(noAuth.status).toBe(401);
+
+    const inactive = await apiCall("GET", "/api/v2/forms/site_issues", { email: "inactive@example.com" });
+    expect(inactive.status).toBe(403);
+
+    const viewerPost = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "viewer.alpha@example.com",
+      body: { site_name: "Site Alpha", issue: "Blocked" },
+    });
+    expect(viewerPost.status).toBe(403);
+
+    const badRunner = await apiCall("GET", "/api/v2/runner/site_issues", {
+      runnerToken: "wrong-token",
+      runnerClientId: "test-runner-client.access",
+    });
+    expect(badRunner.status).toBe(401);
+  });
+
+  it("uses indexed query plans with zero full table scans across all SQL queries", async () => {
+    for (const [name, sql] of Object.entries(TEST_ENV.TEST_SQL_FILES)) {
+      if (sql.trimStart().toUpperCase().startsWith("INSERT")) {
+        continue;
+      }
+      const paramMatches = [...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1]));
+      const count = Math.max(0, ...paramMatches);
+      const params = Array.from({ length: count }, () => "x");
+      const plan = await env.DB_ISSUES.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...params).all<{ detail: string }>();
+      const scans = plan.results
+        .map((r) => r.detail)
+        .filter((d) => /^\s*SCAN\b/.test(d) && d.trim() !== "SCAN CONSTANT ROW");
+      expect(scans, `${name}: ${plan.results.map((r) => r.detail).join(" | ")}`).toEqual([]);
+    }
+  });
+});

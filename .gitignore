@@ -1,0 +1,22 @@
+# Local runtime configs & generated outputs (never commit real phones/paths/DBs)
+local/
+output/
+.env
+.env.*
+.dev.vars
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Tooling & build outputs
+node_modules/
+web/dist/
+worker/.wrangler/
+worker/worker-configuration.d.ts
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage/

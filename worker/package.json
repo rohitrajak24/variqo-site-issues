@@ -1,0 +1,29 @@
+{
+  "name": "variqo-site-issues-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Cloudflare Worker + D1 API for Variqo Daily Site Escalation Issues",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "check": "npm run types && npm run typecheck && npm run lint && npm run test",
+    "db:migrate:local": "wrangler d1 migrations apply variqo-site-issues --local",
+    "db:migrate:remote": "wrangler d1 migrations apply variqo-site-issues --remote",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.8.2",
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.15.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.72.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.162.0"
+  }
+}

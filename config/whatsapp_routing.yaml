@@ -1,0 +1,131 @@
+version: 1
+
+meta:
+  api_version: "v21.0"
+  default_language: "en"
+  templates:
+    ceo_digest: "ceo_daily_brief_v1"
+    site_chaser: "site_update_chaser_v1"
+    site_error: "site_validation_alert_v1"
+    group_invite: "oba_group_invite_v1"
+
+# Dynamic site-team Excel columns. Attach or reorder KPI columns anytime in YAML
+# without touching Python code; excel_reader matches by normalized header text.
+columns:
+  - key: "site_status"
+    header: "Site Status"
+    kind: "status"
+    required: true
+    show_to_ceo: true
+    internal_only: false
+  - key: "work_summary"
+    header: "Today Key Work Summary"
+    kind: "text"
+    required: true
+    show_to_ceo: true
+    internal_only: false
+  - key: "key_blocker"
+    header: "Key Blocker / Hindrance"
+    kind: "text"
+    required: false
+    show_to_ceo: true
+    internal_only: false
+  - key: "decision_needed"
+    header: "Decision Needed from CEO"
+    kind: "text"
+    required: false
+    show_to_ceo: true
+    internal_only: false
+  - key: "manpower_count"
+    header: "Manpower Deployed"
+    kind: "number"
+    unit: "Nos"
+    required: false
+    max_spike_factor: 3.0
+    show_to_ceo: true
+    internal_only: false
+  - key: "internal_remarks"
+    header: "Internal Control Remarks"
+    kind: "text"
+    required: false
+    show_to_ceo: true
+    internal_only: true
+
+sites:
+  SITE_ALPHA:
+    display_name: "Site Alpha"
+    city: "West Zone"
+    excel_path: "output/whatsapp/sheets/SITE_ALPHA_Daily_Update.xlsx"
+    sheet_name: "Daily_Update"
+    coordinators:
+      - name: "Alpha Site Coordinator"
+        phone: "+919900000101"
+  SITE_BETA:
+    display_name: "Site Beta"
+    city: "Central Zone"
+    excel_path: "output/whatsapp/sheets/SITE_BETA_Daily_Update.xlsx"
+    sheet_name: "Daily_Update"
+    coordinators:
+      - name: "Beta Site Coordinator"
+        phone: "+919900000102"
+  SITE_JAIPUR:
+    display_name: "Jaipur Site"
+    city: "Jaipur"
+    excel_path: "output/whatsapp/sheets/SITE_JAIPUR_Daily_Update.xlsx"
+    sheet_name: "Daily_Update"
+    coordinators:
+      - name: "Jaipur Site Coordinator"
+        phone: "+919900000103"
+    extra_columns:
+      - key: "jaipur_local_permits"
+        header: "Jaipur Local Permits Status"
+        kind: "text"
+        required: false
+        show_to_ceo: true
+        internal_only: false
+
+groups:
+  ceo_west_pod:
+    display_name: "CEO West & Central Pod"
+    sites:
+      - "SITE_ALPHA"
+      - "SITE_BETA"
+    delivery_mode: "direct"
+    audience: "internal_exec"
+    max_sites_per_message: 3
+    chaser_time_ist: "18:05"
+    digest_time_ist: "19:00"
+    recipients:
+      - name: "CEO West"
+        phone: "+919900000201"
+      - name: "Project Head West"
+        phone: "+919900000202"
+  ceo_jaipur_pod:
+    display_name: "CEO Jaipur Pod"
+    sites:
+      - "SITE_JAIPUR"
+    delivery_mode: "group"
+    audience: "internal_exec"
+    meta_group_id: null
+    max_sites_per_message: 3
+    chaser_time_ist: "18:05"
+    digest_time_ist: "19:00"
+    recipients:
+      - name: "CEO Jaipur"
+        phone: "+919900000203"
+      - name: "Jaipur PM"
+        phone: "+919900000204"
+  director_all_sites:
+    display_name: "Director All-Sites Digest"
+    sites:
+      - "SITE_ALPHA"
+      - "SITE_BETA"
+      - "SITE_JAIPUR"
+    delivery_mode: "direct"
+    audience: "client_exec"
+    max_sites_per_message: 2
+    chaser_time_ist: "18:05"
+    digest_time_ist: "19:15"
+    recipients:
+      - name: "Managing Director"
+        phone: "+919900000205"

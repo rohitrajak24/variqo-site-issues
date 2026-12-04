@@ -1,0 +1,74 @@
+version: 1
+
+tracker_path: "output/whatsapp/Site_Escalation_Tracker_Template.xlsx"
+sheet_name: "Escalation_Tracker"
+max_issues_per_message: 4
+web_api_url: null
+
+# Per-site source of truth (`excel` | `web`). Flip sites one-by-one from Excel to Web Form
+# without any CEO format changes or Excel-vs-Web overwrite conflicts.
+site_input_sources:
+  "Site Alpha": "excel"
+  "Site Beta": "excel"
+  "Jaipur Corridor": "excel"
+
+meta:
+  api_version: "v21.0"
+  default_language: "en"
+  templates:
+    ceo_tracker_digest: "ceo_issue_tracker_v1"
+    gm_tracker_digest: "gm_planning_tracker_v1"
+    site_tracker_chaser: "site_tracker_chaser_v1"
+
+# Maps normalized executive names (from Excel columns "CEOs" and "Planning GM")
+# to WhatsApp delivery targets (`direct` 1-to-1 or `group` OBA <= 7 humans).
+# `allowed_sites` is strictly disjoint across CEOs so one CEO never sees another CEO's sites.
+people_directory:
+  "CEO West":
+    role: "ceo"
+    delivery_mode: "direct"
+    meta_group_id: null
+    allowed_sites:
+      - "Site Alpha"
+      - "Site Beta"
+    recipients:
+      - name: "CEO West"
+        phone: "+919900000301"
+  "CEO Central":
+    role: "ceo"
+    delivery_mode: "direct"
+    meta_group_id: null
+    allowed_sites:
+      - "Site Gamma"
+    recipients:
+      - name: "CEO Central"
+        phone: "+919900000302"
+  "CEO Jaipur":
+    role: "ceo"
+    delivery_mode: "group"
+    meta_group_id: null
+    allowed_sites:
+      - "Jaipur Corridor"
+    recipients:
+      - name: "CEO Jaipur"
+        phone: "+919900000303"
+      - name: "Jaipur Project Lead"
+        phone: "+919900000304"
+  "GM Planning":
+    role: "gm_planning"
+    delivery_mode: "direct"
+    meta_group_id: null
+    recipients:
+      - name: "GM Planning"
+        phone: "+919900000305"
+
+site_coordinators:
+  "Site Alpha":
+    - name: "Alpha Coordinator"
+      phone: "+919900000311"
+  "Site Beta":
+    - name: "Beta Coordinator"
+      phone: "+919900000312"
+  "Jaipur Corridor":
+    - name: "Jaipur Coordinator"
+      phone: "+919900000313"

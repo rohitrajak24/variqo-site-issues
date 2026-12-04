@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local `npx wrangler dev` (never commit .dev.vars)
+RUNNER_TOKEN=local-dev-runner-token-change-me
+ACCESS_RUNNER_CLIENT_ID=
