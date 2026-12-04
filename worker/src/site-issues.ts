@@ -53,6 +53,7 @@ export interface SiteIssueRow {
   readonly gm_planning: string;
   readonly resolved: 0 | 1;
   readonly supersedes: string | null;
+  readonly entered_by: string;
   readonly entered_utc: string;
   readonly aging_days: number;
 }
@@ -304,6 +305,33 @@ function assertWriteSite(member: TeamMember, siteName: string): string {
   return matched;
 }
 
+async function recordIssueAudit(
+  db: D1Database,
+  actorEmail: string,
+  targetSite: string,
+  entryId: string,
+  issueKey: string,
+  entry: SiteIssueEntryInput,
+  nowUtc: string,
+): Promise<void> {
+  const auditAction = entry.resolved === 1 ? "issue_resolved" : entry.supersedes !== null ? "issue_updated" : "issue_created";
+  const auditDetail = JSON.stringify({
+    site_name: targetSite,
+    issue_key: issueKey,
+    issue: entry.issue,
+    criticality: entry.criticality,
+    current_status: entry.currentStatus,
+    responsibility: entry.responsibility,
+    timeline: entry.timeline,
+    supersedes: entry.supersedes,
+    resolved: entry.resolved,
+  });
+  await db
+    .prepare(auditLogInsertSql)
+    .bind(nowUtc, actorEmail, auditAction, `${targetSite}/${entryId}`, auditDetail)
+    .run();
+}
+
 export async function saveSiteIssue(
   db: D1Database,
   member: TeamMember,
@@ -344,16 +372,7 @@ export async function saveSiteIssue(
     throw err;
   }
 
-  await db
-    .prepare(auditLogInsertSql)
-    .bind(
-      nowUtc,
-      member.email,
-      "site_issue_saved",
-      `${targetSite}/${entryId}`,
-      JSON.stringify({ supersedes: entry.supersedes, resolved: entry.resolved }),
-    )
-    .run();
+  await recordIssueAudit(db, member.email, targetSite, entryId, issueKey, entry, nowUtc);
 
   return {
     status: "saved",
@@ -372,6 +391,7 @@ export async function saveSiteIssue(
       gm_planning: entry.gmPlanning,
       resolved: entry.resolved,
       supersedes: entry.supersedes,
+      entered_by: member.email,
       entered_utc: nowUtc,
       aging_days: agingDays(openedOn, istToday(now)),
     },

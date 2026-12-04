@@ -1,5 +1,5 @@
 -- Current (non-superseded) site issue rows filtered by resolved flag (0 or 1), in entry_id order.
-SELECT entry_id, issue_key, site_name, issue, timeline, responsibility, opened_on, criticality, impact, current_status, ceo_name, gm_planning, resolved, supersedes, entered_utc
+SELECT entry_id, issue_key, site_name, issue, timeline, responsibility, opened_on, criticality, impact, current_status, ceo_name, gm_planning, resolved, supersedes, entered_by, entered_utc
 FROM site_issue_updates
 WHERE resolved = ?1
   AND entry_id > ?2

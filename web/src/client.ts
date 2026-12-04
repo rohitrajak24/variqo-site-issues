@@ -1,6 +1,6 @@
 // API client for the standalone Worker endpoints under /api/v2/.
 import { ApiError } from "./forms-common";
-import { list, optText, record, text } from "./schema-kit";
+import { intReq, list, optText, record, text } from "./schema-kit";
 import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type SiteIssueList, type SiteIssueRow } from "./site-issues-schema";
 
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
@@ -29,6 +29,15 @@ export interface MemberInput {
   readonly allowed_sites?: readonly string[];
 }
 
+export interface AuditLogEntry {
+  readonly audit_id: number;
+  readonly occurred_at: string;
+  readonly actor: string;
+  readonly action: string;
+  readonly entry_id: string;
+  readonly detail: string;
+}
+
 export interface SiteIssuesApi {
   readonly authConfig: () => Promise<AuthConfig>;
   readonly me: () => Promise<MemberInfo>;
@@ -38,6 +47,7 @@ export interface SiteIssuesApi {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly listMembers: () => Promise<readonly MemberInfo[]>;
   readonly saveMember: (input: MemberInput) => Promise<MemberInfo>;
+  readonly listAuditLogs: () => Promise<readonly AuditLogEntry[]>;
 }
 
 function parseSitesField(raw: unknown): readonly string[] | null {
@@ -88,6 +98,21 @@ function parseMembersList(body: unknown): readonly MemberInfo[] {
       role: optText(obj, "role", "m") ?? "viewer",
       allowed_sites: obj["allowed_sites"] ?? [],
     });
+  });
+}
+
+function parseAuditLogList(body: unknown): readonly AuditLogEntry[] {
+  const root = record(body, "audit");
+  return list(root, "rows", "audit").map((r) => {
+    const obj = record(r, "audit_entry");
+    return {
+      audit_id: intReq(obj, "audit_id", "audit_entry"),
+      occurred_at: text(obj, "occurred_at", "audit_entry"),
+      actor: text(obj, "actor", "audit_entry"),
+      action: text(obj, "action", "audit_entry"),
+      entry_id: text(obj, "entry_id", "audit_entry"),
+      detail: optText(obj, "detail", "audit_entry") ?? "",
+    };
   });
 }
 
@@ -150,5 +175,6 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
     save: (entry: SiteIssueInput) => callApi(fetcher, "/forms/site_issues", "POST", parseSiteIssueSaved, entry),
     listMembers: () => callApi(fetcher, "/admin/members", "GET", parseMembersList),
     saveMember: (input: MemberInput) => callApi(fetcher, "/admin/members", "POST", parseAuthMember, input),
+    listAuditLogs: () => callApi(fetcher, "/admin/audit", "GET", parseAuditLogList),
   };
 }

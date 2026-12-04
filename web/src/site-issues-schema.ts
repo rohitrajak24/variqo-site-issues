@@ -18,6 +18,7 @@ export interface SiteIssueRow {
   readonly gm_planning: string;
   readonly resolved: number;
   readonly supersedes: string | null;
+  readonly entered_by?: string;
   readonly entered_utc: string;
   readonly aging_days: number;
 }
@@ -81,6 +82,7 @@ function parseIssueRow(raw: unknown): SiteIssueRow {
     gm_planning: optText(row, "gm_planning", what) ?? "",
     resolved: parseResolved(row["resolved"]),
     supersedes: textOrNull(row, "supersedes", what),
+    entered_by: optText(row, "entered_by", what) ?? "",
     entered_utc: text(row, "entered_utc", what),
     aging_days: intReq(row, "aging_days", what),
   };

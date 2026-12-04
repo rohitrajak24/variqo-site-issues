@@ -1,5 +1,5 @@
 // Standalone browser entrypoint with Microsoft Entra SSO / Passcode fallback and strict per-site lock.
-import { adminMembersCard, loginCard } from "./auth-views";
+import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
 import { createSiteIssuesApi, type AuthConfig, type MemberInfo, type SiteIssuesApi } from "./client";
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
@@ -65,9 +65,10 @@ export async function mountSiteIssuesApp(
 
     try {
       const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
-      const [list, members] = await Promise.all([
+      const [list, members, auditLogs] = await Promise.all([
         api.list(),
         member.role === "admin" ? api.listMembers() : Promise.resolve([]),
+        member.role === "admin" ? api.listAuditLogs() : Promise.resolve([]),
       ]);
       const header = renderHeader(member, list.as_on, () => {
         if (member.authMode === "access") {
@@ -94,6 +95,7 @@ export async function mountSiteIssuesApp(
             await api.saveMember(input);
             await render();
           }),
+          auditLogCard(auditLogs),
         );
       }
       root.replaceChildren(...nodes);

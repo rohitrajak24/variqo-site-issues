@@ -2,6 +2,7 @@
 import type { MemberRole, TeamMember } from "./auth";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
+import auditLogRecentSql from "./sql/audit_log_recent.sql";
 import memberSiteInsertSql from "./sql/member_site_insert.sql";
 import memberSitesByEmailSql from "./sql/member_sites_by_email.sql";
 import memberSitesDeleteByEmailSql from "./sql/member_sites_delete_by_email.sql";
@@ -10,6 +11,16 @@ import memberUpsertSql from "./sql/member_upsert.sql";
 
 const VALID_ROLES = new Set<string>(["admin", "editor", "viewer"]);
 const MEMBERS_LIMIT = 200;
+const AUDIT_LIMIT = 200;
+
+export interface AuditLogRow {
+  readonly audit_id: number;
+  readonly occurred_at: string;
+  readonly actor: string;
+  readonly action: string;
+  readonly entry_id: string;
+  readonly detail: string;
+}
 
 export interface MemberRow {
   readonly email: string;
@@ -111,4 +122,10 @@ export async function saveMember(
   ];
   await db.batch(stmts);
   return { status: "saved", member: { email, name, role, active, allowed_sites: allowedSites } };
+}
+
+export async function listAuditLogs(db: D1Database, actor: TeamMember): Promise<{ readonly rows: AuditLogRow[] }> {
+  assertAdmin(actor);
+  const res = await db.prepare(auditLogRecentSql).bind(0, AUDIT_LIMIT).all<AuditLogRow>();
+  return { rows: res.results };
 }

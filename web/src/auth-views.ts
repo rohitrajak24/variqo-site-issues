@@ -1,7 +1,7 @@
 // Mobile-friendly Microsoft SSO Sign-In screen & Admin Team Access + Site Assignment card.
-import type { AuthConfig, MemberInfo, MemberInput, MemberRole } from "./client";
+import type { AuditLogEntry, AuthConfig, MemberInfo, MemberInput, MemberRole } from "./client";
 import { el, sel } from "./dom";
-import { entryTable, errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
+import { entryTable, errorText, field, hideMessage, messageLine, noData, setValue, showMessage, valueOf } from "./forms-common";
 
 const AUTH_ERRORS: Readonly<Record<string, string>> = {
   unauthorized_email: "Your Microsoft account email is not assigned to any site yet. Ask your Admin to add it under Team Access.",
@@ -125,4 +125,80 @@ export function adminMembersCard(
     rows,
   );
   return el("section", { class: "card form-card", "data-card": "admin-members" }, [table, form]);
+}
+
+const AUDIT_LABELS: Readonly<Record<string, string>> = {
+  issue_created: "Created issue",
+  issue_updated: "Updated issue",
+  issue_resolved: "Resolved issue",
+  site_issue_saved: "Saved issue",
+  member_saved: "Updated access",
+};
+
+function formatIstTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) {
+    return iso;
+  }
+  try {
+    return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(dt);
+  } catch {
+    return iso;
+  }
+}
+
+function summarizeIssueAudit(obj: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof obj["issue"] === "string" && obj["issue"] !== "") {
+    parts.push(obj["issue"]);
+  }
+  if (typeof obj["current_status"] === "string" && obj["current_status"] !== "") {
+    parts.push(`Status: ${obj["current_status"]}`);
+  }
+  if (typeof obj["role"] === "string") {
+    const sites = Array.isArray(obj["allowed_sites"]) ? obj["allowed_sites"].join(", ") : "";
+    parts.push(`Role: ${obj["role"]}${sites ? ` (${sites})` : ""}`);
+  }
+  return parts.join(" | ");
+}
+
+function formatAuditDetail(raw: string): string {
+  if (raw === "") {
+    return "-";
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return raw;
+    }
+    const summary = summarizeIssueAudit(parsed as Record<string, unknown>);
+    return summary || raw;
+  } catch {
+    return raw;
+  }
+}
+
+export function auditLogCard(logs: readonly AuditLogEntry[]): HTMLElement {
+  if (logs.length === 0) {
+    return el("section", { class: "card form-card", "data-card": "admin-audit" }, [
+      el("h3", {}, ["Employee Activity & Edit Log"]),
+      noData("No activity logged yet."),
+    ]);
+  }
+  const rows = logs.map((entry) =>
+    el("tr", {}, [
+      el("td", {}, [formatIstTime(entry.occurred_at)]),
+      el("td", {}, [entry.actor]),
+      el("td", {}, [AUDIT_LABELS[entry.action] ?? entry.action]),
+      el("td", {}, [entry.entry_id]),
+      el("td", {}, [formatAuditDetail(entry.detail)]),
+    ]),
+  );
+  const table = entryTable(
+    "Employee Activity & Edit Log",
+    "Append-only history of every employee edit, new issue, resolution, and access update",
+    ["When (IST)", "Employee", "Action", "Target", "Details"],
+    rows,
+  );
+  return el("section", { class: "card form-card", "data-card": "admin-audit" }, [table]);
 }

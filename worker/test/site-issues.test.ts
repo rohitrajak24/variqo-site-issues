@@ -171,7 +171,7 @@ describe("standalone variqo-site-issues worker", () => {
     expect(created.status).toBe(200);
     const e1 = created.body["entry"] as Record<string, unknown>;
     expect(e1["aging_days"]).toBe(10);
-    expect("entered_by" in e1).toBe(false);
+    expect(e1["entered_by"]).toBe("lead.alpha@example.com");
 
     const updated = await apiCall("POST", "/api/v2/forms/site_issues", {
       email: "lead.alpha@example.com",
@@ -192,6 +192,7 @@ describe("standalone variqo-site-issues worker", () => {
     const e2 = updated.body["entry"] as Record<string, unknown>;
     expect(e2["issue_key"]).toBe(e1["issue_key"]);
     expect(e2["opened_on"]).toBe("2026-11-24");
+    expect(e2["entered_by"]).toBe("lead.alpha@example.com");
 
     const stale = await apiCall("POST", "/api/v2/forms/site_issues", {
       email: "lead.alpha@example.com",
@@ -274,6 +275,16 @@ describe("standalone variqo-site-issues worker", () => {
       email: "admin@example.com",
     });
     expect((withResolved.body["rows"] as unknown[]).length).toBe(2);
+
+    const auditAdmin = await apiCall("GET", "/api/v2/admin/audit", { email: "admin@example.com" });
+    expect(auditAdmin.status).toBe(200);
+    const auditRows = auditAdmin.body["rows"] as Array<{ actor: string; action: string; entry_id: string }>;
+    expect(auditRows.map((r) => r.action)).toEqual(
+      expect.arrayContaining(["issue_created", "issue_updated", "issue_resolved"]),
+    );
+    expect(auditRows.some((r) => r.actor === "lead.alpha@example.com" && r.action === "issue_resolved")).toBe(true);
+    expect((await apiCall("GET", "/api/v2/admin/audit", { email: "lead.alpha@example.com" })).status).toBe(403);
+    expect((await apiCall("GET", "/api/v2/admin/audit", { email: "viewer.alpha@example.com" })).status).toBe(403);
   });
 
   it("enforces Access auth, viewer read-only 403, inactive member 403, and runner token auth", async () => {
@@ -406,6 +417,15 @@ describe("standalone variqo-site-issues worker", () => {
 
     const editorAdminForbidden = await apiCall("GET", "/api/v2/admin/members", { email: "lead.alpha@example.com" });
     expect(editorAdminForbidden.status).toBe(403);
+
+    const auditAfterMember = await handleRequest(
+      new Request("https://issues.example/api/v2/admin/audit", { headers: { cookie: cookiePair } }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(auditAfterMember.status).toBe(200);
+    const memberAuditBody = (await auditAfterMember.json()) as { rows: Array<{ action: string; entry_id: string }> };
+    expect(memberAuditBody.rows.some((r) => r.action === "member_saved" && r.entry_id === "site.jaipur@example.com")).toBe(true);
 
     const logoutRes = await handleRequest(
       new Request("https://issues.example/api/v2/auth/logout", { method: "POST" }),

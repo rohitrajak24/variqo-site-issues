@@ -111,6 +111,7 @@ function buildRows(
       el("td", {}, [statusText]),
       el("td", {}, [row.ceo_name || "-"]),
       el("td", {}, [row.gm_planning || "-"]),
+      el("td", {}, [row.entered_by || "-"]),
     ];
     if (canEnter) {
       const actionCells = [rowButton("Update", "update-issue", () => onUpdate(row))];
@@ -313,6 +314,7 @@ function renderSiteIssueTable(
     "Current status",
     "CEOs",
     "Planning GM",
+    "Updated By",
     ...(canEnter ? [""] : []),
   ];
   host.replaceChildren(

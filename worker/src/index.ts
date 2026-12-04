@@ -10,7 +10,7 @@ import {
   type WorkerEnv,
 } from "./auth";
 import { errorResponse, HttpError, jsonResponse } from "./http";
-import { listActiveMembers, saveMember } from "./members";
+import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue } from "./site-issues";
 
@@ -101,6 +101,26 @@ async function routeAdminMembers(
   throw new HttpError(405, "method_not_allowed");
 }
 
+async function routeAdminEndpoints(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  requestId: string,
+  pathname: string,
+): Promise<Response | null> {
+  if (pathname === "/api/v2/admin/members") {
+    return routeAdminMembers(request, env, member, now, requestId);
+  }
+  if (pathname === "/api/v2/admin/audit") {
+    if (request.method === "GET") {
+      return jsonResponse(200, await listAuditLogs(env.DB_ISSUES, member), requestId);
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
+  return null;
+}
+
 async function routePersonEndpoints(
   request: Request,
   env: WorkerEnv,
@@ -128,8 +148,9 @@ async function routePersonEndpoints(
       requestId,
     );
   }
-  if (url.pathname === "/api/v2/admin/members") {
-    return routeAdminMembers(request, env, member, now, requestId);
+  const adminRes = await routeAdminEndpoints(request, env, member, now, requestId, url.pathname);
+  if (adminRes !== null) {
+    return adminRes;
   }
   if (url.pathname === "/api/v2/forms/site_issues") {
     if (request.method === "GET") {

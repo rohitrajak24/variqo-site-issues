@@ -157,6 +157,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
       await mountSiteIssuesApp(root, api);
       expect(root.querySelector("a.btn-back")).toBeNull();
       expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
+      expect(root.querySelector('[data-card="admin-audit"]')).toBeNull();
       const siteSel = root.querySelector('select[name="site_name"]') as HTMLSelectElement;
       expect(Array.from(siteSel.options).map((o) => o.value)).toEqual(["DBK"]);
     } finally {
@@ -215,6 +216,23 @@ describe("standalone mobile daily site escalation issues UI", () => {
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
+      if (url === "/api/v2/admin/audit") {
+        return new Response(
+          JSON.stringify({
+            rows: [
+              {
+                audit_id: 1,
+                occurred_at: "2026-12-04T06:00:00.000Z",
+                actor: "akash.verma@variqo.in",
+                action: "issue_updated",
+                entry_id: "SLB/SI_1",
+                detail: JSON.stringify({ issue: "Soil test", current_status: "Done" }),
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
       if (init?.method === "POST") {
         return new Response(JSON.stringify({ status: "saved", entry: ROW_1 }), {
           status: 200,
@@ -236,8 +254,12 @@ describe("standalone mobile daily site escalation issues UI", () => {
     await settle();
 
     expect(root.querySelector("h1")?.textContent).toBe("Variqo Site Escalation Tracker");
-    expect(root.querySelectorAll("tbody tr").length).toBe(3); // 2 issues + 1 admin member
+    expect(root.querySelectorAll("tbody tr").length).toBe(4); // 2 issues + 1 admin member + 1 audit entry
     expect(root.querySelector('[data-card="admin-members"]')).not.toBeNull();
+    const auditCard = root.querySelector('[data-card="admin-audit"]');
+    expect(auditCard).not.toBeNull();
+    expect(auditCard?.textContent).toContain("akash.verma@variqo.in");
+    expect(auditCard?.textContent).toContain("Updated issue");
     expect(root.querySelector('input[name="site_name"]')).not.toBeNull(); // admin gets free text site input
 
     // Assigned site editor gets locked <select name="site_name"> with ONLY their site
