@@ -1,3 +1,5 @@
 # Copy to .dev.vars for local `npx wrangler dev` (never commit .dev.vars)
 RUNNER_TOKEN=local-dev-runner-token-change-me
 ACCESS_RUNNER_CLIENT_ID=
+# Localhost-only dev preview user (only honored when ACCESS_TEAM_DOMAIN & ACCESS_AUD are empty on 127.0.0.1/localhost)
+LOCAL_DEV_EMAIL=

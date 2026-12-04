@@ -237,6 +237,32 @@ describe("standalone variqo-site-issues worker", () => {
     expect(badRunner.status).toBe(401);
   });
 
+  it("allows LOCAL_DEV_EMAIL only on localhost without Access config and blocks non-local or configured hosts", async () => {
+    const localUnconfiguredEnv: WorkerEnv = {
+      ...TEST_ENV,
+      ACCESS_TEAM_DOMAIN: "",
+      ACCESS_AUD: "",
+      LOCAL_DEV_EMAIL: "lead.alpha@example.com",
+    };
+    const okReq = new Request("http://127.0.0.1:8787/api/v2/forms/site_issues");
+    const okRes = await handleRequest(okReq, localUnconfiguredEnv, { now: () => NOW });
+    expect(okRes.status).toBe(200);
+
+    const remoteHostReq = new Request("https://issues.example/api/v2/forms/site_issues");
+    const remoteRes = await handleRequest(remoteHostReq, localUnconfiguredEnv, { now: () => NOW });
+    expect(remoteRes.status).toBe(401);
+
+    const configuredLocalEnv: WorkerEnv = {
+      ...TEST_ENV,
+      LOCAL_DEV_EMAIL: "lead.alpha@example.com",
+    };
+    const configuredRes = await handleRequest(new Request("http://127.0.0.1:8787/api/v2/forms/site_issues"), configuredLocalEnv, {
+      now: () => NOW,
+      keyFetcher: fakeKeyFetcher,
+    });
+    expect(configuredRes.status).toBe(401);
+  });
+
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {
     for (const [name, sql] of Object.entries(TEST_ENV.TEST_SQL_FILES)) {
       if (sql.trimStart().toUpperCase().startsWith("INSERT")) {

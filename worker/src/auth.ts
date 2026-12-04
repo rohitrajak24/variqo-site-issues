@@ -17,6 +17,7 @@ export interface WorkerRuntimeSecrets {
   readonly ACCESS_AUD?: string;
   readonly RUNNER_TOKEN?: string;
   readonly ACCESS_RUNNER_CLIENT_ID?: string;
+  readonly LOCAL_DEV_EMAIL?: string;
 }
 
 export type WorkerEnv = Omit<Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD"> & WorkerRuntimeSecrets;
@@ -186,6 +187,18 @@ async function verifyAccessJwt(
   return validateAccessClaims(parseJsonPart(body), teamDomain, audience, Math.floor(now.getTime() / 1000));
 }
 
+function localDevEmailFor(request: Request, env: WorkerEnv, teamDomain: string, audience: string): string | null {
+  if (teamDomain !== "" || audience !== "") {
+    return null;
+  }
+  const devEmail = (env.LOCAL_DEV_EMAIL ?? "").trim().toLowerCase();
+  if (devEmail === "") {
+    return null;
+  }
+  const host = new URL(request.url).hostname;
+  return host === "127.0.0.1" || host === "localhost" ? devEmail : null;
+}
+
 export async function authenticatePerson(
   request: Request,
   env: WorkerEnv,
@@ -194,14 +207,17 @@ export async function authenticatePerson(
 ): Promise<TeamMember> {
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
   const audience = env.ACCESS_AUD ?? "";
-  if (teamDomain === "" || audience === "") {
-    throw new HttpError(401, "unauthorized", undefined, "access_not_configured");
+  let email = localDevEmailFor(request, env, teamDomain, audience);
+  if (email === null) {
+    if (teamDomain === "" || audience === "") {
+      throw new HttpError(401, "unauthorized", undefined, "access_not_configured");
+    }
+    const token = request.headers.get(ACCESS_JWT_HEADER);
+    if (token === null || token === "") {
+      throw new HttpError(401, "unauthorized", undefined, "missing_jwt");
+    }
+    email = await verifyAccessJwt(token, teamDomain, audience, keyRing, now);
   }
-  const token = request.headers.get(ACCESS_JWT_HEADER);
-  if (token === null || token === "") {
-    throw new HttpError(401, "unauthorized", undefined, "missing_jwt");
-  }
-  const email = await verifyAccessJwt(token, teamDomain, audience, keyRing, now);
   const row = await env.DB_ISSUES.prepare(memberByEmailSql)
     .bind(email)
     .first<{ email: string; name: string; role: MemberRole; active: number }>();
