@@ -101,6 +101,9 @@ beforeAll(async () => {
   await env.DB_ISSUES.batch([
     env.DB_ISSUES.prepare(
       "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    ).bind("admin@example.com", "Admin User", "admin", 1, "2026-12-01T00:00:00Z"),
+    env.DB_ISSUES.prepare(
+      "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
     ).bind("lead.alpha@example.com", "Lead Alpha", "editor", 1, "2026-12-01T00:00:00Z"),
     env.DB_ISSUES.prepare(
       "INSERT INTO team_members (email, name, role, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -261,6 +264,77 @@ describe("standalone variqo-site-issues worker", () => {
       keyFetcher: fakeKeyFetcher,
     });
     expect(configuredRes.status).toBe(401);
+  });
+
+  it("supports passcode login, signed HttpOnly session cookie, logout, and admin member management", async () => {
+    const publicEnv: WorkerEnv = { ...TEST_ENV, ACCESS_TEAM_DOMAIN: "", ACCESS_AUD: "" };
+
+    const badPass = await handleRequest(
+      new Request("https://issues.example/api/v2/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "admin@example.com", passcode: "wrong-code" }),
+      }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(badPass.status).toBe(401);
+
+    const loginRes = await handleRequest(
+      new Request("https://issues.example/api/v2/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "admin@example.com", passcode: "test-passcode-1234" }),
+      }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(loginRes.status).toBe(200);
+    const setCookie = loginRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("vsi_session=");
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("Secure");
+    const cookiePair = setCookie.split(";")[0] ?? "";
+
+    const meRes = await handleRequest(
+      new Request("https://issues.example/api/v2/auth/me", { headers: { cookie: cookiePair } }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(meRes.status).toBe(200);
+    const meBody = (await meRes.json()) as Record<string, unknown>;
+    expect((meBody["member"] as Record<string, unknown>)["role"]).toBe("admin");
+
+    const addMemberRes = await handleRequest(
+      new Request("https://issues.example/api/v2/admin/members", {
+        method: "POST",
+        headers: { cookie: cookiePair, "content-type": "application/json" },
+        body: JSON.stringify({ email: "site.jaipur@example.com", name: "Jaipur Lead", role: "editor" }),
+      }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(addMemberRes.status).toBe(200);
+
+    const listMembersRes = await handleRequest(
+      new Request("https://issues.example/api/v2/admin/members", { headers: { cookie: cookiePair } }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(listMembersRes.status).toBe(200);
+    const membersBody = (await listMembersRes.json()) as { rows: Array<{ email: string }> };
+    expect(membersBody.rows.some((r) => r.email === "site.jaipur@example.com")).toBe(true);
+
+    const editorAdminForbidden = await apiCall("GET", "/api/v2/admin/members", { email: "lead.alpha@example.com" });
+    expect(editorAdminForbidden.status).toBe(403);
+
+    const logoutRes = await handleRequest(
+      new Request("https://issues.example/api/v2/auth/logout", { method: "POST" }),
+      publicEnv,
+      { now: () => NOW },
+    );
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
   });
 
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {

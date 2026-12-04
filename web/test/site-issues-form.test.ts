@@ -122,15 +122,38 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(sheet.styledRows?.[3]).toContainEqual({ v: "CEOs", s: "vHdr" });
   });
 
-  it("mounts via createSiteIssuesApi and parses responses cleanly", async () => {
+  it("renders Sign-In when unauthenticated, signs in as admin with Team Access panel, and enforces viewer read-only", async () => {
+    let signedInRole: "admin" | "viewer" | null = null;
     const api = createSiteIssuesApi(async (url, init) => {
+      if (url === "/api/v2/auth/login" && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body)) as { email: string };
+        signedInRole = parsed.email.startsWith("viewer") ? "viewer" : "admin";
+        return new Response(
+          JSON.stringify({ authenticated: true, member: { email: parsed.email, name: "User One", role: signedInRole } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "/api/v2/auth/me") {
+        if (signedInRole === null) {
+          return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
+        }
+        return new Response(
+          JSON.stringify({ authenticated: true, member: { email: "admin@variqo.in", name: "User One", role: signedInRole } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "/api/v2/admin/members") {
+        return new Response(JSON.stringify({ rows: [{ email: "admin@variqo.in", name: "User One", role: "admin" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
       if (init?.method === "POST") {
         return new Response(JSON.stringify({ status: "saved", entry: ROW_1 }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
       }
-      expect(url).toBe("/api/v2/forms/site_issues");
       return new Response(JSON.stringify(LIST), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -138,7 +161,20 @@ describe("standalone mobile daily site escalation issues UI", () => {
     });
 
     await mountSiteIssuesApp(root, api);
+    const loginForm = root.querySelector('form[data-form="login"]') as HTMLFormElement;
+    expect(loginForm).not.toBeNull();
+    (loginForm.querySelector('input[name="email"]') as HTMLInputElement).value = "admin@variqo.in";
+    (loginForm.querySelector('input[name="passcode"]') as HTMLInputElement).value = "secret-pass";
+    loginForm.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+
     expect(root.querySelector("h1")?.textContent).toBe("Variqo Site Escalation Tracker");
-    expect(root.querySelectorAll("tbody tr").length).toBe(2);
+    expect(root.querySelectorAll("tbody tr").length).toBe(3); // 2 issues + 1 admin member
+    expect(root.querySelector('[data-card="admin-members"]')).not.toBeNull();
+
+    signedInRole = "viewer";
+    await mountSiteIssuesApp(root, api);
+    expect(root.querySelector('[data-form="site-issues"]')).toBeNull();
+    expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
-// Cloudflare Access JWT authentication & timing-safe Runner authentication.
+// Authentication: Cloudflare Access RS256 JWT, HMAC-SHA256 Passcode Session Cookie,
+// fail-closed localhost dev override, and timing-safe Runner authentication.
 import { HttpError } from "./http";
 import memberByEmailSql from "./sql/member_by_email.sql";
 
@@ -18,6 +19,8 @@ export interface WorkerRuntimeSecrets {
   readonly RUNNER_TOKEN?: string;
   readonly ACCESS_RUNNER_CLIENT_ID?: string;
   readonly LOCAL_DEV_EMAIL?: string;
+  readonly APP_PASSCODE?: string;
+  readonly SESSION_SECRET?: string;
 }
 
 export type WorkerEnv = Omit<Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD"> & WorkerRuntimeSecrets;
@@ -25,7 +28,10 @@ export type WorkerEnv = Omit<Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD"> & WorkerR
 export const RUNNER_TOKEN_HEADER = "x-variqo-runner-token";
 const ACCESS_JWT_HEADER = "cf-access-jwt-assertion";
 const ACCESS_CLIENT_ID_HEADER = "cf-access-client-id";
+const SESSION_COOKIE_NAME = "vsi_session";
+const SESSION_TTL_SECONDS = 7 * 24 * 3600;
 const RSA_SHA256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
+const HMAC_SHA256 = { name: "HMAC", hash: "SHA-256" } as const;
 const JOSE_ALG = "RS256";
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const KEYS_MAX_AGE_MS = 3_600_000;
@@ -40,16 +46,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function encodeBase64Url(bytes: Uint8Array): string {
+  const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
 function decodeBase64Url(part: string): Uint8Array<ArrayBuffer> {
   if (!BASE64URL.test(part)) {
-    throw new HttpError(401, "unauthorized", undefined, "malformed_jwt");
+    throw new HttpError(401, "unauthorized", undefined, "malformed_token");
   }
   const padded = part.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(part.length / 4) * 4, "=");
   try {
     const binary = atob(padded);
     return Uint8Array.from(binary, (c) => c.charCodeAt(0));
   } catch {
-    throw new HttpError(401, "unauthorized", undefined, "malformed_jwt");
+    throw new HttpError(401, "unauthorized", undefined, "malformed_token");
   }
 }
 
@@ -58,11 +69,11 @@ function parseJsonPart(part: string): Record<string, unknown> {
     const decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(decodeBase64Url(part));
     const parsed: unknown = JSON.parse(decoded);
     if (!isRecord(parsed)) {
-      throw new HttpError(401, "unauthorized", undefined, "malformed_jwt");
+      throw new HttpError(401, "unauthorized", undefined, "malformed_token");
     }
     return parsed;
   } catch (err) {
-    throw err instanceof HttpError ? err : new HttpError(401, "unauthorized", undefined, "malformed_jwt");
+    throw err instanceof HttpError ? err : new HttpError(401, "unauthorized", undefined, "malformed_token");
   }
 }
 
@@ -187,6 +198,121 @@ async function verifyAccessJwt(
   return validateAccessClaims(parseJsonPart(body), teamDomain, audience, Math.floor(now.getTime() / 1000));
 }
 
+async function importHmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), HMAC_SHA256, false, [usage]);
+}
+
+export async function signSessionToken(email: string, secret: string, now: Date): Promise<string> {
+  const exp = Math.floor(now.getTime() / 1000) + SESSION_TTL_SECONDS;
+  const payloadB64 = encodeBase64Url(new TextEncoder().encode(JSON.stringify({ email: email.trim().toLowerCase(), exp })));
+  const key = await importHmacKey(secret, "sign");
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64)));
+  return `${payloadB64}.${encodeBase64Url(sig)}`;
+}
+
+function readCookie(request: Request, name: string): string | null {
+  const raw = request.headers.get("cookie");
+  if (raw === null || raw === "") {
+    return null;
+  }
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq).trim() === name) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return null;
+}
+
+export async function verifySessionCookie(request: Request, secret: string, now: Date): Promise<string | null> {
+  if (secret === "") {
+    return null;
+  }
+  const rawToken = readCookie(request, SESSION_COOKIE_NAME);
+  if (rawToken === null) {
+    return null;
+  }
+  const dot = rawToken.indexOf(".");
+  if (dot <= 0) {
+    return null;
+  }
+  const payloadB64 = rawToken.slice(0, dot);
+  const sigB64 = rawToken.slice(dot + 1);
+  if (sigB64 === "" || !BASE64URL.test(payloadB64) || !BASE64URL.test(sigB64)) {
+    return null;
+  }
+  const key = await importHmacKey(secret, "verify");
+  const ok = await crypto.subtle.verify("HMAC", key, decodeBase64Url(sigB64), new TextEncoder().encode(payloadB64));
+  if (!ok) {
+    return null;
+  }
+  const parsed = parseJsonPart(payloadB64);
+  const exp = parsed["exp"];
+  const email = parsed["email"];
+  if (typeof exp !== "number" || Math.floor(now.getTime() / 1000) >= exp || typeof email !== "string" || email === "") {
+    return null;
+  }
+  return email.trim().toLowerCase();
+}
+
+export function sessionCookieHeader(token: string, secure: boolean): string {
+  const secFlag = secure ? "; Secure" : "";
+  return `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SECONDS}${secFlag}`;
+}
+
+export function clearSessionCookieHeader(secure: boolean): string {
+  const secFlag = secure ? "; Secure" : "";
+  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secFlag}`;
+}
+
+async function constantTimeEqual(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  return crypto.subtle.timingSafeEqual(da, db);
+}
+
+export async function loginWithPasscode(
+  request: Request,
+  env: WorkerEnv,
+  rawBody: string,
+  now: Date,
+): Promise<{ readonly member: TeamMember; readonly setCookie: string }> {
+  const expectedPass = env.APP_PASSCODE ?? "";
+  const secret = env.SESSION_SECRET ?? "";
+  if (expectedPass === "" || secret === "") {
+    throw new HttpError(401, "passcode_disabled", "Team passcode login is not configured");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    throw new HttpError(400, "bad_entry", "Invalid JSON login payload");
+  }
+  if (!isRecord(parsed) || typeof parsed["email"] !== "string" || typeof parsed["passcode"] !== "string") {
+    throw new HttpError(400, "bad_entry", "Email and passcode are required");
+  }
+  const email = parsed["email"].trim().toLowerCase();
+  const passcode = parsed["passcode"].trim();
+  if (email === "" || passcode === "" || !(await constantTimeEqual(passcode, expectedPass))) {
+    throw new HttpError(401, "invalid_credentials", "Invalid email or team passcode");
+  }
+  const row = await env.DB_ISSUES.prepare(memberByEmailSql)
+    .bind(email)
+    .first<{ email: string; name: string; role: MemberRole; active: number }>();
+  if (row === null || row.active !== 1) {
+    throw new HttpError(401, "invalid_credentials", "Invalid email or team passcode");
+  }
+  const token = await signSessionToken(row.email, secret, now);
+  const secure = new URL(request.url).protocol === "https:";
+  return {
+    member: { email: row.email, name: row.name, role: row.role },
+    setCookie: sessionCookieHeader(token, secure),
+  };
+}
+
 function localDevEmailFor(request: Request, env: WorkerEnv, teamDomain: string, audience: string): string | null {
   if (teamDomain !== "" || audience !== "") {
     return null;
@@ -207,16 +333,18 @@ export async function authenticatePerson(
 ): Promise<TeamMember> {
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
   const audience = env.ACCESS_AUD ?? "";
-  let email = localDevEmailFor(request, env, teamDomain, audience);
-  if (email === null) {
-    if (teamDomain === "" || audience === "") {
-      throw new HttpError(401, "unauthorized", undefined, "access_not_configured");
-    }
+  let email: string | null;
+  if (teamDomain !== "" && audience !== "") {
     const token = request.headers.get(ACCESS_JWT_HEADER);
     if (token === null || token === "") {
       throw new HttpError(401, "unauthorized", undefined, "missing_jwt");
     }
     email = await verifyAccessJwt(token, teamDomain, audience, keyRing, now);
+  } else {
+    email = (await verifySessionCookie(request, env.SESSION_SECRET ?? "", now)) ?? localDevEmailFor(request, env, teamDomain, audience);
+    if (email === null) {
+      throw new HttpError(401, "unauthorized", "Please sign in with your work email and team passcode", "missing_session");
+    }
   }
   const row = await env.DB_ISSUES.prepare(memberByEmailSql)
     .bind(email)
@@ -225,15 +353,6 @@ export async function authenticatePerson(
     throw new HttpError(403, "forbidden", "email is not an active team member", "unknown_member");
   }
   return { email: row.email, name: row.name, role: row.role };
-}
-
-async function constantTimeEqual(a: string, b: string): Promise<boolean> {
-  const enc = new TextEncoder();
-  const [da, db] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(a)),
-    crypto.subtle.digest("SHA-256", enc.encode(b)),
-  ]);
-  return crypto.subtle.timingSafeEqual(da, db);
 }
 
 export async function authenticateRunner(request: Request, env: WorkerEnv): Promise<void> {

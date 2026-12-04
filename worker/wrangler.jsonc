@@ -20,13 +20,11 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  // Replace database_id with the UUID returned by `npx wrangler d1 create variqo-site-issues`
-  // before remote deployment. Local Vitest tests use Miniflare D1 automatically.
   "d1_databases": [
     {
       "binding": "DB_ISSUES",
       "database_name": "variqo-site-issues",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "e76853f1-7eb3-40b6-a057-8c5c4aa77bd5",
       "migrations_dir": "../schema"
     }
   ],

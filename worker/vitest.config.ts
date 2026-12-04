@@ -23,6 +23,8 @@ export default defineConfig({
       miniflare: {
         bindings: {
           RUNNER_TOKEN: "test-runner-token-not-a-secret",
+          APP_PASSCODE: "test-passcode-1234",
+          SESSION_SECRET: "test-session-secret-32-bytes-minimum-padding",
           ACCESS_TEAM_DOMAIN: "https://test-team.invalid",
           ACCESS_AUD: "test-audience-tag",
           ACCESS_RUNNER_CLIENT_ID: "test-runner-client.access",
