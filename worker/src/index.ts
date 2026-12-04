@@ -160,12 +160,12 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
   if (authRes !== null) {
     return authRes;
   }
+  const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
   if (url.pathname === "/api/v2/runner/site_issues" && request.method === "GET") {
-    await authenticateRunner(request, env);
+    await authenticateRunner(request, env, keyRingFor(teamDomain, fetcher), now);
     const data = await listSiteIssues(env.DB_ISSUES, null, false, now);
     return jsonResponse(200, { as_on: data.as_on, rows: data.rows }, requestId);
   }
-  const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
   const member = await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
   return routePersonEndpoints(request, env, member, teamDomain, now, requestId);
 }

@@ -161,8 +161,13 @@ export class JwksKeyRing {
   }
 }
 
-function validateAccessClaims(payload: Readonly<Record<string, unknown>>, issuer: string, audience: string, nowSec: number): string {
-  const { iss, aud, exp, nbf, type, email } = payload;
+function validateAccessClaims(
+  payload: Readonly<Record<string, unknown>>,
+  issuer: string,
+  audience: string,
+  nowSec: number,
+): Readonly<Record<string, unknown>> {
+  const { iss, aud, exp, nbf, type } = payload;
   if (iss !== issuer || type !== "app") {
     throw new HttpError(401, "unauthorized", undefined, "bad_claims");
   }
@@ -176,19 +181,16 @@ function validateAccessClaims(payload: Readonly<Record<string, unknown>>, issuer
   if (nbf !== undefined && (typeof nbf !== "number" || nowSec < nbf)) {
     throw new HttpError(401, "unauthorized", undefined, "not_yet_valid");
   }
-  if (typeof email !== "string" || email.trim() === "") {
-    throw new HttpError(401, "unauthorized", undefined, "missing_email");
-  }
-  return email.trim().toLowerCase();
+  return payload;
 }
 
-async function verifyAccessJwt(
+async function verifyAccessPayload(
   token: string,
   teamDomain: string,
   audience: string,
   keyRing: JwksKeyRing,
   now: Date,
-): Promise<string> {
+): Promise<Readonly<Record<string, unknown>>> {
   const parts = token.split(".");
   const [head, body, sig] = parts;
   if (parts.length !== 3 || head === undefined || body === undefined || sig === undefined) {
@@ -204,6 +206,36 @@ async function verifyAccessJwt(
     throw new HttpError(401, "unauthorized", undefined, "bad_signature");
   }
   return validateAccessClaims(parseJsonPart(body), teamDomain, audience, Math.floor(now.getTime() / 1000));
+}
+
+async function verifyAccessEmail(
+  token: string,
+  teamDomain: string,
+  audience: string,
+  keyRing: JwksKeyRing,
+  now: Date,
+): Promise<string> {
+  const payload = await verifyAccessPayload(token, teamDomain, audience, keyRing, now);
+  const email = payload["email"];
+  if (typeof email !== "string" || email.trim() === "") {
+    throw new HttpError(401, "unauthorized", undefined, "missing_email");
+  }
+  return email.trim().toLowerCase();
+}
+
+async function verifyAccessServiceClientId(
+  token: string,
+  teamDomain: string,
+  audience: string,
+  keyRing: JwksKeyRing,
+  now: Date,
+): Promise<string> {
+  const payload = await verifyAccessPayload(token, teamDomain, audience, keyRing, now);
+  const commonName = payload["common_name"];
+  if (typeof commonName !== "string" || commonName.trim() === "") {
+    throw new HttpError(401, "unauthorized", undefined, "missing_common_name");
+  }
+  return commonName.trim();
 }
 
 async function importHmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
@@ -308,20 +340,7 @@ export async function loadMemberWithSites(db: D1Database, email: string): Promis
   return { email: member.email, name: member.name, role: member.role, allowedSites };
 }
 
-export async function loginWithPasscode(
-  request: Request,
-  env: WorkerEnv,
-  rawBody: string,
-  now: Date,
-): Promise<{ readonly member: TeamMember; readonly setCookie: string }> {
-  if (isMicrosoftAuthEnabled(env)) {
-    throw new HttpError(403, "passcode_disabled", "Use Microsoft Sign-In");
-  }
-  const expectedPass = env.APP_PASSCODE ?? "";
-  const secret = env.SESSION_SECRET ?? "";
-  if (expectedPass === "" || secret === "") {
-    throw new HttpError(401, "passcode_disabled", "Team passcode login is not configured");
-  }
+function parsePasscodePayload(rawBody: string): { readonly email: string; readonly passcode: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);
@@ -331,8 +350,27 @@ export async function loginWithPasscode(
   if (!isRecord(parsed) || typeof parsed["email"] !== "string" || typeof parsed["passcode"] !== "string") {
     throw new HttpError(400, "bad_entry", "Email and passcode are required");
   }
-  const email = parsed["email"].trim().toLowerCase();
-  const passcode = parsed["passcode"].trim();
+  return { email: parsed["email"].trim().toLowerCase(), passcode: parsed["passcode"].trim() };
+}
+
+export async function loginWithPasscode(
+  request: Request,
+  env: WorkerEnv,
+  rawBody: string,
+  now: Date,
+): Promise<{ readonly member: TeamMember; readonly setCookie: string }> {
+  if (isMicrosoftAuthEnabled(env)) {
+    throw new HttpError(403, "passcode_disabled", "Use Microsoft Sign-In");
+  }
+  if ((env.ACCESS_TEAM_DOMAIN ?? "") !== "" && (env.ACCESS_AUD ?? "") !== "") {
+    throw new HttpError(403, "passcode_disabled", "Use Cloudflare Access Sign-In");
+  }
+  const expectedPass = env.APP_PASSCODE ?? "";
+  const secret = env.SESSION_SECRET ?? "";
+  if (expectedPass === "" || secret === "") {
+    throw new HttpError(401, "passcode_disabled", "Team passcode login is not configured");
+  }
+  const { email, passcode } = parsePasscodePayload(rawBody);
   if (email === "" || passcode === "" || !(await constantTimeEqual(passcode, expectedPass))) {
     throw new HttpError(401, "invalid_credentials", "Invalid email or team passcode");
   }
@@ -370,7 +408,7 @@ export async function authenticatePerson(
     if (token === null || token === "") {
       throw new HttpError(401, "unauthorized", undefined, "missing_jwt");
     }
-    email = await verifyAccessJwt(token, teamDomain, audience, keyRing, now);
+    email = await verifyAccessEmail(token, teamDomain, audience, keyRing, now);
   } else {
     email = (await verifySessionCookie(request, env.SESSION_SECRET ?? "", now)) ?? localDevEmailFor(request, env, teamDomain, audience);
     if (email === null) {
@@ -384,7 +422,38 @@ export async function authenticatePerson(
   return member;
 }
 
-export async function authenticateRunner(request: Request, env: WorkerEnv): Promise<void> {
+async function verifyRunnerClientId(
+  request: Request,
+  env: WorkerEnv,
+  expectedClientId: string,
+  keyRing: JwksKeyRing,
+  now: Date,
+): Promise<void> {
+  const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
+  const audience = env.ACCESS_AUD ?? "";
+  if (teamDomain !== "" && audience !== "") {
+    const token = request.headers.get(ACCESS_JWT_HEADER);
+    if (token === null || token === "") {
+      throw new HttpError(401, "unauthorized", undefined, "missing_runner_jwt");
+    }
+    const commonName = await verifyAccessServiceClientId(token, teamDomain, audience, keyRing, now);
+    if (!(await constantTimeEqual(commonName, expectedClientId))) {
+      throw new HttpError(401, "unauthorized", undefined, "bad_runner_client_id");
+    }
+    return;
+  }
+  const givenClientId = request.headers.get(ACCESS_CLIENT_ID_HEADER);
+  if (givenClientId === null || !(await constantTimeEqual(givenClientId, expectedClientId))) {
+    throw new HttpError(401, "unauthorized", undefined, "bad_runner_client_id");
+  }
+}
+
+export async function authenticateRunner(
+  request: Request,
+  env: WorkerEnv,
+  keyRing: JwksKeyRing,
+  now: Date,
+): Promise<void> {
   const expectedToken = env.RUNNER_TOKEN;
   const givenToken = request.headers.get(RUNNER_TOKEN_HEADER);
   if (expectedToken === undefined || expectedToken === "" || givenToken === null) {
@@ -393,11 +462,8 @@ export async function authenticateRunner(request: Request, env: WorkerEnv): Prom
   if (!(await constantTimeEqual(givenToken, expectedToken))) {
     throw new HttpError(401, "unauthorized", undefined, "bad_runner_token");
   }
-  const expectedClientId = env.ACCESS_RUNNER_CLIENT_ID;
-  if (expectedClientId !== undefined && expectedClientId !== "") {
-    const givenClientId = request.headers.get(ACCESS_CLIENT_ID_HEADER);
-    if (givenClientId === null || !(await constantTimeEqual(givenClientId, expectedClientId))) {
-      throw new HttpError(401, "unauthorized", undefined, "bad_runner_client_id");
-    }
+  const expectedClientId = (env.ACCESS_RUNNER_CLIENT_ID ?? "").trim();
+  if (expectedClientId !== "") {
+    await verifyRunnerClientId(request, env, expectedClientId, keyRing, now);
   }
 }

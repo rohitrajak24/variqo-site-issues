@@ -28,17 +28,9 @@ function b64urlJson(value: unknown): string {
   return b64url(new TextEncoder().encode(JSON.stringify(value)));
 }
 
-async function signAccessJwt(email: string): Promise<string> {
-  const nowSec = Math.floor(NOW.getTime() / 1000);
+async function signAccessClaims(claims: Record<string, unknown>): Promise<string> {
   const head = b64urlJson({ alg: "RS256", kid: KID, typ: "JWT" });
-  const body = b64urlJson({
-    iss: TEAM_DOMAIN,
-    aud: [AUD],
-    type: "app",
-    email,
-    iat: nowSec - 60,
-    exp: nowSec + 3600,
-  });
+  const body = b64urlJson(claims);
   const sig = new Uint8Array(
     await crypto.subtle.sign(
       { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
@@ -47,6 +39,30 @@ async function signAccessJwt(email: string): Promise<string> {
     ),
   );
   return `${head}.${body}.${b64url(sig)}`;
+}
+
+async function signAccessJwt(email: string): Promise<string> {
+  const nowSec = Math.floor(NOW.getTime() / 1000);
+  return signAccessClaims({
+    iss: TEAM_DOMAIN,
+    aud: [AUD],
+    type: "app",
+    email,
+    iat: nowSec - 60,
+    exp: nowSec + 3600,
+  });
+}
+
+async function signServiceAccessJwt(commonName: string): Promise<string> {
+  const nowSec = Math.floor(NOW.getTime() / 1000);
+  return signAccessClaims({
+    iss: TEAM_DOMAIN,
+    aud: [AUD],
+    type: "app",
+    common_name: commonName,
+    iat: nowSec - 60,
+    exp: nowSec + 3600,
+  });
 }
 
 async function fakeKeyFetcher(): Promise<Response> {
@@ -59,17 +75,19 @@ async function fakeKeyFetcher(): Promise<Response> {
 async function apiCall(
   method: string,
   path: string,
-  opts: { email?: string; body?: unknown; runnerToken?: string; runnerClientId?: string } = {},
+  opts: { email?: string; body?: unknown; runnerToken?: string; runnerClientId?: string; rawRunnerClientIdHeader?: string } = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const headers = new Headers();
   if (opts.email !== undefined) {
     headers.set("Cf-Access-Jwt-Assertion", await signAccessJwt(opts.email));
+  } else if (opts.runnerClientId !== undefined) {
+    headers.set("Cf-Access-Jwt-Assertion", await signServiceAccessJwt(opts.runnerClientId));
   }
   if (opts.runnerToken !== undefined) {
     headers.set("x-variqo-runner-token", opts.runnerToken);
   }
-  if (opts.runnerClientId !== undefined) {
-    headers.set("CF-Access-Client-Id", opts.runnerClientId);
+  if (opts.rawRunnerClientIdHeader !== undefined) {
+    headers.set("CF-Access-Client-Id", opts.rawRunnerClientIdHeader);
   }
   if (opts.body !== undefined) {
     headers.set("content-type", "application/json");
@@ -276,6 +294,18 @@ describe("standalone variqo-site-issues worker", () => {
       runnerClientId: "test-runner-client.access",
     });
     expect(badRunner.status).toBe(401);
+
+    const unsignedHeaderOnly = await apiCall("GET", "/api/v2/runner/site_issues", {
+      runnerToken: "test-runner-token-not-a-secret",
+      rawRunnerClientIdHeader: "test-runner-client.access",
+    });
+    expect(unsignedHeaderOnly.status).toBe(401);
+
+    const wrongServiceJwt = await apiCall("GET", "/api/v2/runner/site_issues", {
+      runnerToken: "test-runner-token-not-a-secret",
+      runnerClientId: "wrong-runner-client.access",
+    });
+    expect(wrongServiceJwt.status).toBe(401);
   });
 
   it("allows LOCAL_DEV_EMAIL only on localhost without Access config and blocks non-local or configured hosts", async () => {
