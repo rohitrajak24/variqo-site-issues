@@ -181,6 +181,16 @@ def test_web_client_retries_5xx_and_parses_rows(tmp_path: Path) -> None:
     assert rows[0].incomplete_fields == ()
     assert opener.calls[0]["url"] == "https://api.example.test/api/v2/runner/site_issues"
 
+    subpath_opener = _StubOpener([(200, sample_payload)])
+    _, subpath_rows = fetch_web_site_issues(
+        "https://tools.variqo.in/api/issues/",
+        environ={"VARIQO_RUNNER_TOKEN": tok},
+        opener=subpath_opener,
+        sleep=lambda _s: None,
+    )
+    assert len(subpath_rows) == 1
+    assert subpath_opener.calls[0]["url"] == "https://tools.variqo.in/api/issues/runner/site_issues"
+
     # 4xx refuses without retry
     err_opener = _StubOpener([(401, {"error": "unauthenticated"})])
     with pytest.raises(WebSourceError, match="401"):

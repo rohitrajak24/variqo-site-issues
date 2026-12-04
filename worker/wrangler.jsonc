@@ -6,7 +6,6 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "issues.variqo.in", "custom_domain": true }],
   "send_metrics": false,
   "observability": {
     "enabled": true,
@@ -30,8 +29,8 @@
     }
   ],
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "https://rohit-rajak.cloudflareaccess.com",
+    "ACCESS_AUD": "06163e2ead8fe40bc3292578a8d0a8c2f695159509bf449771c2e3b10ae727be",
     "MICROSOFT_TENANT_ID": "",
     "MICROSOFT_CLIENT_ID": ""
   }

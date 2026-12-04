@@ -9,12 +9,17 @@ function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): H
   const scopeLabel = member.role === "admin" ? "All Sites (Admin)" : (member.allowedSites ?? []).join(", ") || "No site assigned";
   const badge = el("span", { class: "role-badge" }, [`${member.name} — ${scopeLabel}`]);
   const signOutBtn = btn("btn", ["Sign Out"], onLogout, { "data-action": "logout" });
+  const headerActions: HTMLElement[] = [badge];
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
+    headerActions.push(el("a", { class: "btn btn-back", href: "/" }, ["Back to Tools"]));
+  }
+  headerActions.push(signOutBtn);
   return el("header", { class: "app-header" }, [
     el("div", {}, [
       el("h1", {}, ["Variqo Site Escalation Tracker"]),
       el("span", { class: "state" }, [`As on ${asOn} — Internal Site & HO Input (WhatsApp sync enabled)`]),
     ]),
-    el("div", { class: "header-meta" }, [badge, signOutBtn]),
+    el("div", { class: "header-meta" }, headerActions),
   ]);
 }
 

@@ -91,6 +91,13 @@ function parseMembersList(body: unknown): readonly MemberInfo[] {
   });
 }
 
+function resolveApiBase(): string {
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
+    return "/api/issues";
+  }
+  return "/api/v2";
+}
+
 async function callApi<T>(
   fetcher: Fetcher,
   path: string,
@@ -98,7 +105,7 @@ async function callApi<T>(
   parse: (body: unknown) => T,
   body?: unknown,
 ): Promise<T> {
-  const res = await fetcher(`/api/v2${path}`, {
+  const res = await fetcher(`${resolveApiBase()}${path}`, {
     method,
     credentials: "same-origin",
     headers: {

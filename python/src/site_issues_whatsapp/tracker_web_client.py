@@ -121,7 +121,8 @@ def fetch_web_site_issues(
     except PublishError as exc:
         raise WebSourceError(str(exc)) from exc
 
-    url = api_url.rstrip("/") + RUNNER_SITE_ISSUES_PATH
+    base = api_url.rstrip("/")
+    url = f"{base}/runner/site_issues" if base.endswith("/api/issues") else f"{base}{RUNNER_SITE_ISSUES_PATH}"
     headers = {**creds.headers(), "User-Agent": "variqo-whatsapp-ops/1.0"}
     http_opener = opener or default_opener()
     last_err: Exception | None = None
