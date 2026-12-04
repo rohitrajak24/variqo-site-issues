@@ -529,3 +529,160 @@ def test_tracker_pdf_attachment_isolation_and_leak_precheck(
         assert "payload leak guard" in (leak_out[0].error_detail or "")
     finally:
         conn.close()
+
+
+def test_ceo_cc_head_office_and_site_coordinators_isolation(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "cc_routing.yaml"
+    cfg_path.write_text(
+        """
+version: 1
+tracker_path: "tracker.xlsx"
+sheet_name: "Escalation_Tracker"
+max_issues_per_message: 4
+head_office_recipients:
+  - name: "Head Office Desk"
+    phone: "+919900000990"
+meta:
+  api_version: "v21.0"
+  default_language: "en"
+  templates:
+    ceo_tracker_digest: "t_ceo"
+    gm_tracker_digest: "t_gm"
+    site_tracker_chaser: "t_chase"
+people_directory:
+  "CEO West":
+    role: "ceo"
+    delivery_mode: "direct"
+    include_head_office: true
+    include_site_coordinators: true
+    allowed_sites: ["Site Alpha"]
+    recipients:
+      - name: "CEO West"
+        phone: "+919900000801"
+    cc_recipients:
+      - name: "GM Planning"
+        phone: "+919900000805"
+  "CEO Jaipur":
+    role: "ceo"
+    delivery_mode: "direct"
+    include_head_office: true
+    include_site_coordinators: false
+    allowed_sites: ["Jaipur Corridor"]
+    recipients:
+      - name: "CEO Jaipur"
+        phone: "+919900000802"
+    cc_recipients:
+      - name: "GM Planning"
+        phone: "+919900000805"
+  "GM Planning":
+    role: "gm_planning"
+    delivery_mode: "direct"
+    include_head_office: true
+    recipients:
+      - name: "GM Planning"
+        phone: "+919900000805"
+site_coordinators:
+  "Site Alpha":
+    - name: "Alpha Lead"
+      phone: "+919900000811"
+  "Jaipur Corridor":
+    - name: "Jaipur Lead"
+      phone: "+919900000812"
+""",
+        encoding="utf-8",
+    )
+    cfg = load_tracker_config(cfg_path)
+    seeds = (
+        TrackerSeedRow(
+            1, "Site Alpha", "Slow piling", "2026-12-11", "Alpha Lead",
+            "10 days", "High", "M2 delay", " crew added", "CEO West", "GM Planning",
+        ),
+        TrackerSeedRow(
+            2, "Jaipur Corridor", "Night permit", "2026-12-12", "Jaipur Lead",
+            "5 days", "Medium", "Girder shift", "pending NOC", "CEO Jaipur", "",
+        ),
+    )
+    generate_tracker_workbook(
+        tmp_path / "tracker.xlsx", as_on_date=date(2026, 12, 4), seed_rows=seeds, overwrite=True
+    )
+    conn = open_store(":memory:")
+    try:
+        _, _, outcomes = run_tracker_digests(
+            cfg, conn, date(2026, 12, 4), base_dir=tmp_path, options=TrackerDigestOptions(dry_run=True)
+        )
+        west_recips = {o.recipient_key for o in outcomes if o.group_id == "ceo:ceo west"}
+        jaipur_recips = {o.recipient_key for o in outcomes if o.group_id == "ceo:ceo jaipur"}
+        # CEO West -> CEO + GM + Head Office + Site Alpha coordinator (NOT CEO Jaipur or Jaipur Lead)
+        assert west_recips == {
+            "+919900000801#p1",
+            "+919900000805#p1",
+            "+919900000990#p1",
+            "+919900000811#p1",
+        }
+        # CEO Jaipur -> CEO + GM + Head Office (include_site_coordinators=False, NOT CEO West)
+        assert jaipur_recips == {
+            "+919900000802#p1",
+            "+919900000805#p1",
+            "+919900000990#p1",
+        }
+    finally:
+        conn.close()
+
+    # Cross-CEO leak in cc_recipients or head_office_recipients is refused at load time
+    bad_cc = tmp_path / "bad_cc.yaml"
+    bad_cc.write_text(
+        cfg_path.read_text(encoding="utf-8").replace(
+            '        phone: "+919900000805"', '        phone: "+919900000802"', 1
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="Cross-CEO isolation error"):
+        load_tracker_config(bad_cc)
+
+    bad_ho = tmp_path / "bad_ho.yaml"
+    bad_ho.write_text(
+        cfg_path.read_text(encoding="utf-8").replace(
+            '    phone: "+919900000990"', '    phone: "+919900000801"'
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="Cross-CEO isolation error"):
+        load_tracker_config(bad_ho)
+
+    # OBA group mode enforces <= 7 total unique humans across recipients + cc + head_office
+    bad_group = tmp_path / "bad_group.yaml"
+    ho_entries = "\n".join(f'  - name: "HO {i}"\n    phone: "+919900009{i:03d}"' for i in range(6))
+    bad_group.write_text(
+        f"""
+version: 1
+tracker_path: "tracker.xlsx"
+sheet_name: "Escalation_Tracker"
+max_issues_per_message: 4
+head_office_recipients:
+{ho_entries}
+meta:
+  api_version: "v21.0"
+  default_language: "en"
+  templates:
+    ceo_tracker_digest: "t_ceo"
+    gm_tracker_digest: "t_gm"
+    site_tracker_chaser: "t_chase"
+people_directory:
+  "CEO Group":
+    role: "ceo"
+    delivery_mode: "group"
+    meta_group_id: "g_1"
+    include_head_office: true
+    allowed_sites: ["Site Alpha"]
+    recipients:
+      - name: "CEO Group"
+        phone: "+919900008001"
+    cc_recipients:
+      - name: "GM Planning"
+        phone: "+919900008002"
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="caps groups at 7"):
+        load_tracker_config(bad_group)
+

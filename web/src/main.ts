@@ -9,12 +9,19 @@ function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): H
   const badge = el("span", { class: "role-badge" }, [`${member.name} (${member.role})`]);
   const signOutBtn = btn("btn", ["Sign Out"], onLogout, { "data-action": "logout" });
   return el("header", { class: "app-header" }, [
-    el("div", {}, [el("h1", {}, ["Variqo Site Escalation Tracker"]), el("span", { class: "state" }, [`As on ${asOn}`])]),
+    el("div", {}, [
+      el("h1", {}, ["Variqo Site Escalation Tracker"]),
+      el("span", { class: "state" }, [`As on ${asOn} — Internal Site & HO Input (WhatsApp sync enabled)`]),
+    ]),
     el("div", { class: "header-meta" }, [badge, signOutBtn]),
   ]);
 }
 
-export async function mountSiteIssuesApp(root: HTMLElement, api: SiteIssuesApi = createSiteIssuesApi()): Promise<void> {
+export async function mountSiteIssuesApp(
+  root: HTMLElement,
+  api: SiteIssuesApi = createSiteIssuesApi(),
+  onAccessLogout: () => void = () => window.location.assign("/cdn-cgi/access/logout"),
+): Promise<void> {
   const render = async (): Promise<void> => {
     root.replaceChildren(el("p", { class: "state" }, ["Loading site issues..."]));
     let member: MemberInfo;
@@ -41,6 +48,10 @@ export async function mountSiteIssuesApp(root: HTMLElement, api: SiteIssuesApi =
         member.role === "admin" ? api.listMembers() : Promise.resolve([]),
       ]);
       const header = renderHeader(member, list.as_on, () => {
+        if (member.authMode === "access") {
+          onAccessLogout();
+          return;
+        }
         void api.logout().then(() => render());
       });
       const issuesCard = siteIssuesCard(list, canEnter, {

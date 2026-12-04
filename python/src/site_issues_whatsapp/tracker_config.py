@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -40,6 +40,9 @@ class TrackerRecipientGroup:
     role: ExecutiveRole
     delivery_mode: DeliveryMode
     recipients: tuple[PersonContact, ...]
+    cc_recipients: tuple[PersonContact, ...] = ()
+    include_head_office: bool = True
+    include_site_coordinators: bool = False
     meta_group_id: str | None = None
     allowed_sites: frozenset[str] = frozenset()
 
@@ -55,6 +58,7 @@ class TrackerRoutingConfig:
     meta: TrackerTemplates
     people_directory: Mapping[str, TrackerRecipientGroup]
     site_coordinators: Mapping[str, tuple[PersonContact, ...]]
+    head_office_recipients: tuple[PersonContact, ...] = ()
     web_api_url: str | None = None
     site_input_sources: Mapping[str, SiteInputSource] = None  # type: ignore[assignment]
 
@@ -124,22 +128,79 @@ def _parse_allowed_sites(raw: Any, ctx: str) -> frozenset[str]:
     return frozenset(sites)
 
 
-def _validate_disjoint_ceos(directory: Mapping[str, TrackerRecipientGroup]) -> None:
-    """Enforce zero shared phones, OBA group IDs, or overlapping allowed_sites across CEOs."""
-    ceo_phones: dict[str, str] = {}
+def _parse_optional_contacts(items: Any, ctx: str) -> tuple[PersonContact, ...]:
+    if items is None:
+        return ()
+    if isinstance(items, list) and not items:
+        return ()
+    return _parse_contacts(items, ctx)
+
+
+def _check_group_cap(
+    entry: TrackerRecipientGroup, head_office: Sequence[PersonContact]
+) -> None:
+    if entry.delivery_mode != "group":
+        return
+    combined: set[str] = {c.phone for c in entry.recipients}
+    combined.update(c.phone for c in entry.cc_recipients)
+    if entry.include_head_office:
+        combined.update(c.phone for c in head_office)
+    if len(combined) > META_GROUP_MAX_HUMANS:
+        raise ConfigError(
+            f"people_directory.{entry.display_name}: Official Meta Groups API caps groups at "
+            f"{META_GROUP_MAX_HUMANS} unique humans across recipients+cc+head_office (got {len(combined)})"
+        )
+
+
+def _validate_ceo_secondary_isolation(
+    directory: Mapping[str, TrackerRecipientGroup],
+    ceo_primary_phones: Mapping[str, str],
+    head_office: Sequence[PersonContact],
+    site_coordinators: Mapping[str, tuple[PersonContact, ...]],
+) -> None:
+    for entry in directory.values():
+        _check_group_cap(entry, head_office)
+        if entry.role == "ceo":
+            for cc in entry.cc_recipients:
+                owner = ceo_primary_phones.get(cc.phone)
+                if owner is not None and owner != entry.display_name:
+                    raise ConfigError(
+                        f"Cross-CEO isolation error: CEO '{owner}' phone '{cc.phone}' "
+                        f"cannot be in cc_recipients of '{entry.display_name}'"
+                    )
+    for ho in head_office:
+        if ho.phone in ceo_primary_phones:
+            raise ConfigError(
+                f"Cross-CEO isolation error: CEO phone '{ho.phone}' cannot be in head_office_recipients"
+            )
+    for site_name, coords in site_coordinators.items():
+        for coord in coords:
+            if coord.phone in ceo_primary_phones:
+                raise ConfigError(
+                    f"Cross-CEO isolation error: CEO phone '{coord.phone}' cannot be a coordinator for '{site_name}'"
+                )
+
+
+def _validate_disjoint_ceos(
+    directory: Mapping[str, TrackerRecipientGroup],
+    head_office: Sequence[PersonContact],
+    site_coordinators: Mapping[str, tuple[PersonContact, ...]],
+) -> None:
+    """Enforce zero shared CEO primary phones, OBA group IDs, or overlapping allowed_sites across CEOs."""
+    ceo_primary_phones: dict[str, str] = {}
     ceo_groups: dict[str, str] = {}
     ceo_sites: dict[str, str] = {}
     for entry in directory.values():
         if entry.role != "ceo":
             continue
         for recip in entry.recipients:
-            prev = ceo_phones.get(recip.phone)
+            prev = ceo_primary_phones.get(recip.phone)
             if prev is not None and prev != entry.display_name:
                 raise ConfigError(
                     f"Cross-CEO isolation error: phone '{recip.phone}' is shared between "
                     f"'{prev}' and '{entry.display_name}'"
                 )
-            ceo_phones[recip.phone] = entry.display_name
+            ceo_primary_phones[recip.phone] = entry.display_name
         if entry.meta_group_id:
             prev_g = ceo_groups.get(entry.meta_group_id)
             if prev_g is not None and prev_g != entry.display_name:
@@ -156,6 +217,7 @@ def _validate_disjoint_ceos(directory: Mapping[str, TrackerRecipientGroup]) -> N
                     f"for both '{prev_s}' and '{entry.display_name}'"
                 )
             ceo_sites[site_key] = entry.display_name
+    _validate_ceo_secondary_isolation(directory, ceo_primary_phones, head_office, site_coordinators)
 
 
 def _parse_people(raw: Any) -> dict[str, TrackerRecipientGroup]:
@@ -173,11 +235,13 @@ def _parse_people(raw: Any) -> dict[str, TrackerRecipientGroup]:
         if mode not in ("direct", "group"):
             raise ConfigError(f"{ctx}: delivery_mode must be 'direct' or 'group'")
         recipients = _parse_contacts(entry.get("recipients"), f"{ctx}.recipients")
-        if mode == "group" and len(recipients) > META_GROUP_MAX_HUMANS:
-            raise ConfigError(
-                f"{ctx}: Official Meta Groups API caps groups at {META_GROUP_MAX_HUMANS} humans "
-                f"(got {len(recipients)})"
-            )
+        cc_recipients = _parse_optional_contacts(entry.get("cc_recipients"), f"{ctx}.cc_recipients")
+        inc_ho = entry.get("include_head_office", True)
+        if not isinstance(inc_ho, bool):
+            raise ConfigError(f"{ctx}: include_head_office must be a boolean")
+        inc_site = entry.get("include_site_coordinators", False)
+        if not isinstance(inc_site, bool):
+            raise ConfigError(f"{ctx}: include_site_coordinators must be a boolean")
         raw_gid = entry.get("meta_group_id")
         gid = str(raw_gid).strip() if isinstance(raw_gid, str) and raw_gid.strip() else None
         allowed = _parse_allowed_sites(entry.get("allowed_sites"), ctx)
@@ -190,10 +254,12 @@ def _parse_people(raw: Any) -> dict[str, TrackerRecipientGroup]:
             role=role,  # type: ignore[arg-type]
             delivery_mode=mode,  # type: ignore[arg-type]
             recipients=recipients,
+            cc_recipients=cc_recipients,
+            include_head_office=inc_ho,
+            include_site_coordinators=inc_site,
             meta_group_id=gid,
             allowed_sites=allowed,
         )
-    _validate_disjoint_ceos(directory)
     return directory
 
 
@@ -255,14 +321,19 @@ def load_tracker_config(path: Path) -> TrackerRoutingConfig:
         raise ConfigError("max_issues_per_message must be a positive integer")
     raw_url = raw.get("web_api_url")
     web_api_url = str(raw_url).strip().rstrip("/") if isinstance(raw_url, str) and raw_url.strip() else None
+    directory = _parse_people(raw.get("people_directory"))
+    coords = _parse_site_coordinators(raw.get("site_coordinators"))
+    head_office = _parse_optional_contacts(raw.get("head_office_recipients"), "head_office_recipients")
+    _validate_disjoint_ceos(directory, head_office, coords)
     return TrackerRoutingConfig(
         version=version,
         tracker_path=_req_str(raw, "tracker_path", "root"),
         sheet_name=str(raw.get("sheet_name", "Escalation_Tracker")).strip() or "Escalation_Tracker",
         max_issues_per_message=max_issues,
         meta=_parse_templates(raw.get("meta")),
-        people_directory=_parse_people(raw.get("people_directory")),
-        site_coordinators=_parse_site_coordinators(raw.get("site_coordinators")),
+        people_directory=directory,
+        site_coordinators=coords,
+        head_office_recipients=head_office,
         web_api_url=web_api_url,
         site_input_sources=_parse_site_input_sources(raw.get("site_input_sources")),
     )

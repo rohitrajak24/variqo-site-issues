@@ -48,12 +48,14 @@ async function routePersonEndpoints(
   request: Request,
   env: WorkerEnv,
   member: Awaited<ReturnType<typeof authenticatePerson>>,
+  teamDomain: string,
   now: Date,
   requestId: string,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/api/v2/auth/me" && request.method === "GET") {
-    return jsonResponse(200, { authenticated: true, member }, requestId);
+    const authMode = teamDomain !== "" && (env.ACCESS_AUD ?? "") !== "" ? "access" : "passcode";
+    return jsonResponse(200, { authenticated: true, auth_mode: authMode, member }, requestId);
   }
   if (url.pathname === "/api/v2/admin/members") {
     if (request.method === "GET") {
@@ -100,7 +102,7 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
   const fetcher = deps.keyFetcher ?? ((targetUrl: string) => fetch(targetUrl));
   const member = await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
-  return routePersonEndpoints(request, env, member, now, requestId);
+  return routePersonEndpoints(request, env, member, teamDomain, now, requestId);
 }
 
 export async function handleRequest(request: Request, env: WorkerEnv, deps: AppDeps = {}): Promise<Response> {

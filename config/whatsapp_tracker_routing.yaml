@@ -23,6 +23,10 @@ meta:
 # Maps normalized executive names (from Excel columns "CEOs" and "Planning GM")
 # to WhatsApp delivery targets (`direct` 1-to-1 or `group` OBA <= 7 humans).
 # `allowed_sites` is strictly disjoint across CEOs so one CEO never sees another CEO's sites.
+# Optional `cc_recipients`, `include_head_office`, and `include_site_coordinators` copy
+# internal GM / Head Office / Site Leads onto a CEO channel while keeping CEOs strictly isolated.
+head_office_recipients: []
+
 people_directory:
   "CEO West":
     role: "ceo"

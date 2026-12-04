@@ -184,7 +184,40 @@ def _view_targets(
                 f"Executive '{view.recipient_name}' uses delivery_mode='group' with null meta_group_id",
             )
         return "group", [(f"{entry.meta_group_id}#p{part_idx}", entry.meta_group_id)], None
-    return "direct", [(f"{r.phone}#p{part_idx}", r.phone) for r in entry.recipients], None
+
+    ordered_phones: list[str] = []
+    seen: set[str] = set()
+    for contact in (*entry.recipients, *entry.cc_recipients):
+        if contact.phone not in seen:
+            seen.add(contact.phone)
+            ordered_phones.append(contact.phone)
+    if entry.include_head_office:
+        for contact in cfg.head_office_recipients:
+            if contact.phone not in seen:
+                seen.add(contact.phone)
+                ordered_phones.append(contact.phone)
+    if entry.include_site_coordinators:
+        for row in view.rows:
+            for coord in cfg.site_coordinators.get(normalize_person_key(row.site), ()):
+                if coord.phone not in seen:
+                    seen.add(coord.phone)
+                    ordered_phones.append(coord.phone)
+
+    if view.role == "ceo":
+        other_ceo_phones = {
+            r.phone
+            for other in cfg.people_directory.values()
+            if other.role == "ceo" and other.normalized_key != view.normalized_key
+            for r in other.recipients
+        }
+        leak = sorted(seen & other_ceo_phones)
+        if leak:
+            return (
+                "direct",
+                [],
+                f"Cross-CEO isolation guard blocked outgoing targets {leak} on '{view.recipient_name}'",
+            )
+    return "direct", [(f"{phone}#p{part_idx}", phone) for phone in ordered_phones], None
 
 
 def _write_isolated_board(

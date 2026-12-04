@@ -6,10 +6,13 @@ import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type Site
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 export type MemberRole = "admin" | "editor" | "viewer";
 
+export type AuthMode = "access" | "passcode";
+
 export interface MemberInfo {
   readonly email: string;
   readonly name: string;
   readonly role: MemberRole;
+  readonly authMode?: AuthMode;
 }
 
 export interface MemberInput {
@@ -38,7 +41,9 @@ function parseMember(raw: unknown): MemberInfo {
 
 function parseAuthMember(body: unknown): MemberInfo {
   const root = record(body, "auth");
-  return parseMember(root["member"]);
+  const modeRaw = optText(root, "auth_mode", "auth");
+  const authMode: AuthMode = modeRaw === "access" ? "access" : "passcode";
+  return { ...parseMember(root["member"]), authMode };
 }
 
 function parseMembersList(body: unknown): readonly MemberInfo[] {

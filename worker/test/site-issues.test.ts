@@ -303,7 +303,12 @@ describe("standalone variqo-site-issues worker", () => {
     );
     expect(meRes.status).toBe(200);
     const meBody = (await meRes.json()) as Record<string, unknown>;
+    expect(meBody["auth_mode"]).toBe("passcode");
     expect((meBody["member"] as Record<string, unknown>)["role"]).toBe("admin");
+
+    const accessMe = await apiCall("GET", "/api/v2/auth/me", { email: "admin@example.com" });
+    expect(accessMe.status).toBe(200);
+    expect(accessMe.body["auth_mode"]).toBe("access");
 
     const addMemberRes = await handleRequest(
       new Request("https://issues.example/api/v2/admin/members", {

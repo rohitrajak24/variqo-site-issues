@@ -173,8 +173,22 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(root.querySelector('[data-card="admin-members"]')).not.toBeNull();
 
     signedInRole = "viewer";
-    await mountSiteIssuesApp(root, api);
+    let accessLogoutCalled = 0;
+    const accessApi = createSiteIssuesApi(async (url) => {
+      if (url === "/api/v2/auth/me") {
+        return new Response(
+          JSON.stringify({ authenticated: true, auth_mode: "access", member: { email: "v@variqo.in", name: "Viewer", role: "viewer" } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(LIST), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    await mountSiteIssuesApp(root, accessApi, () => {
+      accessLogoutCalled += 1;
+    });
     expect(root.querySelector('[data-form="site-issues"]')).toBeNull();
     expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
+    (root.querySelector('button[data-action="logout"]') as HTMLButtonElement).click();
+    expect(accessLogoutCalled).toBe(1);
   });
 });

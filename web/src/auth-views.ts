@@ -31,7 +31,9 @@ export function loginCard(
   });
   return el("section", { class: "card login-card", "data-card": "login" }, [
     el("h1", {}, ["Variqo Site Escalation Tracker"]),
-    el("p", { class: "state" }, ["Sign in with your authorized Variqo work email and team passcode."]),
+    el("p", { class: "state" }, [
+      "Internal portal for Site Team & Head Office input (CEOs receive automated WhatsApp briefings).",
+    ]),
     form,
   ]);
 }
