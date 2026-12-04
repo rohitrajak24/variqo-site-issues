@@ -10,7 +10,7 @@ function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): H
   const badge = el("span", { class: "role-badge" }, [`${member.name} — ${scopeLabel}`]);
   const signOutBtn = btn("btn", ["Sign Out"], onLogout, { "data-action": "logout" });
   const headerActions: HTMLElement[] = [badge];
-  if (typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
+  if (member.role === "admin" && typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
     headerActions.push(el("a", { class: "btn btn-back", href: "/" }, ["Back to Tools"]));
   }
   headerActions.push(signOutBtn);

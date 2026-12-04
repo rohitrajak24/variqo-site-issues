@@ -131,24 +131,55 @@ function siteControlFor(allowedSites: readonly string[] | null): HTMLElement {
   return el("input", { name: "site_name", type: "text", required: "", autocomplete: "off" });
 }
 
-function issueFormBlock(
+function resolveSiteChoice(preferredSite: string, allowedSites: readonly string[] | null): string {
+  if (allowedSites === null) {
+    return preferredSite;
+  }
+  if (preferredSite !== "" && allowedSites.includes(preferredSite)) {
+    return preferredSite;
+  }
+  return allowedSites[0] ?? "";
+}
+
+function clearIssueFields(
+  form: HTMLFormElement,
   asOn: string,
-  actions: SiteIssuesActions,
+  preferredSite: string,
   allowedSites: readonly string[] | null,
-): { readonly node: HTMLElement; readonly prefillUpdate: (row: SiteIssueRow) => void } {
-  const message = messageLine();
-  const title = el("h3", {}, ["Log or update site issue"]);
-  const save = el("button", { type: "submit", class: "btn btn-main" }, ["Save issue"]);
-  const cancel = el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel update"]);
+): void {
+  setValue(form, "site_name", resolveSiteChoice(preferredSite, allowedSites));
+  setValue(form, "issue", "");
+  setValue(form, "criticality", "");
+  setValue(form, "timeline", "");
+  setValue(form, "responsibility", "");
+  setValue(form, "opened_on", asOn);
+  setValue(form, "impact", "");
+  setValue(form, "current_status", "");
+  setValue(form, "ceo_name", "");
+  setValue(form, "gm_planning", "");
+}
+
+function populateIssueForm(form: HTMLFormElement, row: SiteIssueRow): void {
+  setValue(form, "site_name", row.site_name);
+  setValue(form, "issue", row.issue);
+  setValue(form, "criticality", row.criticality);
+  setValue(form, "timeline", row.timeline ?? "");
+  setValue(form, "responsibility", row.responsibility);
+  setValue(form, "opened_on", row.opened_on);
+  setValue(form, "impact", row.impact);
+  setValue(form, "current_status", row.current_status);
+  setValue(form, "ceo_name", row.ceo_name);
+  setValue(form, "gm_planning", row.gm_planning);
+}
+
+function issueFormFields(asOn: string, allowedSites: readonly string[] | null): HTMLElement[] {
   const critSelect = sel({ name: "criticality" }, [
     ["", "Select criticality"],
     ["High", "High"],
     ["Medium", "Medium"],
     ["Low", "Low"],
   ]);
-
-  const form = el("form", { class: "priority-form entry-form", "data-form": "site-issues" }, [
-    title,
+  return [
     field("Site", siteControlFor(allowedSites)),
     field("Issue", el("input", { name: "issue", type: "text", required: "", autocomplete: "off" })),
     field("Criticality", critSelect),
@@ -159,19 +190,46 @@ function issueFormBlock(
     field("Current status", el("input", { name: "current_status", type: "text", autocomplete: "off" })),
     field("CEOs", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
     field("Planning GM", el("input", { name: "gm_planning", type: "text", autocomplete: "off" })),
+  ];
+}
+
+function issueFormBlock(
+  asOn: string,
+  actions: SiteIssuesActions,
+  allowedSites: readonly string[] | null,
+): {
+  readonly node: HTMLElement;
+  readonly prefillUpdate: (row: SiteIssueRow) => void;
+  readonly startNew: (preferredSite?: string) => void;
+} {
+  const message = messageLine();
+  const title = el("h3", {}, ["Add new site issue"]);
+  const save = el("button", { type: "submit", class: "btn btn-main" }, ["Add issue"]);
+  const cancel = el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel update"]);
+
+  const form = el("form", { class: "priority-form entry-form", "data-form": "site-issues" }, [
+    title,
+    ...issueFormFields(asOn, allowedSites),
     message,
     save,
     cancel,
   ]);
 
   let supersedes: string | null = null;
-  const reset = (): void => {
+  const resetToNew = (preferredSite = ""): void => {
     supersedes = null;
-    title.textContent = "Log or update site issue";
+    clearIssueFields(form, asOn, preferredSite, allowedSites);
+    title.textContent = "Add new site issue";
+    save.textContent = "Add issue";
     cancel.hidden = true;
     hideMessage(message);
   };
-  cancel.addEventListener("click", reset);
+  const startNew = (preferredSite = ""): void => {
+    resetToNew(preferredSite);
+    form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    (form.querySelector('input[name="issue"]') as HTMLInputElement | null)?.focus?.();
+  };
+  cancel.addEventListener("click", () => resetToNew());
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -191,24 +249,16 @@ function issueFormBlock(
   });
 
   const prefillUpdate = (row: SiteIssueRow): void => {
-    setValue(form, "site_name", row.site_name);
-    setValue(form, "issue", row.issue);
-    setValue(form, "criticality", row.criticality);
-    setValue(form, "timeline", row.timeline ?? "");
-    setValue(form, "responsibility", row.responsibility);
-    setValue(form, "opened_on", row.opened_on);
-    setValue(form, "impact", row.impact);
-    setValue(form, "current_status", row.current_status);
-    setValue(form, "ceo_name", row.ceo_name);
-    setValue(form, "gm_planning", row.gm_planning);
+    populateIssueForm(form, row);
     supersedes = row.entry_id;
-    title.textContent = `Update ${row.site_name}: ${row.issue} (saved as new version)`;
+    title.textContent = `Updating existing issue: ${row.site_name} — ${row.issue}`;
+    save.textContent = "Save update";
     cancel.hidden = false;
     hideMessage(message);
     form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   };
 
-  return { node: form, prefillUpdate };
+  return { node: form, prefillUpdate, startNew };
 }
 
 function makeResolveHandler(
@@ -268,7 +318,7 @@ function renderSiteIssueTable(
   host.replaceChildren(
     entryTable(
       "Daily site escalation issues",
-      `Open issues as on ${list.as_on}; each update creates an append-only row and auto-ages daily`,
+      `Showing ${visible.length} open issue(s) as on ${list.as_on} — click "+ Add New Issue" to log another issue for this site, or "Update" on any row to edit it`,
       heads,
       buildRows(visible, canEnter, onUpdate, onResolve),
     ),
@@ -295,9 +345,15 @@ export function siteIssuesCard(
   const exportBtn = btn("btn", ["Export Excel (.xlsx)"], () => {
     exporter(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
   });
-  const toolbar = el("div", { class: "form-toolbar" }, [field("Site filter", filterSelect), exportBtn]);
   const tableHost = el("div", {});
   const editor = canEnter ? issueFormBlock(list.as_on, actions, allowedSites) : null;
+  const toolbarItems: HTMLElement[] = [field("Site filter", filterSelect), exportBtn];
+  if (editor !== null) {
+    toolbarItems.push(
+      btn("btn btn-main", ["+ Add New Issue"], () => editor.startNew(filterSelect.value), { "data-action": "new-issue" }),
+    );
+  }
+  const toolbar = el("div", { class: "form-toolbar" }, toolbarItems);
   const actionMsg = messageLine();
   const handleResolve = makeResolveHandler(actions, actionMsg);
   const redraw = (selectedSite: string): void =>

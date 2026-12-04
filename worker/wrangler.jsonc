@@ -30,7 +30,7 @@
   ],
   "vars": {
     "ACCESS_TEAM_DOMAIN": "https://rohit-rajak.cloudflareaccess.com",
-    "ACCESS_AUD": "06163e2ead8fe40bc3292578a8d0a8c2f695159509bf449771c2e3b10ae727be",
+    "ACCESS_AUD": "e2057e1b63275d74f7d55f627293fb9adc9bb961a50b915011e2d172eadbb3b4",
     "MICROSOFT_TENANT_ID": "",
     "MICROSOFT_CLIENT_ID": ""
   }

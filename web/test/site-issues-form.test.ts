@@ -106,10 +106,26 @@ describe("standalone mobile daily site escalation issues UI", () => {
     });
     expect(reloaded).toBe(1);
 
+    // Clicking "+ Add New Issue" after an Update clears supersedes and lets the user log another issue for the same site
+    updateBtn.click();
+    const newIssueBtn = root.querySelector('button[data-action="new-issue"]') as HTMLButtonElement;
+    newIssueBtn.click();
+    (form.querySelector('input[name="site_name"]') as HTMLInputElement).value = "Site Alpha";
+    (form.querySelector('input[name="issue"]') as HTMLInputElement).value = "Batching plant sensor fault";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+
+    expect(savedPayloads[1]).toMatchObject({
+      site_name: "Site Alpha",
+      issue: "Batching plant sensor fault",
+      resolved: 0,
+    });
+    expect(savedPayloads[1]?.supersedes).toBeUndefined();
+
     const resolveBtn = root.querySelector('tr[data-entry="SI20261204060000cc22dd"] button[data-action="resolve-issue"]') as HTMLButtonElement;
     resolveBtn.click();
     await settle();
-    expect(savedPayloads[1]).toMatchObject({
+    expect(savedPayloads[2]).toMatchObject({
       site_name: "Jaipur Corridor",
       resolved: 1,
       supersedes: "SI20261204060000cc22dd",
@@ -120,6 +136,32 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(exports).toEqual(["Site_Escalation_Tracker_2026-12-04.xlsx"]);
     const sheet = buildSiteIssuesExportSheet(LIST);
     expect(sheet.styledRows?.[3]).toContainEqual({ v: "CEOs", s: "vHdr" });
+  });
+
+  it("hides Back to Tools and Team Access for non-admin editors on /issues/", async () => {
+    window.history.replaceState({}, "", "/issues/");
+    try {
+      const api = createSiteIssuesApi(async (url) => {
+        if (url === "/api/issues/auth/me") {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              auth_mode: "access",
+              member: { email: "editor@variqo.in", name: "Site Editor", role: "editor", allowed_sites: ["DBK"] },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify(LIST), { status: 200, headers: { "content-type": "application/json" } });
+      });
+      await mountSiteIssuesApp(root, api);
+      expect(root.querySelector("a.btn-back")).toBeNull();
+      expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
+      const siteSel = root.querySelector('select[name="site_name"]') as HTMLSelectElement;
+      expect(Array.from(siteSel.options).map((o) => o.value)).toEqual(["DBK"]);
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
   });
 
   it("renders Sign-In (passcode & Microsoft SSO), locks site dropdown for assigned editors, and shows Team Access", async () => {
