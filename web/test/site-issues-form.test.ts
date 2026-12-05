@@ -90,9 +90,34 @@ describe("standalone mobile daily site escalation issues UI", () => {
     filter.value = "";
     filter.dispatchEvent(new Event("change"));
 
+    // 1-tap Criticality pill, +7d quick timeline chip, and Site -> CEO/GM auto-fill
+    const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    (form.querySelector('input[name="site_name"]') as HTMLInputElement).value = "SLB";
+    form.querySelector('input[name="site_name"]')?.dispatchEvent(new Event("input"));
+    expect((form.querySelector('input[name="ceo_name"]') as HTMLInputElement).value).toBe("Mr. Pawan Saluja");
+    expect((form.querySelector('input[name="gm_planning"]') as HTMLInputElement).value).toBe("Mr. Rakesh More");
+
+    (form.querySelector('button[data-crit-pill="High"]') as HTMLButtonElement).click();
+    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
+
+    (form.querySelector('button[data-date-offset="7"]') as HTMLButtonElement).click();
+    expect((form.querySelector('input[name="timeline"]') as HTMLInputElement).value).toBe("2026-12-11");
+
+    // Search & priority filter chips narrow visible rows
+    const searchBox = root.querySelector('input[name="issue_search"]') as HTMLInputElement;
+    searchBox.value = "Night permit";
+    searchBox.dispatchEvent(new Event("input"));
+    expect(root.querySelectorAll("tbody tr").length).toBe(1);
+    searchBox.value = "";
+    searchBox.dispatchEvent(new Event("input"));
+
+    (root.querySelector('button[data-crit-filter="High"]') as HTMLButtonElement).click();
+    expect(root.querySelectorAll("tbody tr").length).toBe(1);
+    (root.querySelector('button[data-crit-filter="all"]') as HTMLButtonElement).click();
+    expect(root.querySelectorAll("tbody tr").length).toBe(2);
+
     const updateBtn = root.querySelector('tr[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement;
     updateBtn.click();
-    const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
     const statusInput = form.querySelector('input[name="current_status"]') as HTMLInputElement;
     statusInput.value = "18 piles/day after rig 2";
     form.dispatchEvent(new Event("submit", { cancelable: true }));

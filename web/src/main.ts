@@ -1,4 +1,4 @@
-// Standalone browser entrypoint with Microsoft Entra SSO / Passcode fallback and strict per-site lock.
+// Standalone browser entrypoint with sleek header, toast feedback, and collapsible admin drawers.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
 import { createSiteIssuesApi, type AuthConfig, type MemberInfo, type SiteIssuesApi } from "./client";
 import { btn, el } from "./dom";
@@ -6,21 +6,47 @@ import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
 import { whatsappAdminCard } from "./whatsapp-admin-view";
 
+function initialsFor(name: string): string {
+  const parts = name.trim().split(/\s+/).filter((p) => p !== "");
+  if (parts.length === 0) return "V";
+  if (parts.length === 1) return (parts[0]?.slice(0, 2) ?? "V").toUpperCase();
+  return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
+}
+
 function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): HTMLElement {
   const scopeLabel = member.role === "admin" ? "All Sites (Admin)" : (member.allowedSites ?? []).join(", ") || "No site assigned";
-  const badge = el("span", { class: "role-badge" }, [`${member.name} — ${scopeLabel}`]);
-  const signOutBtn = btn("btn", ["Sign Out"], onLogout, { "data-action": "logout" });
+  const badge = el("span", { class: "role-badge" }, [
+    el("span", { class: "avatar-dot", "aria-hidden": "true" }, [initialsFor(member.name)]),
+    `${member.name} · ${scopeLabel}`,
+  ]);
+  const signOutBtn = btn("btn btn-ghost", ["Sign Out"], onLogout, { "data-action": "logout" });
   const headerActions: HTMLElement[] = [badge];
   if (member.role === "admin" && typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
-    headerActions.push(el("a", { class: "btn btn-back", href: "/" }, ["Back to Tools"]));
+    headerActions.push(el("a", { class: "btn btn-ghost btn-back", href: "/" }, ["Back to Tools"]));
   }
   headerActions.push(signOutBtn);
   return el("header", { class: "app-header" }, [
-    el("div", {}, [
-      el("h1", {}, ["Variqo Site Escalation Tracker"]),
-      el("span", { class: "state" }, [`As on ${asOn} — Internal Site & HO Input (WhatsApp sync enabled)`]),
+    el("div", { class: "brand-wrap" }, [
+      el("div", { class: "brand-mark", "aria-hidden": "true" }, ["V"]),
+      el("div", {}, [
+        el("h1", {}, ["Variqo Site Escalation Tracker"]),
+        el("span", { class: "header-sub" }, [
+          el("span", { class: "live-dot", "aria-hidden": "true" }),
+          `As on ${asOn} · Auto-syncs to CEO WhatsApp`,
+        ]),
+      ]),
     ]),
     el("div", { class: "header-meta" }, headerActions),
+  ]);
+}
+
+function adminDrawer(title: string, countText: string, body: HTMLElement): HTMLElement {
+  return el("details", { class: "admin-drawer" }, [
+    el("summary", { class: "admin-drawer-summary" }, [
+      el("span", {}, [title]),
+      el("span", { class: "drawer-count" }, [countText]),
+    ]),
+    el("div", { class: "admin-drawer-body" }, [body]),
   ]);
 }
 
@@ -45,11 +71,47 @@ async function renderLoginScreen(
   );
 }
 
+function appendAdminDrawers(
+  nodes: HTMLElement[],
+  members: readonly import("./client").MemberInfo[],
+  whatsappState: import("./client").WhatsappAdminState | null,
+  auditLogs: readonly import("./client").AuditLogEntry[],
+  api: SiteIssuesApi,
+  render: () => Promise<void>,
+): void {
+  nodes.push(
+    adminDrawer(
+      "Team Access & Assigned Sites",
+      `${members.length} members`,
+      adminMembersCard(members, async (input) => {
+        await api.saveMember(input);
+        await render();
+      }),
+    ),
+  );
+  if (whatsappState !== null) {
+    nodes.push(
+      adminDrawer(
+        "WhatsApp Instant CEO Routing & Delivery Log",
+        `${whatsappState.channels.length} CEOs · ${whatsappState.recent_events.length} events`,
+        whatsappAdminCard(whatsappState, {
+          saveChannel: (input) => api.saveWhatsappChannel(input).then(() => undefined),
+          sendTest: (channelKey) => api.sendWhatsappTest(channelKey),
+          reload: () => render(),
+        }),
+      ),
+    );
+  }
+  nodes.push(adminDrawer("Employee Activity & Edit Log", `${auditLogs.length} entries`, auditLogCard(auditLogs)));
+}
+
 export async function mountSiteIssuesApp(
   root: HTMLElement,
   api: SiteIssuesApi = createSiteIssuesApi(),
   onAccessLogout: () => void = () => window.location.assign("/cdn-cgi/access/logout"),
 ): Promise<void> {
+  let pendingNotice: string | null = null;
+
   const render = async (): Promise<void> => {
     root.replaceChildren(el("p", { class: "state" }, ["Loading site issues..."]));
     let member: MemberInfo;
@@ -84,30 +146,21 @@ export async function mountSiteIssuesApp(
         canEnter,
         {
           save: (entry) => api.save(entry),
-          reload: () => {
+          reload: (notice) => {
+            pendingNotice = notice ?? null;
             void render();
           },
         },
         member.role === "admin" ? null : member.allowedSites,
       );
-      const nodes: HTMLElement[] = [header, issuesCard];
+      const nodes: HTMLElement[] = [header];
+      if (pendingNotice !== null) {
+        nodes.push(el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [pendingNotice]));
+        pendingNotice = null;
+      }
+      nodes.push(issuesCard);
       if (member.role === "admin") {
-        nodes.push(
-          adminMembersCard(members, async (input) => {
-            await api.saveMember(input);
-            await render();
-          }),
-        );
-        if (whatsappState !== null) {
-          nodes.push(
-            whatsappAdminCard(whatsappState, {
-              saveChannel: (input) => api.saveWhatsappChannel(input).then(() => undefined),
-              sendTest: (channelKey) => api.sendWhatsappTest(channelKey),
-              reload: () => render(),
-            }),
-          );
-        }
-        nodes.push(auditLogCard(auditLogs));
+        appendAdminDrawers(nodes, members, whatsappState, auditLogs, api, render);
       }
       root.replaceChildren(...nodes);
     } catch (err) {

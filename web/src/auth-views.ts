@@ -41,8 +41,9 @@ export function loginCard(
   authError: string | null,
   onLogin: (email: string, passcode: string) => Promise<void>,
 ): HTMLElement {
+  const brand = el("div", { class: "brand-mark", "aria-hidden": "true" }, ["V"]);
   const children: HTMLElement[] = [
-    el("h1", {}, ["Variqo Site Escalation Tracker"]),
+    el("div", { class: "login-brand" }, [brand, el("h1", {}, ["Variqo Site Escalation Tracker"])]),
     el("p", { class: "state" }, [
       "Internal portal for Site Team & Head Office input (CEOs receive automated WhatsApp briefings).",
     ]),
@@ -191,9 +192,9 @@ export function auditLogCard(logs: readonly AuditLogEntry[]): HTMLElement {
   }
   const rows = logs.map((entry) =>
     el("tr", {}, [
-      el("td", {}, [formatIstTime(entry.occurred_at)]),
+      el("td", { class: "num-cell" }, [formatIstTime(entry.occurred_at)]),
       el("td", {}, [entry.actor]),
-      el("td", {}, [AUDIT_LABELS[entry.action] ?? entry.action]),
+      el("td", {}, [el("span", { class: "badge badge-open" }, [AUDIT_LABELS[entry.action] ?? entry.action])]),
       el("td", {}, [entry.entry_id]),
       el("td", {}, [formatAuditDetail(entry.detail)]),
     ]),

@@ -116,17 +116,25 @@ function buildChannelForm(
   return { form, msg };
 }
 
+const WA_STATUS_CLASS: Readonly<Record<string, string>> = {
+  sent: "badge badge-low",
+  queued: "badge badge-open",
+  failed: "badge badge-high",
+  blocked_leak: "badge badge-high",
+  dead_letter: "badge badge-high",
+};
+
 function buildDeliveryEventsNode(state: WhatsappAdminState): HTMLElement {
   if (state.recent_events.length === 0) {
     return noData("No instant WhatsApp alerts dispatched yet.");
   }
   const rows = state.recent_events.map((ev) =>
     el("tr", {}, [
-      el("td", {}, [formatIstShort(ev.occurred_at)]),
-      el("td", {}, [ev.site_name]),
+      el("td", { class: "num-cell" }, [formatIstShort(ev.occurred_at)]),
+      el("td", {}, [el("span", { class: "site-pill" }, [ev.site_name])]),
       el("td", {}, [`${ev.recipient_name} (${ev.target})`]),
       el("td", {}, [ev.action_type]),
-      el("td", {}, [`${ev.status} [${ev.transport}]`]),
+      el("td", {}, [el("span", { class: WA_STATUS_CLASS[ev.status] ?? "badge badge-open" }, [`${ev.status} · ${ev.transport}`])]),
       el("td", {}, [ev.error_detail || ev.provider_msg_id || "-"]),
     ]),
   );

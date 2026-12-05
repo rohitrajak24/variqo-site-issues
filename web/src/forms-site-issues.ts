@@ -1,22 +1,36 @@
-// Mobile-first Daily Site Escalation Issues card:
-// - 1-tap Update (pre-fills supersedes) and 1-tap Resolve
-// - Auto-calculated Aging (`aging_days`)
-// - Site dropdown filter + 1-click 11-column Excel (.xlsx) export for Planning GM
+// Beautified, frictionless Daily Site Escalation Issues workspace:
+// - Top KPI strip (Open, High Priority, Aged 14+ Days, Active Sites)
+// - Fast Issue Composer above the table (1-tap Criticality pills, Timeline chips, Site->CEO auto-fill)
+// - Live search + Site dropdown + Criticality filter chips + 1-tap Update & Resolve
+// - 1-click 11-column Excel (.xlsx) export for Planning GM
 import { btn, el, sel } from "./dom";
-import { entryTable, errorText, field, hideMessage, messageLine, noData, rowButton, setValue, showMessage, valueOf } from "./forms-common";
-import type { IssueCriticality, SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
+import { entryTable, errorText, field, hideMessage, messageLine, noData, rowButton, showMessage } from "./forms-common";
+import { issueComposerBlock } from "./issue-composer";
+import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
 import { exportWorkbookXlsx, variqoSheet, xc, type XlsxRowInput, type XlsxSheet } from "./xlsx-export";
 
 export interface SiteIssuesActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
-  readonly reload: () => void;
+  readonly reload: (notice?: string) => void;
   readonly exportXlsx?: (filename: string, sheets: readonly XlsxSheet[]) => void;
 }
 
-const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CRIT_BADGE_CLASS: Readonly<Record<string, string>> = {
+  High: "badge badge-high",
+  Medium: "badge badge-med",
+  Low: "badge badge-low",
+};
 
-function isCrit(value: string): value is IssueCriticality {
-  return value === "" || value === "High" || value === "Medium" || value === "Low";
+function ageClassFor(days: number): string {
+  if (days >= 30) return "age-pill age-urgent";
+  if (days >= 14) return "age-pill age-warn";
+  return "age-pill age-ok";
+}
+
+function shortActor(email: string | undefined): string {
+  if (!email) return "-";
+  const at = email.indexOf("@");
+  return at > 0 ? email.slice(0, at) : email;
 }
 
 export function buildSiteIssuesExportSheet(list: SiteIssueList): XlsxSheet {
@@ -53,44 +67,6 @@ export function buildSiteIssuesExportSheet(list: SiteIssueList): XlsxSheet {
   });
 }
 
-function issueEntryOf(form: HTMLFormElement, supersedes: string | null): SiteIssueInput | string {
-  const site_name = valueOf(form, "site_name");
-  const issue = valueOf(form, "issue");
-  const timelineRaw = valueOf(form, "timeline");
-  const opened_on = valueOf(form, "opened_on");
-  const critRaw = valueOf(form, "criticality");
-
-  if (site_name === "") {
-    return "Site name is required.";
-  }
-  if (issue === "") {
-    return "Issue description is required.";
-  }
-  if (timelineRaw !== "" && !PLAIN_DATE.test(timelineRaw)) {
-    return "Timeline must be YYYY-MM-DD or left blank.";
-  }
-  if (opened_on !== "" && !PLAIN_DATE.test(opened_on)) {
-    return "Opened date must be YYYY-MM-DD.";
-  }
-  if (!isCrit(critRaw)) {
-    return "Criticality must be High, Medium, Low, or blank.";
-  }
-  return {
-    site_name,
-    issue,
-    timeline: timelineRaw === "" ? null : timelineRaw,
-    responsibility: valueOf(form, "responsibility"),
-    ...(opened_on === "" ? {} : { opened_on }),
-    criticality: critRaw,
-    impact: valueOf(form, "impact"),
-    current_status: valueOf(form, "current_status"),
-    ceo_name: valueOf(form, "ceo_name"),
-    gm_planning: valueOf(form, "gm_planning"),
-    resolved: 0,
-    ...(supersedes === null ? {} : { supersedes }),
-  };
-}
-
 function buildRows(
   rows: readonly SiteIssueRow[],
   canEnter: boolean,
@@ -98,168 +74,37 @@ function buildRows(
   onResolve: (row: SiteIssueRow) => void,
 ): HTMLElement[] {
   return rows.map((row) => {
-    const critBadge = row.criticality === "" ? "Open" : row.criticality;
+    const critLabel = row.criticality === "" ? "Open" : row.criticality;
+    const critClass = CRIT_BADGE_CLASS[row.criticality] ?? "badge badge-open";
     const statusText = row.resolved === 1 ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending";
+    const issueKids: HTMLElement[] = [el("div", { class: "issue-title" }, [row.issue])];
+    if (row.impact !== "") {
+      issueKids.push(el("div", { class: "issue-sub" }, [`Impact: ${row.impact}`]));
+    }
     const cells = [
-      el("td", {}, [row.site_name]),
-      el("td", {}, [row.issue]),
-      el("td", {}, [critBadge]),
-      el("td", {}, [`${row.aging_days} days`]),
-      el("td", {}, [row.timeline ?? "-"]),
+      el("td", {}, [el("span", { class: "site-pill" }, [row.site_name])]),
+      el("td", { class: "issue-cell" }, issueKids),
+      el("td", {}, [el("span", { class: critClass }, [critLabel])]),
+      el("td", {}, [el("span", { class: ageClassFor(row.aging_days) }, [`${row.aging_days} days`])]),
+      el("td", { class: "num-cell" }, [row.timeline ?? "-"]),
       el("td", {}, [row.responsibility || "-"]),
       el("td", {}, [row.impact || "-"]),
       el("td", {}, [statusText]),
       el("td", {}, [row.ceo_name || "-"]),
       el("td", {}, [row.gm_planning || "-"]),
-      el("td", {}, [row.entered_by || "-"]),
+      el("td", {}, [el("span", { class: "user-pill", title: row.entered_by ?? "" }, [shortActor(row.entered_by)])]),
     ];
     if (canEnter) {
-      const actionCells = [rowButton("Update", "update-issue", () => onUpdate(row))];
+      const updateBtn = rowButton("Update", "update-issue", () => onUpdate(row));
+      const actionCells = [updateBtn];
       if (row.resolved === 0) {
-        actionCells.push(rowButton("Resolve", "resolve-issue", () => onResolve(row)));
+        const resolveBtn = btn("btn btn-resolve", ["Resolve"], () => onResolve(row), { "data-action": "resolve-issue" });
+        actionCells.push(resolveBtn);
       }
       cells.push(el("td", { class: "issue-actions" }, actionCells));
     }
     return el("tr", { "data-entry": row.entry_id, "data-site": row.site_name }, cells);
   });
-}
-
-function siteControlFor(allowedSites: readonly string[] | null): HTMLElement {
-  if (allowedSites !== null) {
-    const opts = allowedSites.length > 0 ? allowedSites.map((s) => [s, s] as const) : ([["", "No site assigned"]] as const);
-    return sel({ name: "site_name", required: "" }, opts, "");
-  }
-  return el("input", { name: "site_name", type: "text", required: "", autocomplete: "off" });
-}
-
-function resolveSiteChoice(preferredSite: string, allowedSites: readonly string[] | null): string {
-  if (allowedSites === null) {
-    return preferredSite;
-  }
-  if (preferredSite !== "" && allowedSites.includes(preferredSite)) {
-    return preferredSite;
-  }
-  return allowedSites[0] ?? "";
-}
-
-function clearIssueFields(
-  form: HTMLFormElement,
-  asOn: string,
-  preferredSite: string,
-  allowedSites: readonly string[] | null,
-): void {
-  setValue(form, "site_name", resolveSiteChoice(preferredSite, allowedSites));
-  setValue(form, "issue", "");
-  setValue(form, "criticality", "");
-  setValue(form, "timeline", "");
-  setValue(form, "responsibility", "");
-  setValue(form, "opened_on", asOn);
-  setValue(form, "impact", "");
-  setValue(form, "current_status", "");
-  setValue(form, "ceo_name", "");
-  setValue(form, "gm_planning", "");
-}
-
-function populateIssueForm(form: HTMLFormElement, row: SiteIssueRow): void {
-  setValue(form, "site_name", row.site_name);
-  setValue(form, "issue", row.issue);
-  setValue(form, "criticality", row.criticality);
-  setValue(form, "timeline", row.timeline ?? "");
-  setValue(form, "responsibility", row.responsibility);
-  setValue(form, "opened_on", row.opened_on);
-  setValue(form, "impact", row.impact);
-  setValue(form, "current_status", row.current_status);
-  setValue(form, "ceo_name", row.ceo_name);
-  setValue(form, "gm_planning", row.gm_planning);
-}
-
-function issueFormFields(asOn: string, allowedSites: readonly string[] | null): HTMLElement[] {
-  const critSelect = sel({ name: "criticality" }, [
-    ["", "Select criticality"],
-    ["High", "High"],
-    ["Medium", "Medium"],
-    ["Low", "Low"],
-  ]);
-  return [
-    field("Site", siteControlFor(allowedSites)),
-    field("Issue", el("input", { name: "issue", type: "text", required: "", autocomplete: "off" })),
-    field("Criticality", critSelect),
-    field("Timeline (target date)", el("input", { name: "timeline", type: "date" })),
-    field("Responsibility", el("input", { name: "responsibility", type: "text", autocomplete: "off" })),
-    field("Issue opened on (auto-ages daily)", el("input", { name: "opened_on", type: "date", value: asOn })),
-    field("Impact", el("input", { name: "impact", type: "text", autocomplete: "off" })),
-    field("Current status", el("input", { name: "current_status", type: "text", autocomplete: "off" })),
-    field("CEOs", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
-    field("Planning GM", el("input", { name: "gm_planning", type: "text", autocomplete: "off" })),
-  ];
-}
-
-function issueFormBlock(
-  asOn: string,
-  actions: SiteIssuesActions,
-  allowedSites: readonly string[] | null,
-): {
-  readonly node: HTMLElement;
-  readonly prefillUpdate: (row: SiteIssueRow) => void;
-  readonly startNew: (preferredSite?: string) => void;
-} {
-  const message = messageLine();
-  const title = el("h3", {}, ["Add new site issue"]);
-  const save = el("button", { type: "submit", class: "btn btn-main" }, ["Add issue"]);
-  const cancel = el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel update"]);
-
-  const form = el("form", { class: "priority-form entry-form", "data-form": "site-issues" }, [
-    title,
-    ...issueFormFields(asOn, allowedSites),
-    message,
-    save,
-    cancel,
-  ]);
-
-  let supersedes: string | null = null;
-  const resetToNew = (preferredSite = ""): void => {
-    supersedes = null;
-    clearIssueFields(form, asOn, preferredSite, allowedSites);
-    title.textContent = "Add new site issue";
-    save.textContent = "Add issue";
-    cancel.hidden = true;
-    hideMessage(message);
-  };
-  const startNew = (preferredSite = ""): void => {
-    resetToNew(preferredSite);
-    form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-    (form.querySelector('input[name="issue"]') as HTMLInputElement | null)?.focus?.();
-  };
-  cancel.addEventListener("click", () => resetToNew());
-
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const parsed = issueEntryOf(form, supersedes);
-    if (typeof parsed === "string") {
-      showMessage(message, parsed);
-      return;
-    }
-    save.disabled = true;
-    actions.save(parsed).then(
-      () => actions.reload(),
-      (err: unknown) => {
-        save.disabled = false;
-        showMessage(message, errorText(err));
-      },
-    );
-  });
-
-  const prefillUpdate = (row: SiteIssueRow): void => {
-    populateIssueForm(form, row);
-    supersedes = row.entry_id;
-    title.textContent = `Updating existing issue: ${row.site_name} — ${row.issue}`;
-    save.textContent = "Save update";
-    cancel.hidden = false;
-    hideMessage(message);
-    form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-  };
-
-  return { node: form, prefillUpdate, startNew };
 }
 
 function makeResolveHandler(
@@ -284,23 +129,57 @@ function makeResolveHandler(
         supersedes: row.entry_id,
       })
       .then(
-        () => actions.reload(),
+        () => actions.reload(`Resolved issue on ${row.site_name}`),
         (err: unknown) => showMessage(actionMsg, errorText(err)),
       );
   };
 }
 
+function filterRows(
+  rows: readonly SiteIssueRow[],
+  selectedSite: string,
+  selectedCrit: string,
+  searchQuery: string,
+): readonly SiteIssueRow[] {
+  const q = searchQuery.trim().toLowerCase();
+  return rows.filter((r) => {
+    if (selectedSite !== "" && r.site_name !== selectedSite) return false;
+    if (selectedCrit !== "" && r.criticality !== selectedCrit) return false;
+    if (q !== "") {
+      const hay = `${r.site_name} ${r.issue} ${r.current_status} ${r.responsibility} ${r.impact} ${r.ceo_name}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[]): void {
+  const highCount = visible.filter((r) => r.criticality === "High").length;
+  const agedCount = visible.filter((r) => r.aging_days >= 14).length;
+  const siteCount = new Set(visible.map((r) => r.site_name)).size;
+  const cards: Array<readonly [string, number, string]> = [
+    ["Open Issues", visible.length, "kpi-card"],
+    ["High Priority", highCount, "kpi-card kpi-danger"],
+    ["Aged 14+ Days", agedCount, "kpi-card kpi-warn"],
+    ["Active Sites", siteCount, "kpi-card"],
+  ];
+  host.replaceChildren(
+    ...cards.map(([label, val, cls]) =>
+      el("div", { class: cls }, [el("span", { class: "kpi-label" }, [label]), el("strong", { class: "kpi-value" }, [String(val)])]),
+    ),
+  );
+}
+
 function renderSiteIssueTable(
   host: HTMLElement,
-  list: SiteIssueList,
-  selectedSite: string,
+  visible: readonly SiteIssueRow[],
+  asOn: string,
   canEnter: boolean,
   onUpdate: (row: SiteIssueRow) => void,
   onResolve: (row: SiteIssueRow) => void,
 ): void {
-  const visible = selectedSite === "" ? list.rows : list.rows.filter((r) => r.site_name === selectedSite);
   if (visible.length === 0) {
-    host.replaceChildren(noData("No open site issues logged yet."));
+    host.replaceChildren(noData("No matching open site issues."));
     return;
   }
   const heads = [
@@ -315,16 +194,44 @@ function renderSiteIssueTable(
     "CEOs",
     "Planning GM",
     "Updated By",
-    ...(canEnter ? [""] : []),
+    ...(canEnter ? ["Actions"] : []),
   ];
   host.replaceChildren(
     entryTable(
       "Daily site escalation issues",
-      `Showing ${visible.length} open issue(s) as on ${list.as_on} — click "+ Add New Issue" to log another issue for this site, or "Update" on any row to edit it`,
+      `Showing ${visible.length} open issue(s) as on ${asOn} — tap Update to revise status or + Add New Issue to log another`,
       heads,
       buildRows(visible, canEnter, onUpdate, onResolve),
     ),
   );
+}
+
+function buildCritFilterGroup(onSelect: (crit: string) => void): HTMLElement {
+  let active = "";
+  const buttons: Array<{ readonly value: string; readonly node: HTMLButtonElement }> = (
+    [
+      ["", "All"],
+      ["High", "High"],
+      ["Medium", "Medium"],
+      ["Low", "Low"],
+    ] as const
+  ).map(([val, label]) => {
+    const node = btn(
+      val === "" ? "filter-chip is-active" : "filter-chip",
+      [label],
+      () => {
+        active = val;
+        for (const b of buttons) b.node.classList.toggle("is-active", b.value === active);
+        onSelect(active);
+      },
+      { "data-crit-filter": val || "all" },
+    );
+    return { value: val, node };
+  });
+  return el("div", { class: "form-field" }, [
+    el("span", {}, ["Priority"]),
+    el("div", { class: "filter-chips", role: "group", "aria-label": "Filter by priority" }, buttons.map((b) => b.node)),
+  ]);
 }
 
 export function siteIssuesCard(
@@ -339,39 +246,69 @@ export function siteIssuesCard(
     allowedSites !== null && sites.length === 1
       ? [[sites[0] ?? "", sites[0] ?? ""]]
       : [["", "All assigned sites"], ...sites.map((s) => [s, s] as const)];
-  const filterSelect = sel(
-    { name: "site_filter", "aria-label": "Filter issues by site" },
-    filterOpts,
-  );
+  const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
+  const searchInput = el("input", {
+    name: "issue_search",
+    type: "search",
+    placeholder: "Search issue, owner, status...",
+    "aria-label": "Search issues",
+  });
+
   const exporter = actions.exportXlsx ?? exportWorkbookXlsx;
   const exportBtn = btn("btn", ["Export Excel (.xlsx)"], () => {
     exporter(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
   });
+
+  const kpiHost = el("div", { class: "kpi-strip" });
   const tableHost = el("div", {});
-  const editor = canEnter ? issueFormBlock(list.as_on, actions, allowedSites) : null;
-  const toolbarItems: HTMLElement[] = [field("Site filter", filterSelect), exportBtn];
+  const editor = canEnter
+    ? issueComposerBlock(
+        list.as_on,
+        {
+          save: actions.save,
+          onSaved: (verb) => actions.reload(verb === "added" ? "New issue logged and queued for CEO alert" : "Issue update saved"),
+        },
+        allowedSites,
+        sites,
+      )
+    : null;
+
+  let critFilter = "";
+  const actionMsg = messageLine();
+  const handleResolve = makeResolveHandler(actions, actionMsg);
+  const redraw = (): void => {
+    const visible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value);
+    renderKpiStrip(kpiHost, visible);
+    renderSiteIssueTable(tableHost, visible, list.as_on, canEnter, (r) => editor?.prefillUpdate(r), handleResolve);
+  };
+
+  filterSelect.addEventListener("change", redraw);
+  searchInput.addEventListener("input", redraw);
+
+  const toolbarItems: HTMLElement[] = [
+    field("Site filter", filterSelect),
+    field("Search", searchInput),
+    buildCritFilterGroup((c) => {
+      critFilter = c;
+      redraw();
+    }),
+    exportBtn,
+  ];
   if (editor !== null) {
     toolbarItems.push(
       btn("btn btn-main", ["+ Add New Issue"], () => editor.startNew(filterSelect.value), { "data-action": "new-issue" }),
     );
   }
-  const toolbar = el("div", { class: "form-toolbar" }, toolbarItems);
-  const actionMsg = messageLine();
-  const handleResolve = makeResolveHandler(actions, actionMsg);
-  const redraw = (selectedSite: string): void =>
-    renderSiteIssueTable(tableHost, list, selectedSite, canEnter, (r) => editor?.prefillUpdate(r), handleResolve);
+  redraw();
 
-  filterSelect.addEventListener("change", () => redraw(filterSelect.value));
-  redraw("");
-
-  const children: HTMLElement[] = [
-    el("h2", {}, ["Daily site escalation issues"]),
-    toolbar,
-    actionMsg,
-    tableHost,
-  ];
+  const children: HTMLElement[] = [kpiHost];
   if (editor !== null) {
     children.push(editor.node);
   }
+  children.push(
+    el("div", { class: "issues-section-head" }, [el("h2", {}, ["Open Site Escalations"]), el("div", { class: "form-toolbar" }, toolbarItems)]),
+    actionMsg,
+    tableHost,
+  );
   return el("section", { class: "card form-card", "data-card": "site-issues" }, children);
 }
