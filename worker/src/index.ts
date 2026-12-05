@@ -10,6 +10,8 @@ import {
   type WorkerEnv,
 } from "./auth";
 import { errorResponse, HttpError, jsonResponse } from "./http";
+import { getAutomationDashboard, handleScheduledCron, runManualAutomationJob } from "./automation";
+import { serveArchivedBriefPdf, serveSitePhoto, uploadSitePhoto } from "./media";
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue } from "./site-issues";
@@ -138,6 +140,18 @@ async function routeAdminEndpoints(
     }
     throw new HttpError(405, "method_not_allowed");
   }
+  if (pathname === "/api/v2/admin/automation") {
+    if (request.method === "GET") {
+      return jsonResponse(200, await getAutomationDashboard(env.DB_ISSUES, env, member, now), requestId);
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/automation/run") {
+    if (request.method === "POST") {
+      return jsonResponse(200, await runManualAutomationJob(env, member, await request.text(), now, fetcher), requestId);
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
   return null;
 }
 
@@ -203,6 +217,9 @@ async function routePersonEndpoints(
   if (url.pathname === "/api/v2/forms/site_issues") {
     return routeSiteIssuesForm(request, env, member, now, fetcher, waitUntil, requestId, url);
   }
+  if (url.pathname === "/api/v2/photos" && request.method === "POST") {
+    return jsonResponse(200, await uploadSitePhoto(request, env, member, now), requestId);
+  }
   throw new HttpError(404, "not_found");
 }
 
@@ -231,6 +248,44 @@ async function routeRunnerEndpoints(
   return null;
 }
 
+async function tryOptionalMember(
+  request: Request,
+  env: WorkerEnv,
+  teamDomain: string,
+  fetcher: KeyFetcher,
+  now: Date,
+): Promise<Awaited<ReturnType<typeof authenticatePerson>> | null> {
+  try {
+    return await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
+  } catch (err) {
+    if (err instanceof HttpError && (err.status === 401 || err.status === 403)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function routeSignedMediaEndpoints(
+  request: Request,
+  env: WorkerEnv,
+  teamDomain: string,
+  fetcher: KeyFetcher,
+  now: Date,
+  url: URL,
+): Promise<Response | null> {
+  if (request.method === "GET" && url.pathname.startsWith("/api/v2/photos/")) {
+    const photoKey = url.pathname.slice("/api/v2/photos/".length);
+    const member = url.searchParams.has("sig") ? null : await tryOptionalMember(request, env, teamDomain, fetcher, now);
+    return serveSitePhoto(photoKey, env, url, now, member);
+  }
+  if (request.method === "GET" && url.pathname === "/api/v2/briefs/archive") {
+    const r2Key = url.searchParams.get("key") ?? "";
+    const member = url.searchParams.has("sig") ? null : await tryOptionalMember(request, env, teamDomain, fetcher, now);
+    return serveArchivedBriefPdf(r2Key, env, url, now, member);
+  }
+  return null;
+}
+
 async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, requestId: string): Promise<Response> {
   const url = new URL(request.url);
   const nowFn = deps.now ?? (() => new Date());
@@ -247,6 +302,10 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
     return authRes;
   }
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
+  const mediaRes = await routeSignedMediaEndpoints(request, env, teamDomain, fetcher, now, url);
+  if (mediaRes !== null) {
+    return mediaRes;
+  }
   const runnerRes = await routeRunnerEndpoints(request, env, teamDomain, fetcher, now, requestId, url.pathname);
   if (runnerRes !== null) {
     return runnerRes;
@@ -296,5 +355,8 @@ export async function handleRequest(request: Request, env: WorkerEnv, deps: AppD
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     return handleRequest(request, env as WorkerEnv, { waitUntil: (p) => ctx.waitUntil(p) });
+  },
+  scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
+    ctx.waitUntil(handleScheduledCron(controller.cron, env as WorkerEnv, new Date(), fetch));
   },
 } satisfies ExportedHandler<Env>;

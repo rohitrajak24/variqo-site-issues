@@ -1,9 +1,13 @@
-// Standalone browser entrypoint with sleek header, toast feedback, and collapsible admin drawers.
+// Standalone browser entrypoint with sleek header, PWA install, offline queue, compliance visibility & automation drawers.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
-import { createSiteIssuesApi, type AuthConfig, type MemberInfo, type SiteIssuesApi } from "./client";
+import { automationAdminCard, siteComplianceStrip } from "./automation-view";
+import { createSiteIssuesApi, type AuthConfig, type AutomationState, type MemberInfo, type SiteIssuesApi } from "./client";
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
+import { enqueueOfflineIssue, flushOfflineQueue, isOfflineNetworkError, loadOfflineQueue } from "./offline-queue";
+import { registerVariqoPwa } from "./pwa";
+import type { SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
 import { whatsappAdminCard } from "./whatsapp-admin-view";
 
 function initialsFor(name: string): string {
@@ -13,7 +17,12 @@ function initialsFor(name: string): string {
   return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
 }
 
-function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): HTMLElement {
+function renderHeader(
+  member: MemberInfo,
+  asOn: string,
+  onLogout: () => void,
+  installTrigger: (() => Promise<boolean>) | null,
+): HTMLElement {
   const scopeLabel = member.role === "admin" ? "All Sites (Admin)" : (member.allowedSites ?? []).join(", ") || "No site assigned";
   const badge = el("span", { class: "role-badge" }, [
     el("span", { class: "avatar-dot", "aria-hidden": "true" }, [initialsFor(member.name)]),
@@ -21,6 +30,9 @@ function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): H
   ]);
   const signOutBtn = btn("btn btn-ghost", ["Sign Out"], onLogout, { "data-action": "logout" });
   const headerActions: HTMLElement[] = [badge];
+  if (installTrigger !== null) {
+    headerActions.push(btn("btn btn-install", ["Install App"], () => void installTrigger(), { "data-action": "pwa-install" }));
+  }
   if (member.role === "admin" && typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
     headerActions.push(el("a", { class: "btn btn-ghost btn-back", href: "/" }, ["Back to Tools"]));
   }
@@ -32,7 +44,7 @@ function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): H
         el("h1", {}, ["Variqo Site Escalation Tracker"]),
         el("span", { class: "header-sub" }, [
           el("span", { class: "live-dot", "aria-hidden": "true" }),
-          `As on ${asOn} · Auto-syncs to CEO WhatsApp`,
+          `As on ${asOn} · Auto-delivers 10:30 AM IST`,
         ]),
       ]),
     ]),
@@ -75,10 +87,25 @@ function appendAdminDrawers(
   nodes: HTMLElement[],
   members: readonly import("./client").MemberInfo[],
   whatsappState: import("./client").WhatsappAdminState | null,
+  automationState: AutomationState | null,
   auditLogs: readonly import("./client").AuditLogEntry[],
   api: SiteIssuesApi,
   render: () => Promise<void>,
 ): void {
+  if (automationState !== null) {
+    nodes.push(
+      adminDrawer(
+        "10:30 AM Daily Automation & PDF Archive",
+        `${automationState.recent_dispatches.length} dispatches`,
+        automationAdminCard(automationState, {
+          runJob: async (job) => {
+            await api.runAutomationJob?.(job);
+          },
+          reload: () => render(),
+        }),
+      ),
+    );
+  }
   nodes.push(
     adminDrawer(
       "Team Access & Assigned Sites",
@@ -109,12 +136,135 @@ function defaultSitesFor(member: MemberInfo): readonly string[] {
   return member.assignedSites ?? member.allowedSites ?? [];
 }
 
+function saveWithOfflineFallback(api: SiteIssuesApi, asOn: string, member: MemberInfo, onQueued: (msg: string) => void) {
+  return async (entry: SiteIssueInput): Promise<SiteIssueRow> => {
+    try {
+      return await api.save(entry);
+    } catch (err) {
+      if (!isOfflineNetworkError(err)) {
+        throw err;
+      }
+      const count = enqueueOfflineIssue(entry);
+      onQueued(`Saved offline (${count} pending) — will auto-sync when online`);
+      return {
+        entry_id: `OFFLINE-${count}`,
+        issue_key: `OFFLINE-${count}`,
+        site_name: entry.site_name,
+        issue: entry.issue,
+        timeline: entry.timeline ?? asOn,
+        responsibility: entry.responsibility ?? "",
+        opened_on: entry.opened_on ?? asOn,
+        criticality: entry.criticality ?? "",
+        impact: entry.impact ?? "",
+        current_status: entry.current_status ?? "",
+        ceo_name: entry.ceo_name ?? "",
+        gm_planning: entry.gm_planning ?? "",
+        resolved: entry.resolved ?? 0,
+        supersedes: entry.supersedes ?? null,
+        entered_by: member.email,
+        entered_utc: new Date().toISOString(),
+        photo_key: entry.photo_key ?? "",
+        aging_days: 0,
+      };
+    }
+  };
+}
+
+function offlineBannerNode(api: SiteIssuesApi, onSynced: (notice: string) => void): HTMLElement | null {
+  const queued = loadOfflineQueue();
+  if (queued.length === 0) return null;
+  const syncBtn = btn("btn btn-main", [`Sync ${queued.length} Pending Now`], () => {
+    syncBtn.disabled = true;
+    void flushOfflineQueue((entry) => api.save(entry)).then((res) => {
+      onSynced(res.flushed > 0 ? `Synced ${res.flushed} offline issue(s)` : "Still offline — queued safely");
+    });
+  }, { "data-action": "sync-offline" });
+  return el("div", { class: "offline-banner", "data-offline-banner": "true" }, [
+    el("span", {}, [`${queued.length} issue draft(s) saved offline waiting to sync.`]),
+    syncBtn,
+  ]);
+}
+
+async function fetchDashboardData(api: SiteIssuesApi, isAdmin: boolean) {
+  return Promise.all([
+    api.list(),
+    isAdmin ? api.listMembers() : Promise.resolve([]),
+    isAdmin ? api.getWhatsappAdmin() : Promise.resolve(null),
+    isAdmin ? api.listAuditLogs() : Promise.resolve([]),
+    isAdmin ? (api.getAutomation?.().catch(() => null) ?? Promise.resolve(null)) : Promise.resolve(null),
+  ]);
+}
+
+function selectSiteFilter(issuesCard: HTMLElement, siteName: string): void {
+  const filterSel = issuesCard.querySelector('select[name="site_filter"]') as HTMLSelectElement | null;
+  if (filterSel !== null) {
+    filterSel.value = siteName;
+    filterSel.dispatchEvent(new Event("change"));
+  }
+  issuesCard.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+}
+
+async function renderDashboardScreen(
+  root: HTMLElement,
+  api: SiteIssuesApi,
+  member: MemberInfo,
+  installTrigger: (() => Promise<boolean>) | null,
+  onLogout: () => void,
+  pendingNotice: string | null,
+  setNotice: (notice: string | null) => void,
+  rerender: () => Promise<void>,
+): Promise<void> {
+  const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
+  const [list, members, whatsappState, auditLogs, automationState] = await fetchDashboardData(api, member.role === "admin");
+  let offlineOverride: string | null = null;
+  const header = renderHeader(member, list.as_on, onLogout, installTrigger);
+  const issuesCard = siteIssuesCard(
+    list,
+    canEnter,
+    {
+      save: saveWithOfflineFallback(api, list.as_on, member, (m) => {
+        offlineOverride = m;
+      }),
+      reload: (notice) => {
+        setNotice(offlineOverride ?? notice ?? null);
+        offlineOverride = null;
+        void rerender();
+      },
+      ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
+    },
+    member.role === "admin" ? null : member.allowedSites,
+    defaultSitesFor(member),
+  );
+  const nodes: HTMLElement[] = [header];
+  const offlineBanner = offlineBannerNode(api, (notice) => {
+    setNotice(notice);
+    void rerender();
+  });
+  if (offlineBanner !== null) nodes.push(offlineBanner);
+  if (pendingNotice !== null) {
+    nodes.push(el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [pendingNotice]));
+    setNotice(null);
+  }
+  if (automationState !== null) {
+    nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
+  }
+  nodes.push(issuesCard);
+  if (member.role === "admin") {
+    appendAdminDrawers(nodes, members, whatsappState, automationState, auditLogs, api, rerender);
+  }
+  root.replaceChildren(...nodes);
+}
+
 export async function mountSiteIssuesApp(
   root: HTMLElement,
   api: SiteIssuesApi = createSiteIssuesApi(),
   onAccessLogout: () => void = () => window.location.assign("/cdn-cgi/access/logout"),
 ): Promise<void> {
   let pendingNotice: string | null = null;
+  let installTrigger: (() => Promise<boolean>) | null = null;
+  registerVariqoPwa((trigger) => {
+    installTrigger = trigger;
+  });
 
   const render = async (): Promise<void> => {
     root.replaceChildren(el("p", { class: "state" }, ["Loading site issues..."]));
@@ -129,49 +279,33 @@ export async function mountSiteIssuesApp(
       root.replaceChildren(el("p", { class: "state-error", role: "alert" }, [errorText(err)]));
       return;
     }
-
     try {
-      const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
-      const [list, members, whatsappState, auditLogs] = await Promise.all([
-        api.list(),
-        member.role === "admin" ? api.listMembers() : Promise.resolve([]),
-        member.role === "admin" ? api.getWhatsappAdmin() : Promise.resolve(null),
-        member.role === "admin" ? api.listAuditLogs() : Promise.resolve([]),
-      ]);
-      const header = renderHeader(member, list.as_on, () => {
+      const doLogout = (): void => {
         if (member.authMode === "access") {
           onAccessLogout();
           return;
         }
         void api.logout().then(() => render());
-      });
-      const issuesCard = siteIssuesCard(
-        list,
-        canEnter,
-        {
-          save: (entry) => api.save(entry),
-          reload: (notice) => {
-            pendingNotice = notice ?? null;
-            void render();
-          },
-        },
-        member.role === "admin" ? null : member.allowedSites,
-        defaultSitesFor(member),
-      );
-      const nodes: HTMLElement[] = [header];
-      if (pendingNotice !== null) {
-        nodes.push(el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [pendingNotice]));
-        pendingNotice = null;
-      }
-      nodes.push(issuesCard);
-      if (member.role === "admin") {
-        appendAdminDrawers(nodes, members, whatsappState, auditLogs, api, render);
-      }
-      root.replaceChildren(...nodes);
+      };
+      await renderDashboardScreen(root, api, member, installTrigger, doLogout, pendingNotice, (n) => {
+        pendingNotice = n;
+      }, render);
     } catch (err) {
       root.replaceChildren(el("p", { class: "state-error", role: "alert" }, [errorText(err)]));
     }
   };
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", () => {
+      if (loadOfflineQueue().length > 0) {
+        void flushOfflineQueue((entry) => api.save(entry)).then((res) => {
+          if (res.flushed > 0) {
+            pendingNotice = `Auto-synced ${res.flushed} offline issue(s)`;
+            void render();
+          }
+        });
+      }
+    });
+  }
   await render();
 }
 

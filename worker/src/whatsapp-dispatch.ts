@@ -465,6 +465,7 @@ export async function dispatchTestPing(
     supersedes: null,
     entered_by: actor.email,
     entered_utc: now.toISOString(),
+    photo_key: "",
     aging_days: 0,
   };
   const results = await deliverToChannel(env, channel, ctx.otherCeoSites, synthetic, "test_ping", now, fetcher);
@@ -551,4 +552,67 @@ export async function ackOutboxDelivery(
     db.prepare(auditLogInsertSql).bind(nowUtc, `runner:${ack.transport}`, auditAction, `${outbox.site_name}/${ack.outboxId}`, auditDetail),
   ]);
   return { status: "recorded", outbox_id: ack.outboxId, event_status: finalStatus };
+}
+
+export interface DirectWhatsappBriefInput {
+  readonly refId: string;
+  readonly siteName: string;
+  readonly channelKey: string;
+  readonly recipientName: string;
+  readonly recipientRole: "ceo" | "cc";
+  readonly target: string;
+  readonly messageText: string;
+  readonly templateParams: readonly string[];
+  readonly otherCeoSites: readonly string[];
+}
+
+export interface DirectWhatsappOutcome {
+  readonly status: "queued" | "sent" | "failed" | "skipped_unconfigured" | "blocked_leak";
+  readonly transport: WhatsappTransport;
+  readonly providerMsgId: string;
+  readonly errorDetail: string;
+}
+
+export async function deliverWhatsappDirect(
+  env: WorkerEnv,
+  input: DirectWhatsappBriefInput,
+  fetcher: KeyFetcher,
+  now: Date,
+): Promise<DirectWhatsappOutcome> {
+  const transport = normalizeTransport(env.WHATSAPP_TRANSPORT);
+  const leak = input.recipientRole === "ceo" ? findCrossCeoLeak(input.messageText, input.otherCeoSites) : null;
+  if (leak !== null) {
+    return { status: "blocked_leak", transport, providerMsgId: "", errorDetail: `Cross-CEO site leak blocked (${leak})` };
+  }
+  if (input.target.trim() === "") {
+    return { status: "skipped_unconfigured", transport, providerMsgId: "", errorDetail: "WhatsApp target missing" };
+  }
+  if (transport === "off") {
+    return { status: "skipped_unconfigured", transport, providerMsgId: "", errorDetail: "WHATSAPP_TRANSPORT=off" };
+  }
+  if (transport === "queue") {
+    return { status: "queued", transport, providerMsgId: "", errorDetail: "Queued in dry-run mode (WHATSAPP_TRANSPORT=queue)" };
+  }
+  const res = await sendWithRetry(
+    transport,
+    env,
+    {
+      outboxId: input.refId,
+      entryId: input.refId,
+      siteName: input.siteName,
+      channelKey: input.channelKey,
+      actionType: "issue_updated",
+      messageText: input.messageText,
+      templateParams: input.templateParams,
+      createdAt: now.toISOString(),
+    },
+    { name: input.recipientName, role: input.recipientRole, target: input.target },
+    fetcher,
+  );
+  return {
+    status: res.ok ? "sent" : "failed",
+    transport,
+    providerMsgId: res.providerMsgId,
+    errorDetail: res.errorDetail,
+  };
 }

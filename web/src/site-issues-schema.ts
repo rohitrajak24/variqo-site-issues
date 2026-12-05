@@ -20,6 +20,7 @@ export interface SiteIssueRow {
   readonly supersedes: string | null;
   readonly entered_by?: string;
   readonly entered_utc: string;
+  readonly photo_key?: string;
   readonly aging_days: number;
 }
 
@@ -42,6 +43,7 @@ export interface SiteIssueInput {
   readonly gm_planning?: string;
   readonly resolved?: 0 | 1;
   readonly supersedes?: string;
+  readonly photo_key?: string;
 }
 
 function parseCriticality(raw: unknown): IssueCriticality {
@@ -84,6 +86,7 @@ function parseIssueRow(raw: unknown): SiteIssueRow {
     supersedes: textOrNull(row, "supersedes", what),
     entered_by: optText(row, "entered_by", what) ?? "",
     entered_utc: text(row, "entered_utc", what),
+    photo_key: optText(row, "photo_key", what) ?? "",
     aging_days: intReq(row, "aging_days", what),
   };
 }

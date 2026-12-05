@@ -3,6 +3,7 @@
 // append-only supersedes, 409 conflicts, aging math, and EXPLAIN QUERY PLAN zero table scans.
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import { handleScheduledCron } from "../src/automation";
 import { handleRequest } from "../src/index";
 import type { WorkerEnv } from "../src/auth";
 
@@ -755,6 +756,106 @@ describe("standalone variqo-site-issues worker", () => {
     const startedEntry = startedSave.body["entry"] as Record<string, unknown>;
     expect(startedEntry["opened_on"]).toBe("2026-11-20");
     expect(startedEntry["aging_days"]).toBe(14);
+  });
+
+  it("supports 1-tap R2 site photos, signed links, Resend email PDF, and 9:00 / 9:45 / 10:30 AM cron automation", async () => {
+    const adminJwt = await signAccessJwt("admin@example.com");
+    const uploadReq = new Request("https://issues.example/api/v2/photos?site=Site%20Alpha", {
+      method: "POST",
+      headers: {
+        "Cf-Access-Jwt-Assertion": adminJwt,
+        "content-type": "image/png",
+      },
+      body: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]),
+    });
+    const uploadRes = await handleRequest(uploadReq, TEST_ENV, { now: () => NOW, keyFetcher: fakeKeyFetcher });
+    expect(uploadRes.status).toBe(200);
+    const uploadJson = (await uploadRes.json()) as { photo_key: string; photo_url: string };
+    expect(uploadJson.photo_key).toMatch(/^PH_/);
+
+    const savedPhotoIssue = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "admin@example.com",
+      body: {
+        site_name: "Site Alpha",
+        issue: "Anchor bolt alignment check",
+        criticality: "High",
+        photo_key: uploadJson.photo_key,
+      },
+    });
+    expect(savedPhotoIssue.status).toBe(200);
+    const savedEntry = savedPhotoIssue.body["entry"] as Record<string, unknown>;
+    expect(savedEntry["photo_key"]).toBe(uploadJson.photo_key);
+
+    // Fetch photo with Access auth
+    const fetchPhotoRes = await handleRequest(
+      new Request(`https://issues.example${uploadJson.photo_url}`, {
+        headers: { "Cf-Access-Jwt-Assertion": adminJwt },
+      }),
+      TEST_ENV,
+      { now: () => NOW, keyFetcher: fakeKeyFetcher },
+    );
+    expect(fetchPhotoRes.status).toBe(200);
+    expect(fetchPhotoRes.headers.get("content-type")).toBe("image/png");
+
+    // Update existing CEO channel (ceo_alpha -> Site Alpha) with ceo_email and trigger 10:30 AM cron with Resend email transport
+    const chSave = await apiCall("POST", "/api/v2/admin/whatsapp/routes", {
+      email: "admin@example.com",
+      body: {
+        channel_key: "ceo_alpha",
+        ceo_name: "CEO Alpha",
+        ceo_target: "+919811110055",
+        ceo_email: "ceo.alpha@client.example",
+        allowed_sites: ["Site Alpha"],
+        active: 1,
+      },
+    });
+    expect(chSave.status).toBe(200);
+
+    const resendCalls: Array<{ to: unknown; subject: string; attachments: unknown }> = [];
+    const autoEnv: WorkerEnv = {
+      ...TEST_ENV,
+      WHATSAPP_TRANSPORT: "queue",
+      EMAIL_TRANSPORT: "resend",
+      RESEND_API_KEY: "re_test_123",
+      GM_PLANNING_EMAIL: "gm.planning@client.example",
+      LEADERSHIP_EMAILS: "partner@example.com,ed@example.com",
+    };
+    const autoFetcher = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url === "https://api.resend.com/emails") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { to: unknown; subject: string; attachments?: unknown };
+        resendCalls.push({ to: parsed.to, subject: parsed.subject, attachments: parsed.attachments ?? null });
+        return new Response(JSON.stringify({ id: "email_msg_1" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return fakeKeyFetcher();
+    };
+
+    await handleScheduledCron("30 3 * * *", autoEnv, NOW, autoFetcher);
+    await handleScheduledCron("15 4 * * *", autoEnv, NOW, autoFetcher);
+    await handleScheduledCron("0 5 * * *", autoEnv, NOW, autoFetcher);
+
+    expect(resendCalls.some((c) => JSON.stringify(c.to).includes("ceo.alpha@client.example") && Array.isArray(c.attachments))).toBe(true);
+    expect(resendCalls.some((c) => JSON.stringify(c.to).includes("gm.planning@client.example") && Array.isArray(c.attachments))).toBe(true);
+    expect(resendCalls.some((c) => JSON.stringify(c.to).includes("partner@example.com"))).toBe(true);
+
+    // Dashboard returns compliance, recent_runs, and signed PDF archive link that streams %PDF-1.4
+    const dash = await apiCall("GET", "/api/v2/admin/automation", { email: "admin@example.com", envOverride: autoEnv });
+    expect(dash.status).toBe(200);
+    const runs = dash.body["recent_runs"] as Array<{ run_type: string; status: string }>;
+    expect(runs.map((r) => r.run_type)).toEqual(expect.arrayContaining(["site_nudge", "leadership_digest", "daily_client_brief"]));
+    const dispatches = dash.body["recent_dispatches"] as Array<{ pdf_url?: string }>;
+    const signedUrl = dispatches.find((d) => typeof d.pdf_url === "string" && d.pdf_url.includes("sig="))?.pdf_url;
+    expect(signedUrl).toBeDefined();
+
+    const pdfPath = new URL(signedUrl as string);
+    const pdfRes = await handleRequest(
+      new Request(`https://issues.example${pdfPath.pathname}${pdfPath.search}`),
+      autoEnv,
+      { now: () => NOW, keyFetcher: autoFetcher },
+    );
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+    const pdfHead = new TextDecoder().decode((await pdfRes.arrayBuffer()).slice(0, 8));
+    expect(pdfHead).toContain("%PDF-1.4");
   });
 
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {

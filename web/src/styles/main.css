@@ -881,3 +881,186 @@ th {
     min-height: 44px;
   }
 }
+
+.btn-install {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border-color: rgba(255, 95, 4, 0.35);
+}
+
+.offline-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  border: 1px solid #f59e0b;
+  color: var(--warn);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.compliance-strip {
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.compliance-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.compliance-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.compliance-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.schedule-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border: 1px solid rgba(255, 95, 4, 0.28);
+}
+
+.compliance-counts {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.compliance-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.comp-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  min-height: 44px;
+}
+
+.comp-chip.is-green {
+  background: var(--ok-bg);
+  border-color: #86efac;
+  color: var(--ok);
+}
+
+.comp-chip.is-amber {
+  background: var(--warn-bg);
+  border-color: #fcd34d;
+  color: var(--warn);
+}
+
+.comp-chip.is-red {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.comp-site {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.comp-meta {
+  font-size: 0.72rem;
+  opacity: 0.9;
+}
+
+.photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.photo-file-input {
+  max-width: 260px;
+  padding: 6px 8px !important;
+  font-size: 0.82rem !important;
+}
+
+.photo-status {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.photo-link-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid rgba(255, 95, 4, 0.3);
+}
+
+.auto-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.auto-job-card {
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 12px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auto-job-top {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.auto-job-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  flex: 1 1 auto;
+}
+
+.auto-transports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

@@ -58,6 +58,7 @@ function loadChannelIntoForm(form: HTMLFormElement, ch: WhatsappChannel): void {
   setValue(form, "channel_key", ch.channel_key);
   setValue(form, "ceo_name", ch.ceo_name);
   setValue(form, "ceo_target", ch.ceo_target);
+  setValue(form, "ceo_email", ch.ceo_email ?? "");
   setValue(form, "cc_targets", formatCcField(ch.cc_targets));
   setValue(form, "allowed_sites", ch.allowed_sites.join(", "));
   setValue(form, "active", String(ch.active));
@@ -77,6 +78,7 @@ function buildChannelForm(
     field("Channel Key", el("input", { name: "channel_key", type: "text", required: "", placeholder: "ceo_pawan_saluja" })),
     field("CEO Name", el("input", { name: "ceo_name", type: "text", required: "", placeholder: "Mr. Pawan Saluja" })),
     field("CEO Target (+91... or ...@g.us)", el("input", { name: "ceo_target", type: "text", placeholder: "+9198... or 120363...@g.us" })),
+    field("CEO Email (10:30 AM PDF backup)", el("input", { name: "ceo_email", type: "email", placeholder: "ceo@client.com" })),
     field("CC Targets (Name:Target, ...)", el("input", { name: "cc_targets", type: "text", placeholder: "GM Sir:+9198..." })),
     field("Assigned Sites (comma-separated)", el("input", { name: "allowed_sites", type: "text", placeholder: "SLB, LBG, SAB, NAB" })),
     field("Status", activeSel),
@@ -98,6 +100,7 @@ function buildChannelForm(
       channel_key: valueOf(form, "channel_key"),
       ceo_name: valueOf(form, "ceo_name"),
       ceo_target: valueOf(form, "ceo_target"),
+      ceo_email: valueOf(form, "ceo_email"),
       cc_targets: ccTargets,
       allowed_sites: parseCsvList(valueOf(form, "allowed_sites")),
       active: valueOf(form, "active") === "0" ? 0 : 1,
@@ -182,6 +185,7 @@ function buildGmBulkBar(
             channel_key: ch.channel_key,
             ceo_name: ch.ceo_name,
             ceo_target: ch.ceo_target,
+            ceo_email: ch.ceo_email ?? "",
             cc_targets: mergeGmTarget(ch.cc_targets, target),
             allowed_sites: [...ch.allowed_sites],
             active: ch.active,
@@ -242,6 +246,7 @@ export function whatsappAdminCard(
       el("td", {}, [ch.ceo_name]),
       el("td", {}, [ch.allowed_sites.join(", ") || "-"]),
       el("td", {}, [ch.ceo_target || "Not set"]),
+      el("td", {}, [ch.ceo_email || "-"]),
       el("td", {}, [formatCcField(ch.cc_targets) || "-"]),
       el("td", {}, [ch.active === 1 ? "Enabled" : "Paused"]),
       el("td", { class: "issue-actions" }, [editBtn, testBtn]),
@@ -253,7 +258,7 @@ export function whatsappAdminCard(
       ? entryTable(
           "CEO WhatsApp Channels",
           "Strict cross-CEO isolated routing — sites cannot overlap across CEOs; GM Planning is included across all groups",
-          ["CEO", "Sites", "WhatsApp Target", "CC Targets", "State", "Actions"],
+          ["CEO", "Sites", "WhatsApp Target", "CEO Email", "CC Targets", "State", "Actions"],
           channelRows,
         )
       : noData("No CEO WhatsApp channels configured yet.");

@@ -3,6 +3,7 @@
 // - 1-tap Timeline quick chips (Today, +3d, +7d, +14d, Clear)
 // - Automatic Site -> CEO & Planning GM pre-fill
 // - Progressive secondary details drawer + Ctrl/Cmd+Enter quick save
+import type { PhotoUploadResult } from "./client";
 import { btn, el, sel } from "./dom";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
 import type { IssueCriticality, SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
@@ -10,6 +11,7 @@ import type { IssueCriticality, SiteIssueInput, SiteIssueRow } from "./site-issu
 export interface ComposerActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly onSaved: (verb: "added" | "updated") => void;
+  readonly uploadPhoto?: (file: File, siteName: string) => Promise<PhotoUploadResult>;
 }
 
 const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,6 +63,7 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
   const issue = valueOf(form, "issue");
   const startedOn = valueOf(form, "timeline") || asOn;
   const critRaw = valueOf(form, "criticality");
+  const photo_key = valueOf(form, "photo_key");
 
   if (site_name === "") return "Site name is required.";
   if (issue === "") return "Issue description is required.";
@@ -80,6 +83,7 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
     ceo_name: valueOf(form, "ceo_name"),
     gm_planning: valueOf(form, "gm_planning"),
     resolved: 0,
+    ...(photo_key === "" ? {} : { photo_key }),
     ...(supersedes === null ? {} : { supersedes }),
   };
 }
@@ -236,6 +240,53 @@ function populateFormValues(form: HTMLFormElement, row: SiteIssueRow): void {
   setValue(form, "current_status", row.current_status);
   setValue(form, "ceo_name", row.ceo_name);
   setValue(form, "gm_planning", row.gm_planning);
+  setValue(form, "photo_key", row.photo_key ?? "");
+}
+
+function buildPhotoControl(
+  getForm: () => HTMLFormElement,
+  uploadPhoto: ((file: File, siteName: string) => Promise<PhotoUploadResult>) | undefined,
+  errMsg: HTMLElement,
+): { readonly node: HTMLElement; readonly syncPhoto: (photoKey: string) => void } {
+  const hiddenInput = el("input", { name: "photo_key", type: "hidden", value: "" }) as HTMLInputElement;
+  const fileInput = el("input", { type: "file", accept: "image/*", capture: "environment", class: "photo-file-input", "data-photo-input": "true" }) as HTMLInputElement;
+  const statusEl = el("span", { class: "photo-status" }, ["Optional site photo"]);
+  const clearBtn = btn("btn btn-clear-photo", ["Remove"], () => {
+    hiddenInput.value = "";
+    fileInput.value = "";
+    syncPhoto("");
+  }, { hidden: "" });
+  const syncPhoto = (photoKey: string): void => {
+    hiddenInput.value = photoKey;
+    clearBtn.hidden = photoKey === "";
+    statusEl.textContent = photoKey !== "" ? `Attached (${photoKey})` : "Optional site photo";
+  };
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    if (file === undefined || uploadPhoto === undefined) return;
+    hideMessage(errMsg);
+    statusEl.textContent = "Uploading photo...";
+    fileInput.disabled = true;
+    uploadPhoto(file, valueOf(getForm(), "site_name")).then(
+      (res) => {
+        fileInput.disabled = false;
+        syncPhoto(res.photo_key);
+      },
+      (err: unknown) => {
+        fileInput.disabled = false;
+        syncPhoto(hiddenInput.value);
+        showMessage(errMsg, errorText(err));
+      },
+    );
+  });
+  return {
+    node: el("div", { class: "form-field photo-field" }, [
+      el("span", {}, ["Site Photo (optional, 1-tap camera)"]),
+      hiddenInput,
+      el("div", { class: "photo-row" }, [fileInput, statusEl, clearBtn]),
+    ]),
+    syncPhoto,
+  };
 }
 
 function buildMoreDetails(): HTMLDetailsElement {
@@ -303,6 +354,7 @@ function resetComposerFields(
   setValue(formRef, "current_status", "");
   setValue(formRef, "ceo_name", "");
   setValue(formRef, "gm_planning", DEFAULT_GM_PLANNING);
+  setValue(formRef, "photo_key", "");
   autoFill.applyForSite(chosenSite, true);
   formRef.classList.remove("is-editing");
 }
@@ -376,6 +428,22 @@ function applyRowToComposer(
   (formRef.querySelector('input[name="current_status"]') as HTMLInputElement | null)?.focus?.();
 }
 
+function resetComposerMode(elements: {
+  readonly title: HTMLElement;
+  readonly modePill: HTMLElement;
+  readonly save: HTMLButtonElement;
+  readonly cancel: HTMLButtonElement;
+  readonly moreDetails: HTMLDetailsElement;
+  readonly message: HTMLElement;
+}): void {
+  elements.moreDetails.open = false;
+  elements.title.textContent = "Quick Log Site Issue";
+  elements.modePill.textContent = "New Issue";
+  elements.save.textContent = "Add issue";
+  elements.cancel.hidden = true;
+  hideMessage(elements.message);
+}
+
 export function issueComposerBlock(
   asOn: string,
   actions: ComposerActions,
@@ -399,12 +467,11 @@ export function issueComposerBlock(
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
   const autoFill = createAutoFiller(getForm);
   const refreshStrip = (): void => updateAutofillStrip(autofillStrip, getForm(), asOn);
-  const pickSite = (picked: string): void => {
-    autoFill.applyForSite(picked);
+  const siteUi = siteControlFor(defaultSites, knownSites, () => getForm().elements.namedItem("site_name") as HTMLInputElement, (s) => {
+    autoFill.applyForSite(s);
     refreshStrip();
-  };
-  const siteUi = siteControlFor(defaultSites, knownSites, () => getForm().elements.namedItem("site_name") as HTMLInputElement, pickSite);
-
+  });
+  const photoUi = buildPhotoControl(getForm, actions.uploadPhoto, message);
   const formRef = el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues" }, [
     el("div", { class: "composer-head" }, [title, modePill]),
     autofillStrip,
@@ -414,39 +481,34 @@ export function issueComposerBlock(
     field("Current status / Action taken", el("input", { name: "current_status", type: "text", autocomplete: "off", placeholder: "Latest progress or action required..." })),
     buildResponsibilityField(knownOwners),
     buildTimelineControl(asOn, getForm, refreshStrip),
+    photoUi.node,
     moreDetails,
     message,
     el("div", { class: "composer-actions" }, [save, cancel, el("span", { class: "kbd-hint" }, ["Ctrl+Enter to save"])]),
   ]);
   ref.form = formRef;
-
   let supersedes: string | null = null;
   bindSiteRefresh(formRef, asOn, autofillStrip, siteUi.syncChips, autoFill);
-
+  const editEls = { title, modePill, save, cancel, moreDetails, message, autofillStrip, asOn };
   const resetToNew = (preferredSite = ""): void => {
     supersedes = null;
     const chosen = resolveSiteChoice(preferredSite, defaultSites);
     resetComposerFields(formRef, asOn, chosen, crit, autoFill);
+    photoUi.syncPhoto("");
     siteUi.syncChips(chosen);
     refreshStrip();
-    moreDetails.open = false;
-    title.textContent = "Quick Log Site Issue";
-    modePill.textContent = "New Issue";
-    save.textContent = "Add issue";
-    cancel.hidden = true;
-    hideMessage(message);
+    resetComposerMode(editEls);
   };
-
   resetToNew();
   cancel.addEventListener("click", () => resetToNew());
   attachComposerSubmit(formRef, save, message, actions, () => supersedes, asOn);
-
   return {
     node: formRef,
     prefillUpdate: (row: SiteIssueRow): void => {
       autoFill.resetTracking();
       supersedes = row.entry_id;
-      applyRowToComposer(formRef, row, { title, modePill, save, cancel, moreDetails, message, autofillStrip, asOn }, crit.syncPills, siteUi.syncChips);
+      applyRowToComposer(formRef, row, editEls, crit.syncPills, siteUi.syncChips);
+      photoUi.syncPhoto(row.photo_key ?? "");
     },
     startNew: (preferredSite = ""): void => {
       resetToNew(preferredSite);

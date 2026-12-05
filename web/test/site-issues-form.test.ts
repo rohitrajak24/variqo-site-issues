@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 // Standalone Mobile Daily Site Escalation Issues web UI tests.
 import { beforeEach, describe, expect, it } from "vitest";
+import { siteComplianceStrip, automationAdminCard } from "../src/automation-view";
 import { createSiteIssuesApi } from "../src/client";
 import { buildSiteIssuesExportSheet, siteIssuesCard } from "../src/forms-site-issues";
 import { mountSiteIssuesApp } from "../src/main";
+import { clearOfflineQueue, enqueueOfflineIssue, flushOfflineQueue, loadOfflineQueue } from "../src/offline-queue";
 import { buildVariqoIssuesPdfBytes, sanitizePdfText } from "../src/pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "../src/site-issues-schema";
 import { buildWorkbookZipBytes } from "../src/xlsx-export";
@@ -493,5 +495,102 @@ function handleMockWaAdmin(
     expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
     (root.querySelector('button[data-action="logout"]') as HTMLButtonElement).click();
     expect(accessLogoutCalled).toBe(1);
+  });
+
+  it("renders site photo badge, compliance strip, automation console, and queues offline saves", async () => {
+    const rowWithPhoto = { ...ROW_1, photo_key: "PH_20261205_abc123" };
+    const card = siteIssuesCard(
+      { ...LIST, rows: [rowWithPhoto] },
+      true,
+      { save: async () => rowWithPhoto, reload: () => {} },
+      null,
+      ["LBG", "SLB"],
+    );
+    const photoLink = card.querySelector("a.photo-link-badge") as HTMLAnchorElement;
+    expect(photoLink).not.toBeNull();
+    expect(photoLink.getAttribute("href")).toContain("/photos/PH_20261205_abc123");
+
+    const ranJobs: string[] = [];
+    const compStrip = siteComplianceStrip(
+      {
+        as_on: "2026-12-04",
+        total_sites: 2,
+        updated_today_count: 1,
+        pending_today_count: 1,
+        total_open: 2,
+        total_high: 1,
+        total_aged_14: 1,
+        total_stale: 1,
+        sites: [
+          {
+            site_name: "SLB",
+            open_count: 1,
+            high_count: 1,
+            aged_14_count: 1,
+            stale_count: 0,
+            updated_today: true,
+            last_updated_utc: "2026-12-04T04:00:00Z",
+            site_team_emails: ["akash.verma@variqo.in"],
+          },
+          {
+            site_name: "DBK",
+            open_count: 1,
+            high_count: 0,
+            aged_14_count: 0,
+            stale_count: 1,
+            updated_today: false,
+            last_updated_utc: "2026-11-30T04:00:00Z",
+            site_team_emails: ["amit.anand@variqo.in"],
+          },
+        ],
+      },
+      () => {},
+    );
+    expect(compStrip.querySelector('[data-compliance-site="SLB"]')?.className).toContain("is-green");
+    expect(compStrip.querySelector('[data-compliance-site="DBK"]')?.className).toContain("is-red");
+
+    const autoCard = automationAdminCard(
+      {
+        schedule: {
+          site_nudge_ist: "09:00 IST",
+          leadership_digest_ist: "09:45 IST",
+          daily_client_brief_ist: "10:30 IST",
+        },
+        whatsapp_transport: "queue",
+        email_transport: "queue",
+        gm_planning_name: "Mr. Rakesh More",
+        gm_planning_configured: false,
+        compliance: {
+          as_on: "2026-12-04",
+          total_sites: 1,
+          updated_today_count: 1,
+          pending_today_count: 0,
+          total_open: 1,
+          total_high: 1,
+          total_aged_14: 1,
+          total_stale: 0,
+          sites: [],
+        },
+        recent_runs: [],
+        recent_dispatches: [],
+      },
+      {
+        runJob: async (job) => {
+          ranJobs.push(job);
+        },
+        reload: async () => {},
+      },
+    );
+    (autoCard.querySelector('button[data-run-job="daily_client_brief"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ranJobs).toEqual(["daily_client_brief"]);
+
+    // Offline draft queue & flush
+    clearOfflineQueue();
+    expect(enqueueOfflineIssue({ site_name: "SLB", issue: "Offline saved test blocker" })).toBe(1);
+    expect(loadOfflineQueue().length).toBe(1);
+    const flushed = await flushOfflineQueue(async () => rowWithPhoto);
+    expect(flushed).toEqual({ flushed: 1, remaining: 0 });
+    expect(loadOfflineQueue().length).toBe(0);
   });
 });

@@ -48,6 +48,7 @@ export interface WhatsappChannel {
   readonly channel_key: string;
   readonly ceo_name: string;
   readonly ceo_target: string;
+  readonly ceo_email?: string;
   readonly cc_targets: readonly WhatsappCcTarget[];
   readonly allowed_sites: readonly string[];
   readonly active: 0 | 1;
@@ -59,6 +60,7 @@ export interface WhatsappChannelInput {
   readonly channel_key: string;
   readonly ceo_name: string;
   readonly ceo_target: string;
+  readonly ceo_email?: string;
   readonly cc_targets: readonly WhatsappCcTarget[];
   readonly allowed_sites: readonly string[];
   readonly active: 0 | 1;
@@ -93,6 +95,81 @@ export interface WhatsappTestResult {
   readonly results: ReadonlyArray<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }>;
 }
 
+export interface PhotoUploadResult {
+  readonly photo_key: string;
+  readonly photo_url: string;
+}
+
+export type AutomationJobType = "site_nudge" | "leadership_digest" | "daily_client_brief";
+
+export interface SiteComplianceItem {
+  readonly site_name: string;
+  readonly open_count: number;
+  readonly high_count: number;
+  readonly aged_14_count: number;
+  readonly stale_count: number;
+  readonly updated_today: boolean;
+  readonly last_updated_utc: string;
+  readonly site_team_emails: readonly string[];
+}
+
+export interface SiteComplianceSummary {
+  readonly as_on: string;
+  readonly total_sites: number;
+  readonly updated_today_count: number;
+  readonly pending_today_count: number;
+  readonly total_open: number;
+  readonly total_high: number;
+  readonly total_aged_14: number;
+  readonly total_stale: number;
+  readonly sites: readonly SiteComplianceItem[];
+}
+
+export interface AutomationRunRow {
+  readonly run_id: string;
+  readonly run_type: AutomationJobType;
+  readonly as_on: string;
+  readonly trigger_source: string;
+  readonly status: string;
+  readonly summary_json: string;
+  readonly created_at: string;
+}
+
+export interface DailyBriefDispatchRow {
+  readonly dispatch_id: string;
+  readonly run_id: string;
+  readonly as_on: string;
+  readonly scope_key: string;
+  readonly scope_label: string;
+  readonly recipient_name: string;
+  readonly channel: "whatsapp" | "email";
+  readonly target: string;
+  readonly pdf_r2_key: string;
+  readonly pdf_url?: string;
+  readonly issue_count: number;
+  readonly high_count: number;
+  readonly delivery_status: string;
+  readonly transport: string;
+  readonly provider_msg_id: string;
+  readonly error_detail: string;
+  readonly created_at: string;
+}
+
+export interface AutomationState {
+  readonly schedule: {
+    readonly site_nudge_ist: string;
+    readonly leadership_digest_ist: string;
+    readonly daily_client_brief_ist: string;
+  };
+  readonly whatsapp_transport: string;
+  readonly email_transport: string;
+  readonly gm_planning_name: string;
+  readonly gm_planning_configured: boolean;
+  readonly compliance: SiteComplianceSummary;
+  readonly recent_runs: readonly AutomationRunRow[];
+  readonly recent_dispatches: readonly DailyBriefDispatchRow[];
+}
+
 export interface SiteIssuesApi {
   readonly authConfig: () => Promise<AuthConfig>;
   readonly me: () => Promise<MemberInfo>;
@@ -100,12 +177,15 @@ export interface SiteIssuesApi {
   readonly logout: () => Promise<void>;
   readonly list: (site?: string, includeResolved?: boolean) => Promise<SiteIssueList>;
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
+  readonly uploadPhoto?: (file: File, siteName: string) => Promise<PhotoUploadResult>;
   readonly listMembers: () => Promise<readonly MemberInfo[]>;
   readonly saveMember: (input: MemberInput) => Promise<MemberInfo>;
   readonly listAuditLogs: () => Promise<readonly AuditLogEntry[]>;
   readonly getWhatsappAdmin: () => Promise<WhatsappAdminState>;
   readonly saveWhatsappChannel: (input: WhatsappChannelInput) => Promise<WhatsappChannel>;
   readonly sendWhatsappTest: (channelKey: string) => Promise<WhatsappTestResult>;
+  readonly getAutomation?: () => Promise<AutomationState>;
+  readonly runAutomationJob?: (job: AutomationJobType) => Promise<{ readonly run: AutomationRunRow }>;
 }
 
 function parseSitesField(raw: unknown): readonly string[] | null {
@@ -198,6 +278,7 @@ function parseWhatsappChannel(raw: unknown): WhatsappChannel {
     channel_key: text(obj, "channel_key", "wa_channel"),
     ceo_name: text(obj, "ceo_name", "wa_channel"),
     ceo_target: optText(obj, "ceo_target", "wa_channel") ?? "",
+    ceo_email: optText(obj, "ceo_email", "wa_channel") ?? "",
     cc_targets: parseWhatsappCc(obj["cc_targets"]),
     allowed_sites: parseSitesField(obj["allowed_sites"]) ?? [],
     active: obj["active"] === 0 ? 0 : 1,
@@ -292,6 +373,94 @@ async function callApi<T>(
   return parse(payload);
 }
 
+function parsePhotoUpload(body: unknown): PhotoUploadResult {
+  const obj = record(body, "photo");
+  return { photo_key: text(obj, "photo_key", "photo"), photo_url: text(obj, "photo_url", "photo") };
+}
+
+function parseAutomationRun(raw: unknown): AutomationRunRow {
+  const obj = record(raw, "auto_run");
+  const rt = text(obj, "run_type", "auto_run");
+  const runType: AutomationJobType = rt === "site_nudge" || rt === "leadership_digest" ? rt : "daily_client_brief";
+  return {
+    run_id: text(obj, "run_id", "auto_run"),
+    run_type: runType,
+    as_on: text(obj, "as_on", "auto_run"),
+    trigger_source: optText(obj, "trigger_source", "auto_run") ?? "manual",
+    status: optText(obj, "status", "auto_run") ?? "completed",
+    summary_json: optText(obj, "summary_json", "auto_run") ?? "{}",
+    created_at: text(obj, "created_at", "auto_run"),
+  };
+}
+
+function parseComplianceSite(raw: unknown): SiteComplianceItem {
+  const obj = record(raw, "comp_site");
+  return {
+    site_name: text(obj, "site_name", "comp_site"),
+    open_count: intReq(obj, "open_count", "comp_site"),
+    high_count: intReq(obj, "high_count", "comp_site"),
+    aged_14_count: intReq(obj, "aged_14_count", "comp_site"),
+    stale_count: intReq(obj, "stale_count", "comp_site"),
+    updated_today: obj["updated_today"] === true,
+    last_updated_utc: optText(obj, "last_updated_utc", "comp_site") ?? "",
+    site_team_emails: parseSitesField(obj["site_team_emails"]) ?? [],
+  };
+}
+
+function parseBriefDispatch(raw: unknown): DailyBriefDispatchRow {
+  const obj = record(raw, "brief_dispatch");
+  const ch = text(obj, "channel", "brief_dispatch");
+  return {
+    dispatch_id: text(obj, "dispatch_id", "brief_dispatch"),
+    run_id: text(obj, "run_id", "brief_dispatch"),
+    as_on: text(obj, "as_on", "brief_dispatch"),
+    scope_key: text(obj, "scope_key", "brief_dispatch"),
+    scope_label: text(obj, "scope_label", "brief_dispatch"),
+    recipient_name: text(obj, "recipient_name", "brief_dispatch"),
+    channel: ch === "email" ? "email" : "whatsapp",
+    target: optText(obj, "target", "brief_dispatch") ?? "",
+    pdf_r2_key: optText(obj, "pdf_r2_key", "brief_dispatch") ?? "",
+    pdf_url: optText(obj, "pdf_url", "brief_dispatch") ?? "",
+    issue_count: intReq(obj, "issue_count", "brief_dispatch"),
+    high_count: intReq(obj, "high_count", "brief_dispatch"),
+    delivery_status: text(obj, "delivery_status", "brief_dispatch"),
+    transport: text(obj, "transport", "brief_dispatch"),
+    provider_msg_id: optText(obj, "provider_msg_id", "brief_dispatch") ?? "",
+    error_detail: optText(obj, "error_detail", "brief_dispatch") ?? "",
+    created_at: text(obj, "created_at", "brief_dispatch"),
+  };
+}
+
+function parseAutomationState(body: unknown): AutomationState {
+  const root = record(body, "automation");
+  const sched = record(root["schedule"], "auto_sched");
+  const comp = record(root["compliance"], "auto_comp");
+  return {
+    schedule: {
+      site_nudge_ist: text(sched, "site_nudge_ist", "auto_sched"),
+      leadership_digest_ist: text(sched, "leadership_digest_ist", "auto_sched"),
+      daily_client_brief_ist: text(sched, "daily_client_brief_ist", "auto_sched"),
+    },
+    whatsapp_transport: optText(root, "whatsapp_transport", "automation") ?? "off",
+    email_transport: optText(root, "email_transport", "automation") ?? "off",
+    gm_planning_name: optText(root, "gm_planning_name", "automation") ?? "Mr. Rakesh More",
+    gm_planning_configured: root["gm_planning_configured"] === true,
+    compliance: {
+      as_on: text(comp, "as_on", "auto_comp"),
+      total_sites: intReq(comp, "total_sites", "auto_comp"),
+      updated_today_count: intReq(comp, "updated_today_count", "auto_comp"),
+      pending_today_count: intReq(comp, "pending_today_count", "auto_comp"),
+      total_open: intReq(comp, "total_open", "auto_comp"),
+      total_high: intReq(comp, "total_high", "auto_comp"),
+      total_aged_14: intReq(comp, "total_aged_14", "auto_comp"),
+      total_stale: intReq(comp, "total_stale", "auto_comp"),
+      sites: list(comp, "sites", "auto_comp").map(parseComplianceSite),
+    },
+    recent_runs: list(root, "recent_runs", "automation").map(parseAutomationRun),
+    recent_dispatches: list(root, "recent_dispatches", "automation").map(parseBriefDispatch),
+  };
+}
+
 export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, init)): SiteIssuesApi {
   return {
     authConfig: () => callApi(fetcher, "/auth/config", "GET", parseAuthConfig),
@@ -311,6 +480,21 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       return callApi(fetcher, `/forms/site_issues${suffix}`, "GET", parseSiteIssueList);
     },
     save: (entry: SiteIssueInput) => callApi(fetcher, "/forms/site_issues", "POST", parseSiteIssueSaved, entry),
+    uploadPhoto: async (file: File, siteName: string) => {
+      const qs = siteName.trim() !== "" ? `?site=${encodeURIComponent(siteName.trim())}` : "";
+      const res = await fetcher(`${resolveApiBase()}/photos${qs}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { accept: "application/json", "content-type": file.type || "image/jpeg" },
+        body: file,
+      });
+      const payload: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const obj = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+        throw new ApiError(res.status, typeof obj["error"] === "string" ? obj["error"] : `http_${res.status}`, typeof obj["detail"] === "string" ? obj["detail"] : undefined);
+      }
+      return parsePhotoUpload(payload);
+    },
     listMembers: () => callApi(fetcher, "/admin/members", "GET", parseMembersList),
     saveMember: (input: MemberInput) => callApi(fetcher, "/admin/members", "POST", parseAuthMember, input),
     listAuditLogs: () => callApi(fetcher, "/admin/audit", "GET", parseAuditLogList),
@@ -319,5 +503,8 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       callApi(fetcher, "/admin/whatsapp/routes", "POST", parseWhatsappSavedChannel, input),
     sendWhatsappTest: (channelKey: string) =>
       callApi(fetcher, "/admin/whatsapp/test", "POST", parseWhatsappTestResult, { channel_key: channelKey }),
+    getAutomation: () => callApi(fetcher, "/admin/automation", "GET", parseAutomationState),
+    runAutomationJob: (job: AutomationJobType) =>
+      callApi(fetcher, "/admin/automation/run", "POST", (body) => ({ run: parseAutomationRun(record(body, "auto_run_wrap")["run"]) }), { job }),
   };
 }

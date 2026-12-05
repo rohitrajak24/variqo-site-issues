@@ -34,6 +34,18 @@ export interface WorkerRuntimeSecrets {
   readonly META_WHATSAPP_API_VERSION?: string;
   readonly META_WHATSAPP_TEMPLATE_NAME?: string;
   readonly META_WHATSAPP_TEMPLATE_LANG?: string;
+  readonly MEDIA_BUCKET?: R2Bucket;
+  readonly PUBLIC_BASE_URL?: string;
+  readonly PUBLIC_API_BASE_URL?: string;
+  readonly EMAIL_TRANSPORT?: string;
+  readonly EMAIL_FROM?: string;
+  readonly RESEND_API_KEY?: string;
+  readonly EMAIL_WEBHOOK_URL?: string;
+  readonly EMAIL_WEBHOOK_TOKEN?: string;
+  readonly GM_PLANNING_NAME?: string;
+  readonly GM_PLANNING_TARGET?: string;
+  readonly GM_PLANNING_EMAIL?: string;
+  readonly LEADERSHIP_EMAILS?: string;
 }
 
 export type WorkerEnv = Omit<
@@ -46,6 +58,15 @@ export type WorkerEnv = Omit<
   | "META_WHATSAPP_API_VERSION"
   | "META_WHATSAPP_TEMPLATE_NAME"
   | "META_WHATSAPP_TEMPLATE_LANG"
+  | "MEDIA_BUCKET"
+  | "PUBLIC_BASE_URL"
+  | "PUBLIC_API_BASE_URL"
+  | "EMAIL_TRANSPORT"
+  | "EMAIL_FROM"
+  | "GM_PLANNING_NAME"
+  | "GM_PLANNING_TARGET"
+  | "GM_PLANNING_EMAIL"
+  | "LEADERSHIP_EMAILS"
 > &
   WorkerRuntimeSecrets;
 

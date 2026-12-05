@@ -3,6 +3,7 @@
 // - Fast Issue Composer above the table (1-tap Criticality pills, Timeline chips, Site->CEO auto-fill)
 // - Live search + Site dropdown + Criticality filter chips + 1-tap Update & Resolve
 // - 1-click Variqo-Format Executive PDF export + 11-column Excel (.xlsx) export
+import type { PhotoUploadResult } from "./client";
 import { btn, el, sel } from "./dom";
 import { entryTable, errorText, field, hideMessage, messageLine, noData, rowButton, showMessage } from "./forms-common";
 import { issueComposerBlock } from "./issue-composer";
@@ -13,6 +14,7 @@ import { exportWorkbookXlsx, variqoSheet, xc, type XlsxRowInput, type XlsxSheet 
 export interface SiteIssuesActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly reload: (notice?: string) => void;
+  readonly uploadPhoto?: (file: File, siteName: string) => Promise<PhotoUploadResult>;
   readonly exportXlsx?: (filename: string, sheets: readonly XlsxSheet[]) => void;
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
 }
@@ -75,6 +77,18 @@ export function buildSiteIssuesExportSheet(list: SiteIssueList): XlsxSheet {
   });
 }
 
+function buildIssueCell(row: SiteIssueRow): HTMLElement {
+  const kids: HTMLElement[] = [el("div", { class: "issue-title" }, [row.issue])];
+  if (row.impact !== "") {
+    kids.push(el("div", { class: "issue-sub" }, [`Impact: ${row.impact}`]));
+  }
+  if (row.photo_key) {
+    const prefix = typeof window !== "undefined" && window.location.pathname.startsWith("/issues") ? "/api/issues" : "/api/v2";
+    kids.push(el("a", { class: "photo-link-badge", href: `${prefix}/photos/${row.photo_key}`, target: "_blank", rel: "noopener" }, ["View Photo"]));
+  }
+  return el("td", { class: "issue-cell", "data-label": "Issue" }, kids);
+}
+
 function buildRows(
   rows: readonly SiteIssueRow[],
   canEnter: boolean,
@@ -85,13 +99,9 @@ function buildRows(
     const critLabel = row.criticality === "" ? "Open" : row.criticality;
     const critClass = CRIT_BADGE_CLASS[row.criticality] ?? "badge badge-open";
     const statusText = row.resolved === 1 ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending";
-    const issueKids: HTMLElement[] = [el("div", { class: "issue-title" }, [row.issue])];
-    if (row.impact !== "") {
-      issueKids.push(el("div", { class: "issue-sub" }, [`Impact: ${row.impact}`]));
-    }
     const cells = [
       el("td", { "data-label": "Site" }, [el("span", { class: "site-pill" }, [row.site_name])]),
-      el("td", { class: "issue-cell", "data-label": "Issue" }, issueKids),
+      buildIssueCell(row),
       el("td", { "data-label": "Priority" }, [el("span", { class: critClass }, [critLabel])]),
       el("td", { "data-label": "Aging" }, [el("span", { class: ageClassFor(row.aging_days) }, [`${row.aging_days} days`])]),
       el("td", { class: "num-cell", "data-label": "Timeline" }, [row.opened_on]),
@@ -342,6 +352,7 @@ export function siteIssuesCard(
         {
           save: actions.save,
           onSaved: (verb) => actions.reload(verb === "added" ? "New issue logged and queued for CEO alert" : "Issue update saved"),
+          ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
         },
         defaultSites,
         sites,

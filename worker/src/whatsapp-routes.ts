@@ -25,6 +25,7 @@ export interface WhatsappChannel {
   readonly channel_key: string;
   readonly ceo_name: string;
   readonly ceo_target: string;
+  readonly ceo_email: string;
   readonly cc_targets: readonly WhatsappCcTarget[];
   readonly allowed_sites: readonly string[];
   readonly active: 0 | 1;
@@ -58,6 +59,7 @@ interface RawChannelRow {
   readonly channel_key: string;
   readonly ceo_name: string;
   readonly ceo_target: string;
+  readonly ceo_email: string;
   readonly cc_targets_json: string;
   readonly active: 0 | 1;
   readonly updated_at: string;
@@ -73,6 +75,7 @@ interface ParsedChannelInput {
   readonly channelKey: string;
   readonly ceoName: string;
   readonly ceoTarget: string;
+  readonly ceoEmail: string;
   readonly ccTargets: readonly WhatsappCcTarget[];
   readonly allowedSites: readonly string[];
   readonly active: 0 | 1;
@@ -165,6 +168,23 @@ function parseSites(raw: unknown): readonly string[] {
   return out;
 }
 
+function validateOptionalEmail(raw: unknown): string {
+  if (raw === undefined || raw === null || raw === "") {
+    return "";
+  }
+  if (typeof raw !== "string") {
+    throw bad("ceo_email must be a string");
+  }
+  const clean = raw.trim().toLowerCase();
+  if (clean === "") {
+    return "";
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || clean.length > 120) {
+    throw bad("ceo_email must be a valid email address");
+  }
+  return clean;
+}
+
 function parseChannelBody(rawBody: string): ParsedChannelInput {
   let parsed: unknown;
   try {
@@ -188,6 +208,7 @@ function parseChannelBody(rawBody: string): ParsedChannelInput {
     channelKey: rawKey.trim(),
     ceoName: rawCeo.trim(),
     ceoTarget: validateTarget(body["ceo_target"], "ceo_target", true),
+    ceoEmail: validateOptionalEmail(body["ceo_email"]),
     ccTargets: parseCcTargets(body["cc_targets"]),
     allowedSites: parseSites(body["allowed_sites"]),
     active: body["active"] === 0 || body["active"] === false ? 0 : 1,
@@ -215,7 +236,7 @@ function decodeCcJson(rawJson: string): readonly WhatsappCcTarget[] {
   }
 }
 
-async function fetchAllChannels(db: D1Database): Promise<WhatsappChannel[]> {
+export async function fetchAllChannels(db: D1Database): Promise<WhatsappChannel[]> {
   const [chRes, rtRes] = await db.batch([
     db.prepare(whatsappChannelsAllSql).bind(0, CHANNELS_LIMIT),
     db.prepare(whatsappSiteRoutesAllSql).bind("", ROUTES_LIMIT),
@@ -232,6 +253,7 @@ async function fetchAllChannels(db: D1Database): Promise<WhatsappChannel[]> {
     channel_key: c.channel_key,
     ceo_name: c.ceo_name,
     ceo_target: c.ceo_target,
+    ceo_email: c.ceo_email ?? "",
     cc_targets: decodeCcJson(c.cc_targets_json),
     allowed_sites: sitesByChannel.get(c.channel_key) ?? [],
     active: c.active,
@@ -301,12 +323,15 @@ export async function saveWhatsappChannel(
   const auditDetail = JSON.stringify({
     ceo_name: input.ceoName,
     ceo_target: input.ceoTarget,
+    ceo_email: input.ceoEmail,
     cc_count: input.ccTargets.length,
     allowed_sites: input.allowedSites,
     active: input.active,
   });
   const stmts = [
-    db.prepare(whatsappChannelUpsertSql).bind(input.channelKey, input.ceoName, input.ceoTarget, ccJson, input.active, nowUtc, actor.email),
+    db
+      .prepare(whatsappChannelUpsertSql)
+      .bind(input.channelKey, input.ceoName, input.ceoTarget, input.ceoEmail, ccJson, input.active, nowUtc, actor.email),
     db.prepare(whatsappSiteRoutesDeleteChannelSql).bind(input.channelKey),
     ...input.allowedSites.map((s) => db.prepare(whatsappSiteRouteInsertSql).bind(s, input.channelKey, nowUtc)),
     db.prepare(auditLogInsertSql).bind(nowUtc, actor.email, "whatsapp_route_saved", input.channelKey, auditDetail),
@@ -318,6 +343,7 @@ export async function saveWhatsappChannel(
       channel_key: input.channelKey,
       ceo_name: input.ceoName,
       ceo_target: input.ceoTarget,
+      ceo_email: input.ceoEmail,
       cc_targets: input.ccTargets,
       allowed_sites: input.allowedSites,
       active: input.active,

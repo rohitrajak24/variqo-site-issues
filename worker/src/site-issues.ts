@@ -25,7 +25,9 @@ const ALLOWED_FIELDS = new Set([
   "gm_planning",
   "resolved",
   "supersedes",
+  "photo_key",
 ]);
+const PHOTO_KEY_RE = /^[A-Za-z0-9_-]{4,64}$/;
 const VALID_CRIT = new Set(["", "High", "Medium", "Low"]);
 const CRIT_ORDER: Readonly<Record<string, number>> = { High: 0, Medium: 1, Low: 2, "": 3 };
 // eslint-disable-next-line no-control-regex
@@ -56,6 +58,7 @@ export interface SiteIssueRow {
   readonly supersedes: string | null;
   readonly entered_by: string;
   readonly entered_utc: string;
+  readonly photo_key: string;
   readonly aging_days: number;
 }
 
@@ -73,6 +76,8 @@ export interface SiteIssueEntryInput {
   readonly gmPlanning: string;
   readonly resolved: 0 | 1;
   readonly supersedes: string | null;
+  readonly photoKey: string;
+  readonly photoKeyExplicit: boolean;
 }
 
 function bad(detail: string): HttpError {
@@ -134,6 +139,20 @@ function optionalId(body: Record<string, unknown>, name: string): string | null 
   return raw.trim();
 }
 
+function optionalPhotoKey(body: Record<string, unknown>): { readonly key: string; readonly explicit: boolean } {
+  if (!Object.hasOwn(body, "photo_key") || body["photo_key"] === undefined) {
+    return { key: "", explicit: false };
+  }
+  const raw = body["photo_key"];
+  if (raw === null || raw === "") {
+    return { key: "", explicit: true };
+  }
+  if (typeof raw !== "string" || !PHOTO_KEY_RE.test(raw.trim())) {
+    throw bad("photo_key must be a valid photo token or empty");
+  }
+  return { key: raw.trim(), explicit: true };
+}
+
 export function parseSiteIssueEntry(textBody: string, now: Date): SiteIssueEntryInput {
   let parsed: unknown;
   try {
@@ -156,6 +175,7 @@ export function parseSiteIssueEntry(textBody: string, now: Date): SiteIssueEntry
   const resolved: 0 | 1 = rawRes === undefined || rawRes === false || rawRes === 0 ? 0 : rawRes === true || rawRes === 1 ? 1 : (() => { throw bad("resolved must be boolean or 0/1"); })();
   const timeline = optionalDate(body, "timeline");
   const openedExplicit = optionalDate(body, "opened_on");
+  const photo = optionalPhotoKey(body);
   return {
     siteName: requiredOneLine(body, "site_name", SHORT_TEXT_MAX),
     issue: requiredOneLine(body, "issue", LONG_TEXT_MAX),
@@ -171,6 +191,8 @@ export function parseSiteIssueEntry(textBody: string, now: Date): SiteIssueEntry
     gmPlanning: optionalPlainText(body, "gm_planning", SHORT_TEXT_MAX) || DEFAULT_GM_PLANNING,
     resolved,
     supersedes: optionalId(body, "supersedes"),
+    photoKey: photo.key,
+    photoKeyExplicit: photo.explicit,
   };
 }
 
@@ -277,14 +299,14 @@ async function resolveIssueMeta(
   member: TeamMember,
   entry: SiteIssueEntryInput,
   now: Date,
-): Promise<{ readonly issueKey: string; readonly openedOn: string }> {
+): Promise<{ readonly issueKey: string; readonly openedOn: string; readonly photoKey: string }> {
   if (entry.supersedes === null) {
-    return { issueKey: newEntryId("IK", now), openedOn: entry.openedOn };
+    return { issueKey: newEntryId("IK", now), openedOn: entry.openedOn, photoKey: entry.photoKey };
   }
   const prev = await db
     .prepare(siteIssuesTargetSql)
     .bind(entry.supersedes)
-    .first<{ entry_id: string; issue_key: string; site_name: string; opened_on: string; replaced_by: string | null }>();
+    .first<{ entry_id: string; issue_key: string; site_name: string; opened_on: string; photo_key: string; replaced_by: string | null }>();
   if (prev === null) {
     throw new HttpError(404, "entry_not_found");
   }
@@ -294,7 +316,11 @@ async function resolveIssueMeta(
   if (prev.replaced_by !== null) {
     throw new HttpError(409, "not_current", "the issue was already updated; reload and try again");
   }
-  return { issueKey: prev.issue_key, openedOn: entry.openedOnExplicit ? entry.openedOn : prev.opened_on };
+  return {
+    issueKey: prev.issue_key,
+    openedOn: entry.openedOnExplicit ? entry.openedOn : prev.opened_on,
+    photoKey: entry.photoKeyExplicit ? entry.photoKey : prev.photo_key,
+  };
 }
 
 function assertWriteSite(member: TeamMember, siteName: string): string {
@@ -343,7 +369,7 @@ export async function saveSiteIssue(
 ): Promise<{ readonly status: "saved"; readonly entry: SiteIssueRow }> {
   const entry = parseSiteIssueEntry(rawBody, now);
   const targetSite = assertWriteSite(member, entry.siteName);
-  const { issueKey, openedOn } = await resolveIssueMeta(db, member, entry, now);
+  const { issueKey, openedOn, photoKey } = await resolveIssueMeta(db, member, entry, now);
   const entryId = newEntryId("SI", now);
   const nowUtc = now.toISOString();
   try {
@@ -366,6 +392,7 @@ export async function saveSiteIssue(
         entry.supersedes,
         member.email,
         nowUtc,
+        photoKey,
       )
       .run();
   } catch (err) {
@@ -396,6 +423,7 @@ export async function saveSiteIssue(
       supersedes: entry.supersedes,
       entered_by: member.email,
       entered_utc: nowUtc,
+      photo_key: photoKey,
       aging_days: agingDays(openedOn, istToday(now)),
     },
   };
