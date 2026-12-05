@@ -227,19 +227,19 @@ def render_tracker_html_board(view: TrackerRecipientView, report_date: date) -> 
 <title>{esc(view.recipient_name)} - {esc(report_date.isoformat())}</title>
 <style>
   @page{{size:A4 landscape;margin:10mm}}
-  body{{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:20px;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  body{{font-family:system-ui,-apple-system,sans-serif;background:#fff7f2;color:#000000;margin:0;padding:20px;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   .wrap{{max-width:1180px;margin:0 auto}}
-  .hdr{{background:#0f172a;color:#fff;padding:16px 20px;border-radius:12px;border-top:4px solid #ff5f04;margin-bottom:14px}}
+  .hdr{{background:#ff5f04;color:#fff;padding:16px 20px;border-radius:12px;border-top:4px solid #c2410c;margin-bottom:14px}}
   .hdr h1{{margin:0 0 4px;font-size:19px}}
-  .sub{{color:#cbd5e1;font-size:12px}}
+  .sub{{color:#fff0e6;font-size:12px}}
   .kpis{{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr));gap:10px;margin-bottom:14px}}
-  .kpi{{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px}}
+  .kpi{{background:#fff;border:1px solid #d9d9d9;border-top:3px solid #ff5f04;border-radius:10px;padding:10px 12px}}
   .kpi .lbl{{font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.04em}}
-  .kpi .val{{font-size:20px;font-weight:700;margin-top:3px}}
-  .table-wrap{{background:#fff;border:1px solid #e2e8f0;border-radius:10px;overflow-x:auto}}
+  .kpi .val{{font-size:20px;font-weight:700;margin-top:3px;color:#c2410c}}
+  .table-wrap{{background:#fff;border:1px solid #d9d9d9;border-radius:10px;overflow-x:auto}}
   table{{width:100%;border-collapse:collapse;font-size:12px}}
-  th,td{{padding:7px 8px;border-top:1px solid #f1f5f9;text-align:left;vertical-align:top}}
-  thead th{{background:#1e293b;color:#fff;border-top:none;font-size:11px;white-space:nowrap}}
+  th,td{{padding:7px 8px;border-top:1px solid #d9d9d9;text-align:left;vertical-align:top}}
+  thead th{{background:#ff5f04;color:#fff;border-top:none;font-size:11px;white-space:nowrap}}
   .pill{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700}}
   .pill-high{{background:#fee2e2;color:#991b1b}}
   .pill-med{{background:#fef3c7;color:#92400e}}

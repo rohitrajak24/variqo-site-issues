@@ -559,14 +559,14 @@ body {
 }
 
 .btn-pdf {
-  background: #0f172a;
-  border-color: #0f172a;
-  color: #fff;
+  background: #fff4ed;
+  border-color: var(--accent);
+  color: #c2410c;
 }
 
 .btn-pdf:hover:not(:disabled) {
-  background: #1e293b;
-  border-color: #1e293b;
+  background: #ffedd5;
+  border-color: var(--accent-dark);
 }
 
 .btn-resolve {

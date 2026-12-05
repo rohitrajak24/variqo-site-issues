@@ -205,6 +205,8 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(raw).toContain("Page 1 of 2");
     expect(raw).toContain("Page 2 of 2");
     expect(raw).toContain("Rs.1.8L");
+    expect(raw).toContain("1 0.373 0.016 rg");
+    expect(raw).not.toContain("0.059 0.090 0.165 rg");
     expect(raw.trimEnd().endsWith("%%EOF")).toBe(true);
 
     // Multi-site editor gets 1-tap site chips synced with select[name="site_name"]
