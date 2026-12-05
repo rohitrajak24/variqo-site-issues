@@ -85,39 +85,12 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
 }
 
 function siteControlFor(
-  allowedSites: readonly string[] | null,
+  defaultSites: readonly string[],
   knownSites: readonly string[],
+  getInput: () => HTMLInputElement,
   onSitePick: (site: string) => void,
 ): { readonly node: HTMLElement; readonly syncChips: (site: string) => void } {
-  if (allowedSites !== null) {
-    const opts = allowedSites.length > 0 ? allowedSites.map((s) => [s, s] as const) : ([["", "No site assigned"]] as const);
-    const select = sel({ name: "site_name", required: "" }, opts, "");
-    if (allowedSites.length >= 2 && allowedSites.length <= 4) {
-      const chipBtns = allowedSites.map((s) => ({
-        site: s,
-        button: btn(
-          "site-chip",
-          [s],
-          () => {
-            select.value = s;
-            syncChips(s);
-            onSitePick(s);
-          },
-          { "data-site-chip": s },
-        ),
-      }));
-      const syncChips = (site: string): void => {
-        for (const c of chipBtns) c.button.classList.toggle("is-active", c.site === site);
-      };
-      select.addEventListener("change", () => syncChips(select.value));
-      return {
-        node: el("div", { class: "site-input-wrap" }, [el("div", { class: "site-chips" }, chipBtns.map((c) => c.button)), select]),
-        syncChips,
-      };
-    }
-    return { node: select, syncChips: () => undefined };
-  }
-  const merged = [...new Set([...KNOWN_SITES, ...knownSites])];
+  const merged = [...new Set([...defaultSites, ...KNOWN_SITES, ...knownSites])];
   const datalist = el("datalist", { id: "variqo-site-options" }, merged.map((s) => el("option", { value: s })));
   const input = el("input", {
     name: "site_name",
@@ -127,13 +100,34 @@ function siteControlFor(
     list: "variqo-site-options",
     placeholder: "Select or type site (e.g. SLB, Jaipur Metro)",
   });
-  return { node: el("div", { class: "site-input-wrap" }, [input, datalist]), syncChips: () => undefined };
+  const chipBtns = defaultSites.map((s) => ({
+    site: s,
+    button: btn(
+      "site-chip",
+      [s],
+      () => {
+        getInput().value = s;
+        syncChips(s);
+        onSitePick(s);
+      },
+      { "data-site-chip": s },
+    ),
+  }));
+  const syncChips = (site: string): void => {
+    const clean = site.trim().toLowerCase();
+    for (const c of chipBtns) c.button.classList.toggle("is-active", c.site.toLowerCase() === clean);
+  };
+  const children: HTMLElement[] = [];
+  if (chipBtns.length > 0) {
+    children.push(el("div", { class: "site-chips" }, chipBtns.map((c) => c.button)));
+  }
+  children.push(input, datalist);
+  return { node: el("div", { class: "site-input-wrap" }, children), syncChips };
 }
 
-function resolveSiteChoice(preferredSite: string, allowedSites: readonly string[] | null): string {
-  if (allowedSites === null) return preferredSite;
-  if (preferredSite !== "" && allowedSites.includes(preferredSite)) return preferredSite;
-  return allowedSites[0] ?? "";
+function resolveSiteChoice(preferredSite: string, defaultSites: readonly string[]): string {
+  if (preferredSite !== "") return preferredSite;
+  return defaultSites[0] ?? "";
 }
 
 function buildCriticalityControl(): {
@@ -385,7 +379,7 @@ function applyRowToComposer(
 export function issueComposerBlock(
   asOn: string,
   actions: ComposerActions,
-  allowedSites: readonly string[] | null,
+  defaultSites: readonly string[],
   knownSites: readonly string[],
   knownOwners: readonly string[] = [],
 ): {
@@ -405,10 +399,11 @@ export function issueComposerBlock(
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
   const autoFill = createAutoFiller(getForm);
   const refreshStrip = (): void => updateAutofillStrip(autofillStrip, getForm(), asOn);
-  const siteUi = siteControlFor(allowedSites, knownSites, (picked) => {
+  const pickSite = (picked: string): void => {
     autoFill.applyForSite(picked);
     refreshStrip();
-  });
+  };
+  const siteUi = siteControlFor(defaultSites, knownSites, () => getForm().elements.namedItem("site_name") as HTMLInputElement, pickSite);
 
   const formRef = el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues" }, [
     el("div", { class: "composer-head" }, [title, modePill]),
@@ -430,7 +425,7 @@ export function issueComposerBlock(
 
   const resetToNew = (preferredSite = ""): void => {
     supersedes = null;
-    const chosen = resolveSiteChoice(preferredSite, allowedSites);
+    const chosen = resolveSiteChoice(preferredSite, defaultSites);
     resetComposerFields(formRef, asOn, chosen, crit, autoFill);
     siteUi.syncChips(chosen);
     refreshStrip();

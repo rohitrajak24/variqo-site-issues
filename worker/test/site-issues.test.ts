@@ -240,7 +240,8 @@ describe("standalone variqo-site-issues worker", () => {
     expect(second.status).toBe(200);
     const j1 = second.body["entry"] as Record<string, unknown>;
 
-    // Per-site isolation: lead.alpha sees ONLY Site Alpha and gets 403 reading, posting, or superseding Jaipur Corridor
+    // Per-site read/supersede isolation: lead.alpha sees ONLY Site Alpha and gets 403 reading or superseding Jaipur Corridor,
+    // while still allowed to log a new issue if they intentionally switch the site
     const alphaView = await apiCall("GET", "/api/v2/forms/site_issues", { email: "lead.alpha@example.com" });
     expect(alphaView.status).toBe(200);
     expect((alphaView.body["rows"] as Array<Record<string, unknown>>).map((r) => r["site_name"])).toEqual(["Site Alpha"]);
@@ -249,18 +250,26 @@ describe("standalone variqo-site-issues worker", () => {
       (
         await apiCall("POST", "/api/v2/forms/site_issues", {
           email: "lead.alpha@example.com",
-          body: { site_name: "Jaipur Corridor", issue: "Cross-site tamper attempt" },
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await apiCall("POST", "/api/v2/forms/site_issues", {
-          email: "lead.alpha@example.com",
           body: { site_name: "Site Alpha", issue: "Supersede tamper", supersedes: j1["entry_id"] },
         })
       ).status,
     ).toBe(403);
+    const switchedSiteSave = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: { site_name: "SLB", issue: "Cross-site helper log" },
+    });
+    expect(switchedSiteSave.status).toBe(200);
+    const switchedEntry = switchedSiteSave.body["entry"] as Record<string, unknown>;
+    expect(switchedEntry["site_name"]).toBe("SLB");
+    // Clean up switched-site test entry as admin so downstream open counts stay unchanged
+    expect(
+      (
+        await apiCall("POST", "/api/v2/forms/site_issues", {
+          email: "admin@example.com",
+          body: { site_name: "SLB", issue: "Cross-site helper log", resolved: 1, supersedes: switchedEntry["entry_id"] },
+        })
+      ).status,
+    ).toBe(200);
 
     const filtered = await apiCall("GET", "/api/v2/forms/site_issues?site=Jaipur%20Corridor", {
       email: "admin@example.com",
@@ -299,7 +308,7 @@ describe("standalone variqo-site-issues worker", () => {
     const withResolved = await apiCall("GET", "/api/v2/forms/site_issues?include_resolved=1", {
       email: "admin@example.com",
     });
-    expect((withResolved.body["rows"] as unknown[]).length).toBe(2);
+    expect((withResolved.body["rows"] as unknown[]).length).toBe(3);
 
     const auditAdmin = await apiCall("GET", "/api/v2/admin/audit", { email: "admin@example.com" });
     expect(auditAdmin.status).toBe(200);

@@ -105,6 +105,10 @@ function appendAdminDrawers(
   nodes.push(adminDrawer("Employee Activity & Edit Log", `${auditLogs.length} entries`, auditLogCard(auditLogs)));
 }
 
+function defaultSitesFor(member: MemberInfo): readonly string[] {
+  return member.assignedSites ?? member.allowedSites ?? [];
+}
+
 export async function mountSiteIssuesApp(
   root: HTMLElement,
   api: SiteIssuesApi = createSiteIssuesApi(),
@@ -152,6 +156,7 @@ export async function mountSiteIssuesApp(
           },
         },
         member.role === "admin" ? null : member.allowedSites,
+        defaultSitesFor(member),
       );
       const nodes: HTMLElement[] = [header];
       if (pendingNotice !== null) {

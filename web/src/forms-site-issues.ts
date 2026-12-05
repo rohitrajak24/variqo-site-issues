@@ -317,6 +317,7 @@ export function siteIssuesCard(
   canEnter: boolean,
   actions: SiteIssuesActions,
   allowedSites: readonly string[] | null = null,
+  defaultSites: readonly string[] = allowedSites ?? [],
 ): HTMLElement {
   const sites =
     allowedSites !== null ? [...allowedSites] : [...new Set(list.rows.map((r) => r.site_name))].sort();
@@ -342,7 +343,7 @@ export function siteIssuesCard(
           save: actions.save,
           onSaved: (verb) => actions.reload(verb === "added" ? "New issue logged and queued for CEO alert" : "Issue update saved"),
         },
-        allowedSites,
+        defaultSites,
         sites,
         owners,
       )

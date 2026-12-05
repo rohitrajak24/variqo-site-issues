@@ -18,6 +18,7 @@ export interface MemberInfo {
   readonly name: string;
   readonly role: MemberRole;
   readonly allowedSites: readonly string[] | null;
+  readonly assignedSites?: readonly string[];
   readonly authMode?: AuthMode;
 }
 
@@ -121,11 +122,13 @@ function parseMember(raw: unknown): MemberInfo {
   const row = record(raw, "member");
   const roleRaw = text(row, "role", "member");
   const role: MemberRole = roleRaw === "admin" || roleRaw === "editor" || roleRaw === "viewer" ? roleRaw : "viewer";
+  const assigned = parseSitesField(row["assigned_sites"]);
   return {
     email: text(row, "email", "member"),
     name: text(row, "name", "member"),
     role,
     allowedSites: parseSitesField(row["allowed_sites"]),
+    ...(assigned === null ? {} : { assignedSites: assigned }),
   };
 }
 

@@ -213,17 +213,19 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(raw).not.toContain("0.059 0.090 0.165 rg");
     expect(raw.trimEnd().endsWith("%%EOF")).toBe(true);
 
-    // Multi-site editor gets 1-tap site chips synced with select[name="site_name"]
+    // Multi-site editor gets 1-tap site chips synced with input[name="site_name"] and can still type/pick another site
     const multiCard = siteIssuesCard(
       LIST,
       true,
       { save: async () => ROW_1, reload: () => {} },
       ["LBG", "SLB"],
     );
+    const multiSiteInput = multiCard.querySelector('input[name="site_name"]') as HTMLInputElement;
+    expect(multiSiteInput.value).toBe("LBG");
     const chipSlb = multiCard.querySelector('button[data-site-chip="SLB"]') as HTMLButtonElement;
     expect(chipSlb).not.toBeNull();
     chipSlb.click();
-    expect((multiCard.querySelector('select[name="site_name"]') as HTMLSelectElement).value).toBe("SLB");
+    expect(multiSiteInput.value).toBe("SLB");
   });
 
   it("hides Back to Tools and Team Access for non-admin editors on /issues/", async () => {
@@ -247,8 +249,12 @@ describe("standalone mobile daily site escalation issues UI", () => {
       expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
       expect(root.querySelector('[data-card="admin-whatsapp"]')).toBeNull();
       expect(root.querySelector('[data-card="admin-audit"]')).toBeNull();
-      const siteSel = root.querySelector('select[name="site_name"]') as HTMLSelectElement;
-      expect(Array.from(siteSel.options).map((o) => o.value)).toEqual(["DBK"]);
+      const siteInput = root.querySelector('input[name="site_name"]') as HTMLInputElement;
+      expect(siteInput.value).toBe("DBK");
+      expect(root.querySelector('button[data-site-chip="DBK"]')).not.toBeNull();
+      siteInput.value = "SLB";
+      siteInput.dispatchEvent(new Event("input"));
+      expect(siteInput.value).toBe("SLB");
     } finally {
       window.history.replaceState({}, "", "/");
     }
@@ -444,12 +450,13 @@ function handleMockWaAdmin(
     expect(auditCard?.textContent).toContain("Updated issue");
     expect(root.querySelector('input[name="site_name"]')).not.toBeNull(); // admin gets free text site input
 
-    // Assigned site editor gets locked <select name="site_name"> with ONLY their site
+    // Assigned site editor gets auto-selected site in input[name="site_name"] and can change it if desired
     signedInRole = "editor";
     await mountSiteIssuesApp(root, api);
-    const siteSel = root.querySelector('select[name="site_name"]') as HTMLSelectElement;
-    expect(siteSel).not.toBeNull();
-    expect(Array.from(siteSel.options).map((o) => o.value)).toEqual(["Jaipur Corridor"]);
+    const editorSiteInput = root.querySelector('input[name="site_name"]') as HTMLInputElement;
+    expect(editorSiteInput).not.toBeNull();
+    expect(editorSiteInput.value).toBe("Jaipur Corridor");
+    expect(root.querySelector('button[data-site-chip="Jaipur Corridor"]')).not.toBeNull();
 
     // Microsoft SSO mode hides passcode form and shows Sign in with Microsoft button
     const msApi = createSiteIssuesApi(async (url) => {

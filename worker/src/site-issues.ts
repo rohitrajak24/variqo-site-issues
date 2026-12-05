@@ -305,10 +305,7 @@ function assertWriteSite(member: TeamMember, siteName: string): string {
     return siteName;
   }
   const matched = findAssignedSite(member.allowedSites, siteName);
-  if (matched === null) {
-    throw new HttpError(403, "forbidden", `You can only submit issues for your assigned site(s), not '${siteName}'`);
-  }
-  return matched;
+  return matched ?? siteName;
 }
 
 async function recordIssueAudit(
