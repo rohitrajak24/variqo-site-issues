@@ -26,11 +26,26 @@ export interface WorkerRuntimeSecrets {
   readonly MICROSOFT_TENANT_ID?: string;
   readonly MICROSOFT_CLIENT_ID?: string;
   readonly MICROSOFT_CLIENT_SECRET?: string;
+  readonly WHATSAPP_TRANSPORT?: string;
+  readonly WHATSAPP_BRIDGE_URL?: string;
+  readonly WHATSAPP_BRIDGE_TOKEN?: string;
+  readonly META_WHATSAPP_ACCESS_TOKEN?: string;
+  readonly META_WHATSAPP_PHONE_NUMBER_ID?: string;
+  readonly META_WHATSAPP_API_VERSION?: string;
+  readonly META_WHATSAPP_TEMPLATE_NAME?: string;
+  readonly META_WHATSAPP_TEMPLATE_LANG?: string;
 }
 
 export type WorkerEnv = Omit<
   Env,
-  "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD" | "MICROSOFT_TENANT_ID" | "MICROSOFT_CLIENT_ID"
+  | "ACCESS_TEAM_DOMAIN"
+  | "ACCESS_AUD"
+  | "MICROSOFT_TENANT_ID"
+  | "MICROSOFT_CLIENT_ID"
+  | "WHATSAPP_TRANSPORT"
+  | "META_WHATSAPP_API_VERSION"
+  | "META_WHATSAPP_TEMPLATE_NAME"
+  | "META_WHATSAPP_TEMPLATE_LANG"
 > &
   WorkerRuntimeSecrets;
 

@@ -13,10 +13,13 @@ import { errorResponse, HttpError, jsonResponse } from "./http";
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue } from "./site-issues";
+import { ackOutboxDelivery, dispatchIssueSaved, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
+import { listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
 
 export interface AppDeps {
   readonly now?: () => Date;
   readonly keyFetcher?: KeyFetcher;
+  readonly waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 const keyRings = new Map<string, JwksKeyRing>();
@@ -106,6 +109,7 @@ async function routeAdminEndpoints(
   env: WorkerEnv,
   member: Awaited<ReturnType<typeof authenticatePerson>>,
   now: Date,
+  fetcher: KeyFetcher,
   requestId: string,
   pathname: string,
 ): Promise<Response | null> {
@@ -118,7 +122,47 @@ async function routeAdminEndpoints(
     }
     throw new HttpError(405, "method_not_allowed");
   }
+  if (pathname === "/api/v2/admin/whatsapp/routes") {
+    if (request.method === "GET") {
+      return jsonResponse(200, await listWhatsappRoutingState(env.DB_ISSUES, member, normalizeTransport(env.WHATSAPP_TRANSPORT)), requestId);
+    }
+    if (request.method === "POST") {
+      return jsonResponse(200, await saveWhatsappChannel(env.DB_ISSUES, member, await request.text(), now), requestId);
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/whatsapp/test") {
+    if (request.method === "POST") {
+      return jsonResponse(200, await dispatchTestPing(env, member, await request.text(), now, fetcher), requestId);
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
   return null;
+}
+
+async function routeSiteIssuesForm(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  fetcher: KeyFetcher,
+  waitUntil: (promise: Promise<unknown>) => void,
+  requestId: string,
+  url: URL,
+): Promise<Response> {
+  if (request.method === "GET") {
+    const rawSite = url.searchParams.get("site");
+    const siteFilter = rawSite !== null && rawSite.trim() !== "" ? rawSite.trim() : null;
+    const includeResolved = url.searchParams.get("include_resolved") === "1";
+    return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now), requestId);
+  }
+  if (request.method === "POST") {
+    const saved = await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now);
+    const actionType = saved.entry.resolved === 1 ? "issue_resolved" : saved.entry.supersedes !== null ? "issue_updated" : "issue_created";
+    waitUntil(dispatchIssueSaved(env, saved.entry, actionType, now, fetcher));
+    return jsonResponse(200, saved, requestId);
+  }
+  throw new HttpError(405, "method_not_allowed");
 }
 
 async function routePersonEndpoints(
@@ -127,6 +171,8 @@ async function routePersonEndpoints(
   member: Awaited<ReturnType<typeof authenticatePerson>>,
   teamDomain: string,
   now: Date,
+  fetcher: KeyFetcher,
+  waitUntil: (promise: Promise<unknown>) => void,
   requestId: string,
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -148,23 +194,39 @@ async function routePersonEndpoints(
       requestId,
     );
   }
-  const adminRes = await routeAdminEndpoints(request, env, member, now, requestId, url.pathname);
+  const adminRes = await routeAdminEndpoints(request, env, member, now, fetcher, requestId, url.pathname);
   if (adminRes !== null) {
     return adminRes;
   }
   if (url.pathname === "/api/v2/forms/site_issues") {
-    if (request.method === "GET") {
-      const rawSite = url.searchParams.get("site");
-      const siteFilter = rawSite !== null && rawSite.trim() !== "" ? rawSite.trim() : null;
-      const includeResolved = url.searchParams.get("include_resolved") === "1";
-      return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now), requestId);
-    }
-    if (request.method === "POST") {
-      return jsonResponse(200, await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
-    }
-    throw new HttpError(405, "method_not_allowed");
+    return routeSiteIssuesForm(request, env, member, now, fetcher, waitUntil, requestId, url);
   }
   throw new HttpError(404, "not_found");
+}
+
+async function routeRunnerEndpoints(
+  request: Request,
+  env: WorkerEnv,
+  teamDomain: string,
+  fetcher: KeyFetcher,
+  now: Date,
+  requestId: string,
+  pathname: string,
+): Promise<Response | null> {
+  if (pathname === "/api/v2/runner/site_issues" && request.method === "GET") {
+    await authenticateRunner(request, env, keyRingFor(teamDomain, fetcher), now);
+    const data = await listSiteIssues(env.DB_ISSUES, null, false, now);
+    return jsonResponse(200, { as_on: data.as_on, rows: data.rows }, requestId);
+  }
+  if (pathname === "/api/v2/runner/outbox" && request.method === "GET") {
+    await authenticateRunner(request, env, keyRingFor(teamDomain, fetcher), now);
+    return jsonResponse(200, await listPendingOutbox(env.DB_ISSUES, now), requestId);
+  }
+  if (pathname === "/api/v2/runner/outbox/ack" && request.method === "POST") {
+    await authenticateRunner(request, env, keyRingFor(teamDomain, fetcher), now);
+    return jsonResponse(200, await ackOutboxDelivery(env.DB_ISSUES, await request.text(), now), requestId);
+  }
+  return null;
 }
 
 async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, requestId: string): Promise<Response> {
@@ -172,6 +234,7 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
   const nowFn = deps.now ?? (() => new Date());
   const now = nowFn();
   const fetcher = deps.keyFetcher ?? ((targetUrl: string, init?: RequestInit) => fetch(targetUrl, init));
+  const waitUntil = deps.waitUntil ?? ((p: Promise<unknown>) => { void p; });
 
   if (request.method === "GET" && url.pathname === "/api/v2/health") {
     const check = await env.DB_ISSUES.prepare("SELECT 1 AS ok").first<{ ok: number }>();
@@ -182,13 +245,12 @@ async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, request
     return authRes;
   }
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
-  if (url.pathname === "/api/v2/runner/site_issues" && request.method === "GET") {
-    await authenticateRunner(request, env, keyRingFor(teamDomain, fetcher), now);
-    const data = await listSiteIssues(env.DB_ISSUES, null, false, now);
-    return jsonResponse(200, { as_on: data.as_on, rows: data.rows }, requestId);
+  const runnerRes = await routeRunnerEndpoints(request, env, teamDomain, fetcher, now, requestId, url.pathname);
+  if (runnerRes !== null) {
+    return runnerRes;
   }
   const member = await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
-  return routePersonEndpoints(request, env, member, teamDomain, now, requestId);
+  return routePersonEndpoints(request, env, member, teamDomain, now, fetcher, waitUntil, requestId);
 }
 
 export async function handleRequest(request: Request, env: WorkerEnv, deps: AppDeps = {}): Promise<Response> {
@@ -230,7 +292,7 @@ export async function handleRequest(request: Request, env: WorkerEnv, deps: AppD
 }
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    return handleRequest(request, env as WorkerEnv);
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return handleRequest(request, env as WorkerEnv, { waitUntil: (p) => ctx.waitUntil(p) });
   },
 } satisfies ExportedHandler<Env>;

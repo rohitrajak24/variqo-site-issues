@@ -7,3 +7,9 @@ APP_PASSCODE=dev-passcode-change-me
 SESSION_SECRET=dev-session-secret-change-me-at-least-32-chars
 # Optional localhost-only dev auto-login when APP_PASSCODE and Microsoft Auth are unused
 LOCAL_DEV_EMAIL=
+# Optional WhatsApp transport overrides (`queue` | `bridge` | `meta` | `off`)
+WHATSAPP_TRANSPORT=queue
+WHATSAPP_BRIDGE_URL=
+WHATSAPP_BRIDGE_TOKEN=
+META_WHATSAPP_ACCESS_TOKEN=
+META_WHATSAPP_PHONE_NUMBER_ID=

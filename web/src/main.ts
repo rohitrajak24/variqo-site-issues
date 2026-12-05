@@ -4,6 +4,7 @@ import { createSiteIssuesApi, type AuthConfig, type MemberInfo, type SiteIssuesA
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
+import { whatsappAdminCard } from "./whatsapp-admin-view";
 
 function renderHeader(member: MemberInfo, asOn: string, onLogout: () => void): HTMLElement {
   const scopeLabel = member.role === "admin" ? "All Sites (Admin)" : (member.allowedSites ?? []).join(", ") || "No site assigned";
@@ -65,9 +66,10 @@ export async function mountSiteIssuesApp(
 
     try {
       const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
-      const [list, members, auditLogs] = await Promise.all([
+      const [list, members, whatsappState, auditLogs] = await Promise.all([
         api.list(),
         member.role === "admin" ? api.listMembers() : Promise.resolve([]),
+        member.role === "admin" ? api.getWhatsappAdmin() : Promise.resolve(null),
         member.role === "admin" ? api.listAuditLogs() : Promise.resolve([]),
       ]);
       const header = renderHeader(member, list.as_on, () => {
@@ -95,8 +97,17 @@ export async function mountSiteIssuesApp(
             await api.saveMember(input);
             await render();
           }),
-          auditLogCard(auditLogs),
         );
+        if (whatsappState !== null) {
+          nodes.push(
+            whatsappAdminCard(whatsappState, {
+              saveChannel: (input) => api.saveWhatsappChannel(input).then(() => undefined),
+              sendTest: (channelKey) => api.sendWhatsappTest(channelKey),
+              reload: () => render(),
+            }),
+          );
+        }
+        nodes.push(auditLogCard(auditLogs));
       }
       root.replaceChildren(...nodes);
     } catch (err) {

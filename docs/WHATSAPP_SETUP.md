@@ -1,10 +1,35 @@
-# WhatsApp Executive Update Pipeline — Stage 1 Go-Live Guide
+# WhatsApp Executive Update Pipeline — Instant & Scheduled Go-Live Guide
 
-> **Architecture (`D-420`):** Official Meta WhatsApp Cloud API (`direct` 1-to-1 or Official OBA `group` `<= 7` humans), append-only `whatsapp_ops.sqlite`, 4-layer Cross-CEO Isolation Guard, and private 1-page PDF attachments uploaded directly via Meta `/media` (`document.id` — never public URLs).
+> **Pluggable Instant Dispatch + Daily Digest (`D-420+`):**
+> - **Route A (Live Today — 1-QR Office-SIM Bridge):** Web Save -> Cloudflare Worker (`WHATSAPP_TRANSPORT=queue`) -> D1 `whatsapp_outbox` -> local/VPS Baileys Bridge (`.\ops\start_whatsapp_bridge.ps1`). Supports **both existing WhatsApp groups (`...@g.us`) and 1-to-1 phones (`+91...`)**.
+> - **Route B (Official Meta Cloud API, 100% Cloud 24x7):** Flip a single config switch (`.\ops\switch_whatsapp_transport.ps1 -Transport meta ...`) with zero code rewrite.
+> - **4-Layer Cross-CEO Isolation:** Disjoint `whatsapp_site_routes` PK, target collision rejection (`409`), word-boundary leak guard (`blocked_leak`), and append-only `whatsapp_delivery_events` + `audit_log`.
 
 ---
 
-## 1. Meta Business & Cloud API Setup (One-Time)
+## 0. Route A — Go Live Today With 1-QR Office-SIM Bridge
+
+1. **Link the Dedicated Office SIM Once & Discover Group JIDs:**
+   ```powershell
+   .\ops\start_whatsapp_bridge.ps1 -ListGroups
+   ```
+   Scan the terminal QR code from your dedicated Office-SIM WhatsApp (**Linked Devices → Link a Device**). Session keys save outside git at `%LOCALAPPDATA%\variqo-site-issues\bridge-auth`. Once connected, it prints every joined WhatsApp group and its `120363...@g.us` JID.
+2. **Configure CEO Targets in the Admin Web UI (`https://tools.variqo.in/issues/`):**
+   Under **WhatsApp Instant CEO Routing**, click **Edit** on each CEO (`Mr. Pawan Saluja`, `Mr. Veerendra Singh`, `Mr. A. Saravanan`), paste either their `+91...` phone or `120363...@g.us` group JID plus optional CC targets (GM Sir / Head Office), and click **Save CEO WhatsApp Route**.
+3. **Start Instant Polling & Send a Test Alert:**
+   ```powershell
+   .\ops\start_whatsapp_bridge.ps1
+   ```
+   Leave this running (or move `bridge/` to a small always-on PC/VPS), then click **Send Test** in the Admin Web UI to confirm delivery within ~5 seconds.
+4. **Switch to Route B (Official Meta Cloud API) Later With 1 Command:**
+   Once Meta Business Verification + the `ceo_issue_alert_v1` Utility template (4 body parameters: `{{1}}` header, `{{2}}` issue, `{{3}}` criticality/aging/status, `{{4}}` responsibility/timeline/editor) are approved:
+   ```powershell
+   .\ops\switch_whatsapp_transport.ps1 -Transport meta -MetaPhoneNumberId "<PHONE_NUMBER_ID>" -SetSecrets
+   ```
+
+---
+
+## 1. Meta Business & Cloud API Setup (Route B & Scheduled PDF Digests)
 
 1. **Dedicated Phone Number:** Register a fresh SIM that is **not** active on consumer WhatsApp or the WhatsApp Business mobile app.
 2. **Meta Business Verification:** Upload GST Certificate / Certificate of Incorporation inside Meta Business Portfolio (`1–3` business days).

@@ -133,6 +133,10 @@ const AUDIT_LABELS: Readonly<Record<string, string>> = {
   issue_resolved: "Resolved issue",
   site_issue_saved: "Saved issue",
   member_saved: "Updated access",
+  whatsapp_route_saved: "Updated WA route",
+  whatsapp_sent: "WA alert sent",
+  whatsapp_failed: "WA alert failed",
+  whatsapp_blocked_leak: "Blocked WA leak",
 };
 
 function formatIstTime(iso: string): string {

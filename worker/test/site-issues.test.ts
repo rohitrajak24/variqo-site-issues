@@ -75,7 +75,15 @@ async function fakeKeyFetcher(): Promise<Response> {
 async function apiCall(
   method: string,
   path: string,
-  opts: { email?: string; body?: unknown; runnerToken?: string; runnerClientId?: string; rawRunnerClientIdHeader?: string } = {},
+  opts: {
+    email?: string;
+    body?: unknown;
+    runnerToken?: string;
+    runnerClientId?: string;
+    rawRunnerClientIdHeader?: string;
+    envOverride?: WorkerEnv;
+    extraFetcher?: (url: string, init?: RequestInit) => Promise<Response>;
+  } = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const headers = new Headers();
   if (opts.email !== undefined) {
@@ -97,7 +105,24 @@ async function apiCall(
     headers,
     ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
   });
-  const res = await handleRequest(req, TEST_ENV, { now: () => NOW, keyFetcher: fakeKeyFetcher });
+  const pending: Promise<unknown>[] = [];
+  const fetcher = async (targetUrl: string, init?: RequestInit): Promise<Response> => {
+    if (targetUrl.endsWith("/cdn-cgi/access/certs")) {
+      return fakeKeyFetcher();
+    }
+    if (opts.extraFetcher !== undefined) {
+      return opts.extraFetcher(targetUrl, init);
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const res = await handleRequest(req, opts.envOverride ?? TEST_ENV, {
+    now: () => NOW,
+    keyFetcher: fetcher,
+    waitUntil: (p) => {
+      pending.push(p);
+    },
+  });
+  await Promise.all(pending);
   const parsed = (await res.json()) as Record<string, unknown>;
   return { status: res.status, body: parsed };
 }
@@ -553,6 +578,163 @@ describe("standalone variqo-site-issues worker", () => {
     );
     expect(cbBad.status).toBe(302);
     expect(cbBad.headers.get("location")).toBe("/?auth_error=unauthorized_email");
+  });
+
+  it("enforces cross-CEO WhatsApp isolation and dispatches via queue, bridge, and meta transports", async () => {
+    expect((await apiCall("GET", "/api/v2/admin/whatsapp/routes", { email: "lead.alpha@example.com" })).status).toBe(403);
+    expect((await apiCall("POST", "/api/v2/admin/whatsapp/test", { email: "lead.alpha@example.com", body: { channel_key: "ceo_alpha" } })).status).toBe(403);
+
+    const saveAlpha = await apiCall("POST", "/api/v2/admin/whatsapp/routes", {
+      email: "admin@example.com",
+      body: {
+        channel_key: "ceo_alpha",
+        ceo_name: "CEO Alpha",
+        ceo_target: "+919811110001",
+        cc_targets: [{ name: "GM Sir", target: "+919811110099" }],
+        allowed_sites: ["Site Alpha"],
+        active: 1,
+      },
+    });
+    expect(saveAlpha.status).toBe(200);
+
+    const saveJaipur = await apiCall("POST", "/api/v2/admin/whatsapp/routes", {
+      email: "admin@example.com",
+      body: {
+        channel_key: "ceo_jaipur",
+        ceo_name: "CEO Jaipur",
+        ceo_target: "120363000000000001@g.us",
+        cc_targets: [{ name: "GM Sir", target: "+919811110099" }],
+        allowed_sites: ["Jaipur Corridor"],
+        active: 1,
+      },
+    });
+    expect(saveJaipur.status).toBe(200);
+
+    // Cross-CEO isolation conflicts (overlapping site, duplicate CEO target, CC'ing another CEO's exclusive target)
+    expect(
+      (
+        await apiCall("POST", "/api/v2/admin/whatsapp/routes", {
+          email: "admin@example.com",
+          body: { channel_key: "ceo_jaipur", ceo_name: "CEO Jaipur", ceo_target: "120363000000000001@g.us", allowed_sites: ["Site Alpha"] },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await apiCall("POST", "/api/v2/admin/whatsapp/routes", {
+          email: "admin@example.com",
+          body: { channel_key: "ceo_jaipur", ceo_name: "CEO Jaipur", ceo_target: "+919811110001", allowed_sites: ["Jaipur Corridor"] },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await apiCall("POST", "/api/v2/admin/whatsapp/routes", {
+          email: "admin@example.com",
+          body: {
+            channel_key: "ceo_jaipur",
+            ceo_name: "CEO Jaipur",
+            ceo_target: "120363000000000001@g.us",
+            cc_targets: [{ name: "Leak", target: "+919811110001" }],
+            allowed_sites: ["Jaipur Corridor"],
+          },
+        })
+      ).status,
+    ).toBe(409);
+
+    // 1) Queue mode: Web save enqueues outbox -> runner polls & acks
+    const queueEnv: WorkerEnv = { ...TEST_ENV, WHATSAPP_TRANSPORT: "queue" };
+    const queuedSave = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      envOverride: queueEnv,
+      body: { site_name: "Site Alpha", issue: "Concrete slump variance", criticality: "High", current_status: "Re-testing batch" },
+    });
+    expect(queuedSave.status).toBe(200);
+
+    const outboxRes = await apiCall("GET", "/api/v2/runner/outbox", {
+      runnerToken: "test-runner-token-not-a-secret",
+      runnerClientId: "test-runner-client.access",
+    });
+    expect(outboxRes.status).toBe(200);
+    const items = outboxRes.body["items"] as Array<{ outbox_id: string; target: string; message_text: string }>;
+    expect(items.length).toBe(2);
+    expect(items.map((i) => i.target).sort()).toEqual(["+919811110001", "+919811110099"]);
+    expect(items[0]?.message_text).toContain("Site Alpha");
+
+    for (const item of items) {
+      const ack = await apiCall("POST", "/api/v2/runner/outbox/ack", {
+        runnerToken: "test-runner-token-not-a-secret",
+        runnerClientId: "test-runner-client.access",
+        body: { outbox_id: item.outbox_id, status: "sent", provider_msg_id: `msg_${item.outbox_id}` },
+      });
+      expect(ack.status).toBe(200);
+      expect(ack.body["event_status"]).toBe("sent");
+    }
+    const outboxAfterAck = await apiCall("GET", "/api/v2/runner/outbox", {
+      runnerToken: "test-runner-token-not-a-secret",
+      runnerClientId: "test-runner-client.access",
+    });
+    expect((outboxAfterAck.body["items"] as unknown[]).length).toBe(0);
+
+    // 2) Bridge mode + Cross-CEO leak guard: mentioning Jaipur Corridor on Site Alpha blocks CEO Alpha send
+    const bridgeCalls: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+    const bridgeEnv: WorkerEnv = {
+      ...TEST_ENV,
+      WHATSAPP_TRANSPORT: "bridge",
+      WHATSAPP_BRIDGE_URL: "https://bridge.example",
+      WHATSAPP_BRIDGE_TOKEN: "bridge-secret",
+    };
+    const leakSave = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      envOverride: bridgeEnv,
+      extraFetcher: async (url, init) => {
+        bridgeCalls.push({
+          url,
+          auth: new Headers(init?.headers).get("authorization"),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({ message_id: "br-1" }), { status: 200, headers: { "content-type": "application/json" } });
+      },
+      body: { site_name: "Site Alpha", issue: "Crane moved from Jaipur Corridor", criticality: "Medium" },
+    });
+    expect(leakSave.status).toBe(200);
+    // CEO Alpha is blocked from external send; only GM Sir (CC) is sent
+    expect(bridgeCalls.map((c) => c.body["target"])).toEqual(["+919811110099"]);
+    expect(bridgeCalls[0]?.auth).toBe("Bearer bridge-secret");
+
+    // 3) Meta Cloud API mode: sends template to E.164 phone and fails cleanly for @g.us group JID
+    const metaCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const metaEnv: WorkerEnv = {
+      ...TEST_ENV,
+      WHATSAPP_TRANSPORT: "meta",
+      META_WHATSAPP_ACCESS_TOKEN: "meta-tok",
+      META_WHATSAPP_PHONE_NUMBER_ID: "1234567890",
+    };
+    const metaTest = await apiCall("POST", "/api/v2/admin/whatsapp/test", {
+      email: "admin@example.com",
+      envOverride: metaEnv,
+      extraFetcher: async (url, init) => {
+        metaCalls.push({ url, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+        return new Response(JSON.stringify({ messages: [{ id: "wamid.test1" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      body: { channel_key: "ceo_jaipur" },
+    });
+    expect(metaTest.status).toBe(200);
+    const metaResults = metaTest.body["results"] as Array<{ recipient_role: string; status: string }>;
+    expect(metaResults.find((r) => r.recipient_role === "ceo")?.status).toBe("failed");
+    expect(metaResults.find((r) => r.recipient_role === "cc")?.status).toBe("sent");
+    expect(metaCalls.length).toBe(1);
+    expect(metaCalls[0]?.url).toContain("/1234567890/messages");
+
+    const routesView = await apiCall("GET", "/api/v2/admin/whatsapp/routes", { email: "admin@example.com", envOverride: metaEnv });
+    expect(routesView.status).toBe(200);
+    const events = routesView.body["recent_events"] as Array<{ status: string }>;
+    expect(events.some((e) => e.status === "blocked_leak")).toBe(true);
+    expect(events.some((e) => e.status === "sent")).toBe(true);
+    expect(events.some((e) => e.status === "failed")).toBe(true);
   });
 
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {

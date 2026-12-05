@@ -157,6 +157,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
       await mountSiteIssuesApp(root, api);
       expect(root.querySelector("a.btn-back")).toBeNull();
       expect(root.querySelector('[data-card="admin-members"]')).toBeNull();
+      expect(root.querySelector('[data-card="admin-whatsapp"]')).toBeNull();
       expect(root.querySelector('[data-card="admin-audit"]')).toBeNull();
       const siteSel = root.querySelector('select[name="site_name"]') as HTMLSelectElement;
       expect(Array.from(siteSel.options).map((o) => o.value)).toEqual(["DBK"]);
@@ -165,10 +166,83 @@ describe("standalone mobile daily site escalation issues UI", () => {
     }
   });
 
+function handleMockWaAdmin(
+  url: string,
+  init: RequestInit | undefined,
+  savedWaChannels: unknown[],
+  sentWaTests: string[],
+): Response | null {
+  if (url === "/api/v2/admin/whatsapp/routes" && init?.method === "POST") {
+    const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+    savedWaChannels.push(parsed);
+    return new Response(
+      JSON.stringify({ status: "saved", channel: { ...parsed, updated_at: "2026-12-05T05:00:00Z", updated_by: "admin@variqo.in" } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+  if (url === "/api/v2/admin/whatsapp/test" && init?.method === "POST") {
+    const parsed = JSON.parse(String(init.body)) as { channel_key: string };
+    sentWaTests.push(parsed.channel_key);
+    return new Response(
+      JSON.stringify({
+        status: "dispatched",
+        transport: "queue",
+        channel_key: parsed.channel_key,
+        results: [{ recipient_name: "CEO West", target: "+919811110001", status: "queued", error_detail: "" }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+  if (url === "/api/v2/admin/whatsapp/routes") {
+    return new Response(
+      JSON.stringify({
+        transport: "queue",
+        channels: [
+          {
+            channel_key: "ceo_west",
+            ceo_name: "CEO West",
+            ceo_target: "+919811110001",
+            cc_targets: [{ name: "GM Sir", target: "+919811110099" }],
+            allowed_sites: ["Site Alpha"],
+            active: 1,
+            updated_at: "2026-12-05T05:00:00Z",
+            updated_by: "admin@variqo.in",
+          },
+        ],
+        recent_events: [
+          {
+            event_id: 1,
+            outbox_id: "WO_1",
+            status: "sent",
+            transport: "queue",
+            provider_msg_id: "wamid-1",
+            error_detail: "",
+            occurred_at: "2026-12-05T05:01:00Z",
+            site_name: "Site Alpha",
+            channel_key: "ceo_west",
+            recipient_name: "CEO West",
+            recipient_role: "ceo",
+            target: "+919811110001",
+            action_type: "issue_created",
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+  return null;
+}
+
   it("renders Sign-In (passcode & Microsoft SSO), locks site dropdown for assigned editors, and shows Team Access", async () => {
     let signedInRole: "admin" | "editor" | "viewer" | null = null;
     const savedMembers: unknown[] = [];
+    const savedWaChannels: unknown[] = [];
+    const sentWaTests: string[] = [];
     const api = createSiteIssuesApi(async (url, init) => {
+      const waRes = handleMockWaAdmin(url, init, savedWaChannels, sentWaTests);
+      if (waRes !== null) {
+        return waRes;
+      }
       if (url === "/api/v2/auth/config") {
         return new Response(JSON.stringify({ microsoft_enabled: false, passcode_enabled: true, access_enabled: false }), {
           status: 200,
@@ -254,8 +328,21 @@ describe("standalone mobile daily site escalation issues UI", () => {
     await settle();
 
     expect(root.querySelector("h1")?.textContent).toBe("Variqo Site Escalation Tracker");
-    expect(root.querySelectorAll("tbody tr").length).toBe(4); // 2 issues + 1 admin member + 1 audit entry
+    expect(root.querySelectorAll("tbody tr").length).toBe(6); // 2 issues + 1 admin member + 1 WA channel + 1 WA event + 1 audit entry
     expect(root.querySelector('[data-card="admin-members"]')).not.toBeNull();
+    const waCard = root.querySelector('[data-card="admin-whatsapp"]') as HTMLElement;
+    expect(waCard).not.toBeNull();
+    expect(waCard.textContent).toContain("CEO West");
+    expect(waCard.textContent).toContain("Route A: 1-QR Office-SIM Bridge (Queue)");
+    (waCard.querySelector('button[data-action="edit-wa-channel"]') as HTMLButtonElement).click();
+    const waForm = waCard.querySelector('form[data-form="admin-whatsapp"]') as HTMLFormElement;
+    (waForm.querySelector('input[name="ceo_target"]') as HTMLInputElement).value = "+919811110002";
+    waForm.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(savedWaChannels[0]).toMatchObject({ channel_key: "ceo_west", ceo_target: "+919811110002", allowed_sites: ["Site Alpha"] });
+    (root.querySelector('button[data-action="test-wa-channel"]') as HTMLButtonElement).click();
+    await settle();
+    expect(sentWaTests).toEqual(["ceo_west"]);
     const auditCard = root.querySelector('[data-card="admin-audit"]');
     expect(auditCard).not.toBeNull();
     expect(auditCard?.textContent).toContain("akash.verma@variqo.in");
