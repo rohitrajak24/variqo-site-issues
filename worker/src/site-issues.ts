@@ -65,6 +65,7 @@ export interface SiteIssueEntryInput {
   readonly timeline: string | null;
   readonly responsibility: string;
   readonly openedOn: string;
+  readonly openedOnExplicit: boolean;
   readonly criticality: "" | "High" | "Medium" | "Low";
   readonly impact: string;
   readonly currentStatus: string;
@@ -153,12 +154,16 @@ export function parseSiteIssueEntry(textBody: string, now: Date): SiteIssueEntry
   }
   const rawRes = body["resolved"];
   const resolved: 0 | 1 = rawRes === undefined || rawRes === false || rawRes === 0 ? 0 : rawRes === true || rawRes === 1 ? 1 : (() => { throw bad("resolved must be boolean or 0/1"); })();
+  const timeline = optionalDate(body, "timeline");
+  const openedExplicit = optionalDate(body, "opened_on");
   return {
     siteName: requiredOneLine(body, "site_name", SHORT_TEXT_MAX),
     issue: requiredOneLine(body, "issue", LONG_TEXT_MAX),
-    timeline: optionalDate(body, "timeline"),
+    timeline,
     responsibility: optionalPlainText(body, "responsibility", SHORT_TEXT_MAX),
-    openedOn: optionalDate(body, "opened_on") ?? istToday(now),
+    // Timeline = date the issue started; aging is counted from it when opened_on is not sent explicitly.
+    openedOn: openedExplicit ?? timeline ?? istToday(now),
+    openedOnExplicit: openedExplicit !== null,
     criticality: crit as "" | "High" | "Medium" | "Low",
     impact: optionalPlainText(body, "impact", LONG_TEXT_MAX),
     currentStatus: optionalPlainText(body, "current_status", LONG_TEXT_MAX),
@@ -289,7 +294,7 @@ async function resolveIssueMeta(
   if (prev.replaced_by !== null) {
     throw new HttpError(409, "not_current", "the issue was already updated; reload and try again");
   }
-  return { issueKey: prev.issue_key, openedOn: prev.opened_on };
+  return { issueKey: prev.issue_key, openedOn: entry.openedOnExplicit ? entry.openedOn : prev.opened_on };
 }
 
 function assertWriteSite(member: TeamMember, siteName: string): string {

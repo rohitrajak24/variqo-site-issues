@@ -85,7 +85,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
 
     expect(root.querySelectorAll("tbody tr").length).toBe(2);
     expect(root.textContent).toContain("10 days");
-    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Auto-fixed: Opened 2026-12-04 (0d aging)");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Auto-fixed: Aging 0d (since 2026-12-04)");
     expect(root.querySelector('tbody td[data-label="Issue"]')).not.toBeNull();
 
     const filter = root.querySelector('select[name="site_filter"]') as HTMLSelectElement;
@@ -112,8 +112,10 @@ describe("standalone mobile daily site escalation issues UI", () => {
     (form.querySelector('button[data-crit-pill="High"]') as HTMLButtonElement).click();
     expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
 
-    (form.querySelector('button[data-date-offset="7"]') as HTMLButtonElement).click();
-    expect((form.querySelector('input[name="timeline"]') as HTMLInputElement).value).toBe("2026-12-11");
+    (form.querySelector('button[data-date-offset="-7"]') as HTMLButtonElement).click();
+    expect((form.querySelector('input[name="timeline"]') as HTMLInputElement).value).toBe("2026-11-27");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Aging 7d (since 2026-11-27)");
+    expect(form.querySelector('input[name="opened_on"]')).toBeNull();
 
     // Search & priority filter chips narrow visible rows
     const searchBox = root.querySelector('input[name="issue_search"]') as HTMLInputElement;

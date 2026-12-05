@@ -103,13 +103,13 @@ export function formatInstantIssueAlert(
   const crit = entry.criticality || "-";
   const status = entry.current_status || "-";
   const resp = entry.responsibility || "-";
-  const timeline = entry.timeline ?? "-";
+  const timeline = entry.opened_on;
   const lines = [
     `*[${label}] ${entry.site_name}* (${asOnIso})`,
     `*Issue:* ${entry.issue}`,
     `*Criticality:* ${crit} | *Aging:* ${entry.aging_days} days`,
     `*Status:* ${status}`,
-    `*Responsibility:* ${resp} | *Timeline:* ${timeline}`,
+    `*Responsibility:* ${resp} | *Timeline (started):* ${timeline}`,
   ];
   if (entry.impact !== "") {
     lines.push(`*Impact:* ${entry.impact}`);
@@ -119,7 +119,7 @@ export function formatInstantIssueAlert(
     sanitizeParam(`[${label}] ${entry.site_name} (${asOnIso})`, 140),
     sanitizeParam(entry.issue, 220),
     sanitizeParam(`Crit: ${crit} | Aging: ${entry.aging_days}d | Status: ${status}`, 220),
-    sanitizeParam(`Resp: ${resp} | Target: ${timeline} | By: ${entry.entered_by}`, 220),
+    sanitizeParam(`Resp: ${resp} | Started: ${timeline} | By: ${entry.entered_by}`, 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }

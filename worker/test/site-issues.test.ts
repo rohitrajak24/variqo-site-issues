@@ -736,6 +736,16 @@ describe("standalone variqo-site-issues worker", () => {
     expect(events.some((e) => e.status === "blocked_leak")).toBe(true);
     expect(events.some((e) => e.status === "sent")).toBe(true);
     expect(events.some((e) => e.status === "failed")).toBe(true);
+
+    // Timeline = date the issue started: aging counts from it when opened_on is not sent
+    const startedSave = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "lead.alpha@example.com",
+      body: { site_name: "Site Alpha", issue: "Formwork shortage", criticality: "Medium", timeline: "2026-11-20" },
+    });
+    expect(startedSave.status).toBe(200);
+    const startedEntry = startedSave.body["entry"] as Record<string, unknown>;
+    expect(startedEntry["opened_on"]).toBe("2026-11-20");
+    expect(startedEntry["aging_days"]).toBe(14);
   });
 
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {

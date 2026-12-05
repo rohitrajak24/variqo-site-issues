@@ -46,25 +46,34 @@ export function lookupSiteExecs(siteName: string): { readonly ceo: string; reado
   return SITE_EXEC_MAP[siteName.trim().toLowerCase()] ?? null;
 }
 
-function issueEntryOf(form: HTMLFormElement, supersedes: string | null): SiteIssueInput | string {
+export function agingDaysFrom(startIso: string, asOnIso: string): number {
+  const toDay = (iso: string): number | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    return m === null ? null : Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000;
+  };
+  const a = toDay(startIso);
+  const b = toDay(asOnIso);
+  return a === null || b === null || b < a ? 0 : b - a;
+}
+
+function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: string): SiteIssueInput | string {
   const site_name = valueOf(form, "site_name");
   const issue = valueOf(form, "issue");
-  const timelineRaw = valueOf(form, "timeline");
-  const opened_on = valueOf(form, "opened_on");
+  const startedOn = valueOf(form, "timeline") || asOn;
   const critRaw = valueOf(form, "criticality");
 
   if (site_name === "") return "Site name is required.";
   if (issue === "") return "Issue description is required.";
-  if (timelineRaw !== "" && !PLAIN_DATE.test(timelineRaw)) return "Timeline must be YYYY-MM-DD or left blank.";
-  if (opened_on !== "" && !PLAIN_DATE.test(opened_on)) return "Opened date must be YYYY-MM-DD.";
-  if (!isCrit(critRaw)) return "Criticality must be High, Medium, Low, or blank.";
+  if (!PLAIN_DATE.test(startedOn)) return "Timeline (issue start date) must be a valid date.";
+  if (startedOn > asOn) return "Timeline (issue start date) cannot be in the future.";
+  if (!isCrit(critRaw)) return "Criticality must be High or Medium.";
 
   return {
     site_name,
     issue,
-    timeline: timelineRaw === "" ? null : timelineRaw,
+    timeline: startedOn,
+    opened_on: startedOn,
     responsibility: valueOf(form, "responsibility"),
-    ...(opened_on === "" ? {} : { opened_on }),
     criticality: critRaw,
     impact: valueOf(form, "impact"),
     current_status: valueOf(form, "current_status"),
@@ -164,28 +173,31 @@ function buildCriticalityControl(): {
   return { node: el("div", { class: "form-field" }, [el("span", {}, ["Criticality"]), row]), syncPills };
 }
 
-function buildTimelineControl(asOn: string, formAccessor: () => HTMLFormElement): HTMLElement {
-  const dateInput = el("input", { name: "timeline", type: "date" });
-  const chips: Array<readonly [string, number | null]> = [
+function buildTimelineControl(asOn: string, formAccessor: () => HTMLFormElement, onChange: () => void): HTMLElement {
+  const dateInput = el("input", { name: "timeline", type: "date", max: asOn, value: asOn });
+  dateInput.addEventListener("input", onChange);
+  dateInput.addEventListener("change", onChange);
+  const chips: Array<readonly [string, number]> = [
     ["Today", 0],
-    ["+3d", 3],
-    ["+7d", 7],
-    ["+14d", 14],
-    ["Clear", null],
+    ["Yesterday", -1],
+    ["3d ago", -3],
+    ["7d ago", -7],
+    ["15d ago", -15],
+    ["30d ago", -30],
   ];
   const chipNodes = chips.map(([label, offset]) =>
     btn(
       "date-chip",
       [label],
       () => {
-        const target = offset === null ? "" : addDaysIso(asOn, offset);
-        setValue(formAccessor(), "timeline", target);
+        setValue(formAccessor(), "timeline", addDaysIso(asOn, offset));
+        onChange();
       },
-      { "data-date-offset": offset === null ? "clear" : String(offset) },
+      { "data-date-offset": String(offset) },
     ),
   );
   return el("div", { class: "form-field" }, [
-    el("span", {}, ["Target Timeline"]),
+    el("span", {}, ["Timeline (date the issue started) — aging counts from here"]),
     el("div", { class: "timeline-wrap" }, [dateInput, el("div", { class: "date-chips" }, chipNodes)]),
   ]);
 }
@@ -224,21 +236,19 @@ function populateFormValues(form: HTMLFormElement, row: SiteIssueRow): void {
   setValue(form, "site_name", row.site_name);
   setValue(form, "issue", row.issue);
   setValue(form, "criticality", row.criticality);
-  setValue(form, "timeline", row.timeline ?? "");
+  setValue(form, "timeline", row.opened_on);
   setValue(form, "responsibility", row.responsibility);
-  setValue(form, "opened_on", row.opened_on);
   setValue(form, "impact", row.impact);
   setValue(form, "current_status", row.current_status);
   setValue(form, "ceo_name", row.ceo_name);
   setValue(form, "gm_planning", row.gm_planning);
 }
 
-function buildMoreDetails(asOn: string): HTMLDetailsElement {
+function buildMoreDetails(): HTMLDetailsElement {
   return el("details", { class: "more-details" }, [
-    el("summary", {}, ["Optional details (Impact, Opened Date — CEO auto-filled, GM Planning included on all groups)"]),
+    el("summary", {}, ["Optional details (Impact — CEO auto-filled, GM Planning included on all groups)"]),
     el("div", { class: "more-details-grid" }, [
       field("Impact", el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "Schedule, cost, or milestone impact" })),
-      field("Issue opened on (auto-ages daily)", el("input", { name: "opened_on", type: "date", value: asOn })),
       field("CEOs (auto-filled by site)", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
       field("Planning GM (all groups)", el("input", { name: "gm_planning", type: "text", autocomplete: "off", value: DEFAULT_GM_PLANNING })),
     ]),
@@ -251,6 +261,7 @@ function attachComposerSubmit(
   message: HTMLElement,
   actions: ComposerActions,
   getSupersedes: () => string | null,
+  asOn: string,
 ): void {
   formRef.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
@@ -261,7 +272,7 @@ function attachComposerSubmit(
   formRef.addEventListener("submit", (event) => {
     event.preventDefault();
     const supersedes = getSupersedes();
-    const parsed = issueEntryOf(formRef, supersedes);
+    const parsed = issueEntryOf(formRef, supersedes, asOn);
     if (typeof parsed === "string") {
       showMessage(message, parsed);
       return;
@@ -292,9 +303,8 @@ function resetComposerFields(
   setValue(formRef, "issue", "");
   setValue(formRef, "criticality", "");
   crit.syncPills("");
-  setValue(formRef, "timeline", "");
+  setValue(formRef, "timeline", asOn);
   setValue(formRef, "responsibility", "");
-  setValue(formRef, "opened_on", asOn);
   setValue(formRef, "impact", "");
   setValue(formRef, "current_status", "");
   setValue(formRef, "ceo_name", "");
@@ -316,10 +326,11 @@ function buildResponsibilityField(knownOwners: readonly string[]): HTMLElement {
   return el("label", { class: "form-field" }, [el("span", {}, ["Responsibility"]), el("div", { class: "site-input-wrap" }, [input, datalist])]);
 }
 
-function updateAutofillStrip(strip: HTMLElement, form: HTMLFormElement, openedOn: string, agingDays: number): void {
+function updateAutofillStrip(strip: HTMLElement, form: HTMLFormElement, asOn: string): void {
+  const startedOn = valueOf(form, "timeline") || asOn;
   const ceo = valueOf(form, "ceo_name") || "Auto by site";
   const gm = valueOf(form, "gm_planning") || DEFAULT_GM_PLANNING;
-  strip.textContent = `Auto-fixed: Opened ${openedOn} (${agingDays}d aging) · CEO: ${ceo} · GM Planning: ${gm}`;
+  strip.textContent = `Auto-fixed: Aging ${agingDaysFrom(startedOn, asOn)}d (since ${startedOn}) · CEO: ${ceo} · GM Planning: ${gm}`;
 }
 
 function bindSiteRefresh(
@@ -334,7 +345,7 @@ function bindSiteRefresh(
     const s = valueOf(formRef, "site_name");
     syncChips(s);
     autoFill.applyForSite(s);
-    updateAutofillStrip(autofillStrip, formRef, valueOf(formRef, "opened_on") || asOn, 0);
+    updateAutofillStrip(autofillStrip, formRef, asOn);
   };
   siteControl?.addEventListener("change", refreshSite);
   siteControl?.addEventListener("input", refreshSite);
@@ -351,6 +362,7 @@ function applyRowToComposer(
     readonly moreDetails: HTMLDetailsElement;
     readonly message: HTMLElement;
     readonly autofillStrip: HTMLElement;
+    readonly asOn: string;
   },
   syncCrit: (val: string) => void,
   syncChips: (site: string) => void,
@@ -358,7 +370,7 @@ function applyRowToComposer(
   populateFormValues(formRef, row);
   syncChips(row.site_name);
   syncCrit(row.criticality);
-  updateAutofillStrip(elements.autofillStrip, formRef, row.opened_on, row.aging_days);
+  updateAutofillStrip(elements.autofillStrip, formRef, elements.asOn);
   formRef.classList.add("is-editing");
   elements.moreDetails.open = true;
   elements.title.textContent = `Updating: ${row.site_name}`;
@@ -388,13 +400,14 @@ export function issueComposerBlock(
   const save = el("button", { type: "submit", class: "btn btn-main" }, ["Add issue"]);
   const cancel = el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel update"]);
   const crit = buildCriticalityControl();
-  const moreDetails = buildMoreDetails(asOn);
+  const moreDetails = buildMoreDetails();
   const ref: { form: HTMLFormElement | null } = { form: null };
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
   const autoFill = createAutoFiller(getForm);
+  const refreshStrip = (): void => updateAutofillStrip(autofillStrip, getForm(), asOn);
   const siteUi = siteControlFor(allowedSites, knownSites, (picked) => {
     autoFill.applyForSite(picked);
-    updateAutofillStrip(autofillStrip, getForm(), valueOf(getForm(), "opened_on") || asOn, 0);
+    refreshStrip();
   });
 
   const formRef = el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues" }, [
@@ -405,7 +418,7 @@ export function issueComposerBlock(
     field("Issue / Blocker", el("input", { name: "issue", type: "text", required: "", autocomplete: "off", placeholder: "Describe the site blocker or escalation..." })),
     field("Current status / Action taken", el("input", { name: "current_status", type: "text", autocomplete: "off", placeholder: "Latest progress or action required..." })),
     buildResponsibilityField(knownOwners),
-    buildTimelineControl(asOn, getForm),
+    buildTimelineControl(asOn, getForm, refreshStrip),
     moreDetails,
     message,
     el("div", { class: "composer-actions" }, [save, cancel, el("span", { class: "kbd-hint" }, ["Ctrl+Enter to save"])]),
@@ -420,7 +433,7 @@ export function issueComposerBlock(
     const chosen = resolveSiteChoice(preferredSite, allowedSites);
     resetComposerFields(formRef, asOn, chosen, crit, autoFill);
     siteUi.syncChips(chosen);
-    updateAutofillStrip(autofillStrip, formRef, asOn, 0);
+    refreshStrip();
     moreDetails.open = false;
     title.textContent = "Quick Log Site Issue";
     modePill.textContent = "New Issue";
@@ -431,14 +444,14 @@ export function issueComposerBlock(
 
   resetToNew();
   cancel.addEventListener("click", () => resetToNew());
-  attachComposerSubmit(formRef, save, message, actions, () => supersedes);
+  attachComposerSubmit(formRef, save, message, actions, () => supersedes, asOn);
 
   return {
     node: formRef,
     prefillUpdate: (row: SiteIssueRow): void => {
       autoFill.resetTracking();
       supersedes = row.entry_id;
-      applyRowToComposer(formRef, row, { title, modePill, save, cancel, moreDetails, message, autofillStrip }, crit.syncPills, siteUi.syncChips);
+      applyRowToComposer(formRef, row, { title, modePill, save, cancel, moreDetails, message, autofillStrip, asOn }, crit.syncPills, siteUi.syncChips);
     },
     startNew: (preferredSite = ""): void => {
       resetToNew(preferredSite);

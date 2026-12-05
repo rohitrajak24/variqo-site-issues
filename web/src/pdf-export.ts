@@ -193,7 +193,7 @@ function drawTableRow(
   drawPriorityPill(ops, colX(3), topY, row.criticality);
   const ageRgb = row.aging_days >= 30 ? "0.725 0.110 0.110" : row.aging_days >= 14 ? "0.706 0.325 0.035" : muted;
   textAt(ops, row.aging_days >= 14 ? "F2" : "F1", 8.2, colX(4) + 5, topY + 14, ageRgb, `${row.aging_days}d`);
-  textAt(ops, "F1", 8.2, colX(5) + 5, topY + 14, muted, row.timeline ?? "-");
+  textAt(ops, "F1", 8.2, colX(5) + 5, topY + 14, muted, row.opened_on);
   drawCellLines(ops, layout.respLines, colX(6), topY, "F1", ink);
   drawCellLines(ops, layout.statusLines, colX(7), topY, "F1", ink);
   drawCellLines(ops, layout.execLines, colX(8), topY, "F1", muted);
