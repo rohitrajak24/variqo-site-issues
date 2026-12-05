@@ -109,62 +109,9 @@ function textAt(ops: string[], font: "F1" | "F2", size: number, x: number, topBa
 
 const VARIQO_ORANGE = "1 0.373 0.016";
 const VARIQO_DEEP_ORANGE = "0.761 0.255 0.047";
-const VARIQO_CREAM = "1 0.969 0.949";
 const VARIQO_ZEBRA = "1 0.976 0.961";
 const VARIQO_BORDER = "0.851 0.851 0.851";
-
-function drawFirstHeader(ops: string[], opts: VariqoPdfOptions): number {
-  fillRect(ops, MARGIN_X, 24, TABLE_W, 4, VARIQO_DEEP_ORANGE);
-  fillRect(ops, MARGIN_X, 28, TABLE_W, 52, VARIQO_ORANGE);
-  fillRect(ops, MARGIN_X + 12, 39, 30, 30, "1 1 1");
-  textAt(ops, "F2", 16, MARGIN_X + 21.5, 60, VARIQO_ORANGE, "V");
-  textAt(ops, "F2", 14, MARGIN_X + 52, 50, "1 1 1", opts.title);
-  textAt(
-    ops,
-    "F1",
-    9,
-    MARGIN_X + 52,
-    67,
-    "1 0.941 0.890",
-    `${opts.scopeLabel}  |  As on ${opts.asOn}  |  Planning GM: Mr. Rakesh More`,
-  );
-  fillRect(ops, MARGIN_X + TABLE_W - 148, 41, 136, 24, VARIQO_DEEP_ORANGE);
-  textAt(ops, "F2", 8.5, MARGIN_X + TABLE_W - 138, 56, "1 1 1", `CONFIDENTIAL  |  ${opts.rows.length} OPEN`);
-  return 90;
-}
-
-function drawKpiRow(ops: string[], rows: readonly SiteIssueRow[], startTop: number): number {
-  const high = rows.filter((r) => r.criticality === "High").length;
-  const med = rows.filter((r) => r.criticality === "Medium").length;
-  const aged = rows.filter((r) => r.aging_days >= 14).length;
-  const sites = new Set(rows.map((r) => r.site_name)).size;
-  const cards: Array<readonly [string, number, string, string]> = [
-    ["OPEN ISSUES", rows.length, VARIQO_ORANGE, VARIQO_DEEP_ORANGE],
-    ["HIGH PRIORITY", high, "0.725 0.110 0.110", "0.725 0.110 0.110"],
-    ["MEDIUM PRIORITY", med, "0.706 0.325 0.035", "0.706 0.325 0.035"],
-    ["AGED 14+ DAYS", aged, VARIQO_ORANGE, VARIQO_ORANGE],
-    ["SITES COVERED", sites, VARIQO_ORANGE, VARIQO_DEEP_ORANGE],
-  ];
-  const gap = 8;
-  const cardW = (TABLE_W - gap * 4) / 5;
-  cards.forEach(([label, val, accentRgb, valRgb], idx) => {
-    const x = MARGIN_X + idx * (cardW + gap);
-    fillRect(ops, x, startTop, cardW, 42, VARIQO_CREAM);
-    fillRect(ops, x, startTop, cardW, 3, accentRgb);
-    hLine(ops, x, x + cardW, startTop + 42, VARIQO_BORDER);
-    textAt(ops, "F2", 7.5, x + 10, startTop + 16, "0.380 0.320 0.280", label);
-    textAt(ops, "F2", 15, x + 10, startTop + 34, valRgb, String(val));
-  });
-  return startTop + 52;
-}
-
-function drawContinuationHeader(ops: string[], opts: VariqoPdfOptions): number {
-  fillRect(ops, MARGIN_X, 24, TABLE_W, 3, VARIQO_DEEP_ORANGE);
-  fillRect(ops, MARGIN_X, 27, TABLE_W, 24, VARIQO_ORANGE);
-  textAt(ops, "F2", 10, MARGIN_X + 10, 43, "1 1 1", `${opts.title} (Continued)`);
-  textAt(ops, "F1", 8.5, MARGIN_X + TABLE_W - 190, 43, "1 0.941 0.890", `${opts.scopeLabel}  |  As on ${opts.asOn}`);
-  return 60;
-}
+const TABLE_TOP = 28;
 
 function drawTableHeader(ops: string[], topY: number, showCeoCol: boolean): number {
   fillRect(ops, MARGIN_X, topY, TABLE_W, 22, VARIQO_ORANGE);
@@ -253,11 +200,11 @@ function drawTableRow(
   hLine(ops, MARGIN_X, MARGIN_X + TABLE_W, topY + layout.rowH, VARIQO_BORDER);
 }
 
-function drawPageFooter(ops: string[], pageNum: number, totalPages: number, asOn: string): void {
+function drawPageFooter(ops: string[], pageNum: number, totalPages: number, opts: VariqoPdfOptions): void {
   hLine(ops, MARGIN_X, MARGIN_X + TABLE_W, 562, VARIQO_ORANGE, 0.8);
   textAt(ops, "F2", 8, MARGIN_X, 575, VARIQO_ORANGE, "Variqo Consulting LLP");
-  textAt(ops, "F1", 8, MARGIN_X + 94, 575, "0.35 0.35 0.35", "- Daily Site Escalation Brief (Auto-aged)");
-  textAt(ops, "F2", 8, MARGIN_X + TABLE_W - 125, 575, VARIQO_DEEP_ORANGE, `Page ${pageNum} of ${totalPages}  |  ${asOn}`);
+  textAt(ops, "F1", 8, MARGIN_X + 94, 575, "0.35 0.35 0.35", `- Daily Site Escalation Brief  |  ${opts.scopeLabel}`);
+  textAt(ops, "F2", 8, MARGIN_X + TABLE_W - 125, 575, VARIQO_DEEP_ORANGE, `Page ${pageNum} of ${totalPages}  |  ${opts.asOn}`);
 }
 
 function assemblePdfBytes(pageStreams: readonly string[]): Uint8Array {
@@ -314,9 +261,7 @@ function assemblePdfBytes(pageStreams: readonly string[]): Uint8Array {
 export function buildVariqoIssuesPdfBytes(opts: VariqoPdfOptions): Uint8Array {
   const pages: string[][] = [];
   let ops: string[] = [];
-  let y = drawFirstHeader(ops, opts);
-  y = drawKpiRow(ops, opts.rows, y);
-  y = drawTableHeader(ops, y, opts.showCeoCol);
+  let y = drawTableHeader(ops, TABLE_TOP, opts.showCeoCol);
 
   if (opts.rows.length === 0) {
     textAt(ops, "F1", 10, MARGIN_X + 10, y + 20, "0.392 0.455 0.545", "No open site escalation issues in this view.");
@@ -326,8 +271,7 @@ export function buildVariqoIssuesPdfBytes(opts: VariqoPdfOptions): Uint8Array {
       if (y + layout.rowH > BOTTOM_LIMIT) {
         pages.push(ops);
         ops = [];
-        y = drawContinuationHeader(ops, opts);
-        y = drawTableHeader(ops, y, opts.showCeoCol);
+        y = drawTableHeader(ops, TABLE_TOP, opts.showCeoCol);
       }
       drawTableRow(ops, row, idx, y, layout, idx % 2 === 1);
       y += layout.rowH;
@@ -336,7 +280,7 @@ export function buildVariqoIssuesPdfBytes(opts: VariqoPdfOptions): Uint8Array {
   pages.push(ops);
   const totalPages = pages.length;
   const streams = pages.map((pageOps, idx) => {
-    drawPageFooter(pageOps, idx + 1, totalPages, opts.asOn);
+    drawPageFooter(pageOps, idx + 1, totalPages, opts);
     return pageOps.join("\n");
   });
   return assemblePdfBytes(streams);

@@ -181,7 +181,9 @@ describe("standalone mobile daily site escalation issues UI", () => {
     const pdfText = new TextDecoder("latin1").decode(pdfExports[0]?.bytes);
     expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
-    expect(pdfText).toContain("VARIQO - DAILY SITE ESCALATION BRIEF");
+    expect(pdfText).toContain("Daily Site Escalation Brief");
+    expect(pdfText).not.toContain("CONFIDENTIAL");
+    expect(pdfText).not.toContain("OPEN ISSUES");
   });
 
   it("generates valid multi-page Variqo PDF with WinAnsi sanitization and CEO isolation", () => {
