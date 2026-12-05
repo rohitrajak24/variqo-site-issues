@@ -1,11 +1,12 @@
-// Beautified, frictionless Daily Site Escalation Issues workspace:
+// Beautified, phone-first Daily Site Escalation Issues workspace:
 // - Top KPI strip (Open, High Priority, Aged 14+ Days, Active Sites)
 // - Fast Issue Composer above the table (1-tap Criticality pills, Timeline chips, Site->CEO auto-fill)
 // - Live search + Site dropdown + Criticality filter chips + 1-tap Update & Resolve
-// - 1-click 11-column Excel (.xlsx) export for Planning GM
+// - 1-click Variqo-Format Executive PDF export + 11-column Excel (.xlsx) export
 import { btn, el, sel } from "./dom";
 import { entryTable, errorText, field, hideMessage, messageLine, noData, rowButton, showMessage } from "./forms-common";
 import { issueComposerBlock } from "./issue-composer";
+import { buildVariqoIssuesPdfBytes, downloadVariqoIssuesPdf } from "./pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
 import { exportWorkbookXlsx, variqoSheet, xc, type XlsxRowInput, type XlsxSheet } from "./xlsx-export";
 
@@ -13,12 +14,19 @@ export interface SiteIssuesActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly reload: (notice?: string) => void;
   readonly exportXlsx?: (filename: string, sheets: readonly XlsxSheet[]) => void;
+  readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
 }
 
 const CRIT_BADGE_CLASS: Readonly<Record<string, string>> = {
   High: "badge badge-high",
   Medium: "badge badge-med",
   Low: "badge badge-low",
+};
+
+const CEO_PDF_SCOPES: Readonly<Record<string, { readonly label: string; readonly sites: readonly string[]; readonly slug: string }>> = {
+  ceo_pawan_saluja: { label: "CEO: Mr. Pawan Saluja", sites: ["SLB", "LBG", "SAB", "NAB"], slug: "Pawan_Saluja" },
+  ceo_veerendra_singh: { label: "CEO: Mr. Veerendra Singh", sites: ["DBK", "VRK 11", "VRK 12"], slug: "Veerendra_Singh" },
+  ceo_a_saravanan: { label: "CEO: Mr. A. Saravanan", sites: ["Jaipur Metro", "MP Ujjain"], slug: "A_Saravanan" },
 };
 
 function ageClassFor(days: number): string {
@@ -82,17 +90,17 @@ function buildRows(
       issueKids.push(el("div", { class: "issue-sub" }, [`Impact: ${row.impact}`]));
     }
     const cells = [
-      el("td", {}, [el("span", { class: "site-pill" }, [row.site_name])]),
-      el("td", { class: "issue-cell" }, issueKids),
-      el("td", {}, [el("span", { class: critClass }, [critLabel])]),
-      el("td", {}, [el("span", { class: ageClassFor(row.aging_days) }, [`${row.aging_days} days`])]),
-      el("td", { class: "num-cell" }, [row.timeline ?? "-"]),
-      el("td", {}, [row.responsibility || "-"]),
-      el("td", {}, [row.impact || "-"]),
-      el("td", {}, [statusText]),
-      el("td", {}, [row.ceo_name || "-"]),
-      el("td", {}, [row.gm_planning || "-"]),
-      el("td", {}, [el("span", { class: "user-pill", title: row.entered_by ?? "" }, [shortActor(row.entered_by)])]),
+      el("td", { "data-label": "Site" }, [el("span", { class: "site-pill" }, [row.site_name])]),
+      el("td", { class: "issue-cell", "data-label": "Issue" }, issueKids),
+      el("td", { "data-label": "Priority" }, [el("span", { class: critClass }, [critLabel])]),
+      el("td", { "data-label": "Aging" }, [el("span", { class: ageClassFor(row.aging_days) }, [`${row.aging_days} days`])]),
+      el("td", { class: "num-cell", "data-label": "Timeline" }, [row.timeline ?? "-"]),
+      el("td", { "data-label": "Responsibility" }, [row.responsibility || "-"]),
+      el("td", { "data-label": "Impact" }, [row.impact || "-"]),
+      el("td", { "data-label": "Status" }, [statusText]),
+      el("td", { "data-label": "CEO" }, [row.ceo_name || "-"]),
+      el("td", { "data-label": "GM Planning" }, [row.gm_planning || "-"]),
+      el("td", { "data-label": "Updated By" }, [el("span", { class: "user-pill", title: row.entered_by ?? "" }, [shortActor(row.entered_by)])]),
     ];
     if (canEnter) {
       const updateBtn = rowButton("Update", "update-issue", () => onUpdate(row));
@@ -101,7 +109,7 @@ function buildRows(
         const resolveBtn = btn("btn btn-resolve", ["Resolve"], () => onResolve(row), { "data-action": "resolve-issue" });
         actionCells.push(resolveBtn);
       }
-      cells.push(el("td", { class: "issue-actions" }, actionCells));
+      cells.push(el("td", { class: "issue-actions", "data-label": "Actions" }, actionCells));
     }
     return el("tr", { "data-entry": row.entry_id, "data-site": row.site_name }, cells);
   });
@@ -233,6 +241,77 @@ function buildCritFilterGroup(onSelect: (crit: string) => void): HTMLElement {
   ]);
 }
 
+function resolvePdfExport(
+  list: SiteIssueList,
+  scope: string,
+  visibleRows: readonly SiteIssueRow[],
+  siteFilterValue: string,
+): { readonly filename: string; readonly bytes: Uint8Array } {
+  const ceoScope = CEO_PDF_SCOPES[scope];
+  if (ceoScope !== undefined) {
+    const siteSet = new Set(ceoScope.sites.map((s) => s.toLowerCase()));
+    const scopedRows = list.rows.filter((r) => siteSet.has(r.site_name.trim().toLowerCase()));
+    return {
+      filename: `Variqo_Escalation_Brief_${ceoScope.slug}_${list.as_on}.pdf`,
+      bytes: buildVariqoIssuesPdfBytes({
+        title: "VARIQO - DAILY SITE ESCALATION BRIEF",
+        scopeLabel: `${ceoScope.label} (${ceoScope.sites.join(", ")})`,
+        asOn: list.as_on,
+        rows: scopedRows,
+        showCeoCol: false,
+      }),
+    };
+  }
+  const isAllGm = scope === "gm_all";
+  const rows = isAllGm ? list.rows : visibleRows;
+  const scopeLabel = isAllGm ? "All Sites - Planning GM Roll-Up" : siteFilterValue ? `Site: ${siteFilterValue}` : "Filtered View";
+  return {
+    filename: `Variqo_Escalation_Brief_${list.as_on}.pdf`,
+    bytes: buildVariqoIssuesPdfBytes({
+      title: "VARIQO - DAILY SITE ESCALATION BRIEF",
+      scopeLabel,
+      asOn: list.as_on,
+      rows,
+      showCeoCol: true,
+    }),
+  };
+}
+
+function buildExportControls(
+  list: SiteIssueList,
+  allowedSites: readonly string[] | null,
+  actions: SiteIssuesActions,
+  getVisible: () => readonly SiteIssueRow[],
+  getSiteFilter: () => string,
+): HTMLElement[] {
+  const exporterXlsx = actions.exportXlsx ?? exportWorkbookXlsx;
+  const exporterPdf = actions.exportPdf ?? downloadVariqoIssuesPdf;
+  const scopeSel =
+    allowedSites === null
+      ? sel({ name: "pdf_scope", "aria-label": "PDF Scope" }, [
+          ["filtered", "Filtered view"],
+          ["gm_all", "All Sites - Planning GM"],
+          ["ceo_pawan_saluja", "CEO: Mr. Pawan Saluja"],
+          ["ceo_veerendra_singh", "CEO: Mr. Veerendra Singh"],
+          ["ceo_a_saravanan", "CEO: Mr. A. Saravanan"],
+        ])
+      : null;
+
+  const pdfBtn = btn(
+    "btn btn-pdf",
+    ["Download Variqo PDF"],
+    () => {
+      const payload = resolvePdfExport(list, scopeSel?.value ?? "filtered", getVisible(), getSiteFilter());
+      exporterPdf(payload.filename, payload.bytes);
+    },
+    { "data-action": "export-pdf" },
+  );
+  const excelBtn = btn("btn", ["Export Excel (.xlsx)"], () => {
+    exporterXlsx(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
+  });
+  return scopeSel !== null ? [field("PDF Scope", scopeSel), pdfBtn, excelBtn] : [pdfBtn, excelBtn];
+}
+
 export function siteIssuesCard(
   list: SiteIssueList,
   canEnter: boolean,
@@ -253,13 +332,9 @@ export function siteIssuesCard(
     "aria-label": "Search issues",
   });
 
-  const exporter = actions.exportXlsx ?? exportWorkbookXlsx;
-  const exportBtn = btn("btn", ["Export Excel (.xlsx)"], () => {
-    exporter(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
-  });
-
   const kpiHost = el("div", { class: "kpi-strip" });
-  const tableHost = el("div", {});
+  const tableHost = el("div", { class: "issues-table-wrap" });
+  const owners = list.rows.map((r) => r.responsibility);
   const editor = canEnter
     ? issueComposerBlock(
         list.as_on,
@@ -269,16 +344,18 @@ export function siteIssuesCard(
         },
         allowedSites,
         sites,
+        owners,
       )
     : null;
 
   let critFilter = "";
+  let currentVisible: readonly SiteIssueRow[] = list.rows;
   const actionMsg = messageLine();
   const handleResolve = makeResolveHandler(actions, actionMsg);
   const redraw = (): void => {
-    const visible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value);
-    renderKpiStrip(kpiHost, visible);
-    renderSiteIssueTable(tableHost, visible, list.as_on, canEnter, (r) => editor?.prefillUpdate(r), handleResolve);
+    currentVisible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value);
+    renderKpiStrip(kpiHost, currentVisible);
+    renderSiteIssueTable(tableHost, currentVisible, list.as_on, canEnter, (r) => editor?.prefillUpdate(r), handleResolve);
   };
 
   filterSelect.addEventListener("change", redraw);
@@ -291,7 +368,7 @@ export function siteIssuesCard(
       critFilter = c;
       redraw();
     }),
-    exportBtn,
+    ...buildExportControls(list, allowedSites, actions, () => currentVisible, () => filterSelect.value),
   ];
   if (editor !== null) {
     toolbarItems.push(

@@ -75,10 +75,38 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null): SiteIss
   };
 }
 
-function siteControlFor(allowedSites: readonly string[] | null, knownSites: readonly string[]): HTMLElement {
+function siteControlFor(
+  allowedSites: readonly string[] | null,
+  knownSites: readonly string[],
+  onSitePick: (site: string) => void,
+): { readonly node: HTMLElement; readonly syncChips: (site: string) => void } {
   if (allowedSites !== null) {
     const opts = allowedSites.length > 0 ? allowedSites.map((s) => [s, s] as const) : ([["", "No site assigned"]] as const);
-    return sel({ name: "site_name", required: "" }, opts, "");
+    const select = sel({ name: "site_name", required: "" }, opts, "");
+    if (allowedSites.length >= 2 && allowedSites.length <= 4) {
+      const chipBtns = allowedSites.map((s) => ({
+        site: s,
+        button: btn(
+          "site-chip",
+          [s],
+          () => {
+            select.value = s;
+            syncChips(s);
+            onSitePick(s);
+          },
+          { "data-site-chip": s },
+        ),
+      }));
+      const syncChips = (site: string): void => {
+        for (const c of chipBtns) c.button.classList.toggle("is-active", c.site === site);
+      };
+      select.addEventListener("change", () => syncChips(select.value));
+      return {
+        node: el("div", { class: "site-input-wrap" }, [el("div", { class: "site-chips" }, chipBtns.map((c) => c.button)), select]),
+        syncChips,
+      };
+    }
+    return { node: select, syncChips: () => undefined };
   }
   const merged = [...new Set([...KNOWN_SITES, ...knownSites])];
   const datalist = el("datalist", { id: "variqo-site-options" }, merged.map((s) => el("option", { value: s })));
@@ -90,7 +118,7 @@ function siteControlFor(allowedSites: readonly string[] | null, knownSites: read
     list: "variqo-site-options",
     placeholder: "Select or type site (e.g. SLB, Jaipur Metro)",
   });
-  return el("div", { class: "site-input-wrap" }, [input, datalist]);
+  return { node: el("div", { class: "site-input-wrap" }, [input, datalist]), syncChips: () => undefined };
 }
 
 function resolveSiteChoice(preferredSite: string, allowedSites: readonly string[] | null): string {
@@ -275,11 +303,79 @@ function resetComposerFields(
   formRef.classList.remove("is-editing");
 }
 
+function buildResponsibilityField(knownOwners: readonly string[]): HTMLElement {
+  const owners = [...new Set(knownOwners.map((o) => o.trim()).filter((o) => o !== ""))].sort();
+  const datalist = el("datalist", { id: "variqo-resp-options" }, owners.map((o) => el("option", { value: o })));
+  const input = el("input", {
+    name: "responsibility",
+    type: "text",
+    autocomplete: "off",
+    list: "variqo-resp-options",
+    placeholder: "Owner or engineer name",
+  });
+  return el("label", { class: "form-field" }, [el("span", {}, ["Responsibility"]), el("div", { class: "site-input-wrap" }, [input, datalist])]);
+}
+
+function updateAutofillStrip(strip: HTMLElement, form: HTMLFormElement, openedOn: string, agingDays: number): void {
+  const ceo = valueOf(form, "ceo_name") || "Auto by site";
+  const gm = valueOf(form, "gm_planning") || DEFAULT_GM_PLANNING;
+  strip.textContent = `Auto-fixed: Opened ${openedOn} (${agingDays}d aging) · CEO: ${ceo} · GM Planning: ${gm}`;
+}
+
+function bindSiteRefresh(
+  formRef: HTMLFormElement,
+  asOn: string,
+  autofillStrip: HTMLElement,
+  syncChips: (site: string) => void,
+  autoFill: { readonly applyForSite: (siteName: string, force?: boolean) => void },
+): void {
+  const siteControl = formRef.elements.namedItem("site_name") as HTMLElement | null;
+  const refreshSite = (): void => {
+    const s = valueOf(formRef, "site_name");
+    syncChips(s);
+    autoFill.applyForSite(s);
+    updateAutofillStrip(autofillStrip, formRef, valueOf(formRef, "opened_on") || asOn, 0);
+  };
+  siteControl?.addEventListener("change", refreshSite);
+  siteControl?.addEventListener("input", refreshSite);
+}
+
+function applyRowToComposer(
+  formRef: HTMLFormElement,
+  row: SiteIssueRow,
+  elements: {
+    readonly title: HTMLElement;
+    readonly modePill: HTMLElement;
+    readonly save: HTMLButtonElement;
+    readonly cancel: HTMLButtonElement;
+    readonly moreDetails: HTMLDetailsElement;
+    readonly message: HTMLElement;
+    readonly autofillStrip: HTMLElement;
+  },
+  syncCrit: (val: string) => void,
+  syncChips: (site: string) => void,
+): void {
+  populateFormValues(formRef, row);
+  syncChips(row.site_name);
+  syncCrit(row.criticality);
+  updateAutofillStrip(elements.autofillStrip, formRef, row.opened_on, row.aging_days);
+  formRef.classList.add("is-editing");
+  elements.moreDetails.open = true;
+  elements.title.textContent = `Updating: ${row.site_name}`;
+  elements.modePill.textContent = "Edit Mode";
+  elements.save.textContent = "Save update";
+  elements.cancel.hidden = false;
+  hideMessage(elements.message);
+  formRef.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  (formRef.querySelector('input[name="current_status"]') as HTMLInputElement | null)?.focus?.();
+}
+
 export function issueComposerBlock(
   asOn: string,
   actions: ComposerActions,
   allowedSites: readonly string[] | null,
   knownSites: readonly string[],
+  knownOwners: readonly string[] = [],
 ): {
   readonly node: HTMLElement;
   readonly prefillUpdate: (row: SiteIssueRow) => void;
@@ -288,33 +384,43 @@ export function issueComposerBlock(
   const message = messageLine();
   const title = el("h3", {}, ["Quick Log Site Issue"]);
   const modePill = el("span", { class: "composer-mode" }, ["New Issue"]);
+  const autofillStrip = el("div", { class: "autofill-strip", "data-autofill": "summary" }, [""]);
   const save = el("button", { type: "submit", class: "btn btn-main" }, ["Add issue"]);
   const cancel = el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel update"]);
   const crit = buildCriticalityControl();
   const moreDetails = buildMoreDetails(asOn);
-  const autoFill = createAutoFiller((): HTMLFormElement => formRef);
+  const ref: { form: HTMLFormElement | null } = { form: null };
+  const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
+  const autoFill = createAutoFiller(getForm);
+  const siteUi = siteControlFor(allowedSites, knownSites, (picked) => {
+    autoFill.applyForSite(picked);
+    updateAutofillStrip(autofillStrip, getForm(), valueOf(getForm(), "opened_on") || asOn, 0);
+  });
 
-  const formRef: HTMLFormElement = el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues" }, [
+  const formRef = el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues" }, [
     el("div", { class: "composer-head" }, [title, modePill]),
-    field("Site", siteControlFor(allowedSites, knownSites)),
+    autofillStrip,
+    el("div", { class: "form-field" }, [el("span", {}, ["Site"]), siteUi.node]),
     crit.node,
     field("Issue / Blocker", el("input", { name: "issue", type: "text", required: "", autocomplete: "off", placeholder: "Describe the site blocker or escalation..." })),
     field("Current status / Action taken", el("input", { name: "current_status", type: "text", autocomplete: "off", placeholder: "Latest progress or action required..." })),
-    field("Responsibility", el("input", { name: "responsibility", type: "text", autocomplete: "off", placeholder: "Owner or engineer name" })),
-    buildTimelineControl(asOn, (): HTMLFormElement => formRef),
+    buildResponsibilityField(knownOwners),
+    buildTimelineControl(asOn, getForm),
     moreDetails,
     message,
     el("div", { class: "composer-actions" }, [save, cancel, el("span", { class: "kbd-hint" }, ["Ctrl+Enter to save"])]),
   ]);
+  ref.form = formRef;
 
   let supersedes: string | null = null;
-  const siteControl = formRef.elements.namedItem("site_name") as HTMLElement | null;
-  siteControl?.addEventListener("change", () => autoFill.applyForSite(valueOf(formRef, "site_name")));
-  siteControl?.addEventListener("input", () => autoFill.applyForSite(valueOf(formRef, "site_name")));
+  bindSiteRefresh(formRef, asOn, autofillStrip, siteUi.syncChips, autoFill);
 
   const resetToNew = (preferredSite = ""): void => {
     supersedes = null;
-    resetComposerFields(formRef, asOn, resolveSiteChoice(preferredSite, allowedSites), crit, autoFill);
+    const chosen = resolveSiteChoice(preferredSite, allowedSites);
+    resetComposerFields(formRef, asOn, chosen, crit, autoFill);
+    siteUi.syncChips(chosen);
+    updateAutofillStrip(autofillStrip, formRef, asOn, 0);
     moreDetails.open = false;
     title.textContent = "Quick Log Site Issue";
     modePill.textContent = "New Issue";
@@ -331,18 +437,8 @@ export function issueComposerBlock(
     node: formRef,
     prefillUpdate: (row: SiteIssueRow): void => {
       autoFill.resetTracking();
-      populateFormValues(formRef, row);
-      crit.syncPills(row.criticality);
       supersedes = row.entry_id;
-      formRef.classList.add("is-editing");
-      moreDetails.open = true;
-      title.textContent = `Updating: ${row.site_name}`;
-      modePill.textContent = "Edit Mode";
-      save.textContent = "Save update";
-      cancel.hidden = false;
-      hideMessage(message);
-      formRef.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-      (formRef.querySelector('input[name="current_status"]') as HTMLInputElement | null)?.focus?.();
+      applyRowToComposer(formRef, row, { title, modePill, save, cancel, moreDetails, message, autofillStrip }, crit.syncPills, siteUi.syncChips);
     },
     startNew: (preferredSite = ""): void => {
       resetToNew(preferredSite);

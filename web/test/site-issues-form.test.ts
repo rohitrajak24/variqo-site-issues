@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createSiteIssuesApi } from "../src/client";
 import { buildSiteIssuesExportSheet, siteIssuesCard } from "../src/forms-site-issues";
 import { mountSiteIssuesApp } from "../src/main";
+import { buildVariqoIssuesPdfBytes, sanitizePdfText } from "../src/pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "../src/site-issues-schema";
 import { buildWorkbookZipBytes } from "../src/xlsx-export";
 
@@ -59,6 +60,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
   it("renders open issues, filters by site, supports 1-tap update & resolve, and exports 11-column xlsx", async () => {
     const savedPayloads: SiteIssueInput[] = [];
     const exports: string[] = [];
+    const pdfExports: Array<{ filename: string; bytes: Uint8Array }> = [];
     let reloaded = 0;
 
     const card = siteIssuesCard(LIST, true, {
@@ -75,11 +77,16 @@ describe("standalone mobile daily site escalation issues UI", () => {
         expect(bytes[0]).toBe(0x50); // ZIP 'PK' header
         expect(bytes[1]).toBe(0x4b);
       },
+      exportPdf: (filename, bytes) => {
+        pdfExports.push({ filename, bytes });
+      },
     });
     root.replaceChildren(card);
 
     expect(root.querySelectorAll("tbody tr").length).toBe(2);
     expect(root.textContent).toContain("10 days");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Auto-fixed: Opened 2026-12-04 (0d aging)");
+    expect(root.querySelector('tbody td[data-label="Issue"]')).not.toBeNull();
 
     const filter = root.querySelector('select[name="site_filter"]') as HTMLSelectElement;
     filter.value = "Jaipur Corridor";
@@ -166,6 +173,51 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(exports).toEqual(["Site_Escalation_Tracker_2026-12-04.xlsx"]);
     const sheet = buildSiteIssuesExportSheet(LIST);
     expect(sheet.styledRows?.[3]).toContainEqual({ v: "CEOs", s: "vHdr" });
+
+    // Download Variqo-format Executive PDF button + CEO-scoped PDF generation
+    (root.querySelector('button[data-action="export-pdf"]') as HTMLButtonElement).click();
+    expect(pdfExports.length).toBe(1);
+    expect(pdfExports[0]?.filename).toBe("Variqo_Escalation_Brief_2026-12-04.pdf");
+    const pdfText = new TextDecoder("latin1").decode(pdfExports[0]?.bytes);
+    expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
+    expect(pdfText).toContain("VARIQO - DAILY SITE ESCALATION BRIEF");
+  });
+
+  it("generates valid multi-page Variqo PDF with WinAnsi sanitization and CEO isolation", () => {
+    expect(sanitizePdfText("Exposure ₹1.8L — urgent (SLB)")).toBe("Exposure Rs.1.8L - urgent \\(SLB\\)");
+    const manyRows: SiteIssueRow[] = Array.from({ length: 18 }, (_, i) => ({
+      ...ROW_1,
+      entry_id: `SI_${i}`,
+      site_name: i % 2 === 0 ? "SLB" : "DBK",
+      issue: `Pier cap shuttering delay #${i + 1} with ₹1.8L crane mobilization hold`,
+      aging_days: i + 5,
+    }));
+    const bytes = buildVariqoIssuesPdfBytes({
+      title: "VARIQO - DAILY SITE ESCALATION BRIEF",
+      scopeLabel: "All Sites - Planning GM Roll-Up",
+      asOn: "2026-12-05",
+      rows: manyRows,
+      showCeoCol: true,
+    });
+    const raw = new TextDecoder("latin1").decode(bytes);
+    expect(raw.startsWith("%PDF-1.4")).toBe(true);
+    expect(raw).toContain("Page 1 of 2");
+    expect(raw).toContain("Page 2 of 2");
+    expect(raw).toContain("Rs.1.8L");
+    expect(raw.trimEnd().endsWith("%%EOF")).toBe(true);
+
+    // Multi-site editor gets 1-tap site chips synced with select[name="site_name"]
+    const multiCard = siteIssuesCard(
+      LIST,
+      true,
+      { save: async () => ROW_1, reload: () => {} },
+      ["LBG", "SLB"],
+    );
+    const chipSlb = multiCard.querySelector('button[data-site-chip="SLB"]') as HTMLButtonElement;
+    expect(chipSlb).not.toBeNull();
+    chipSlb.click();
+    expect((multiCard.querySelector('select[name="site_name"]') as HTMLSelectElement).value).toBe("SLB");
   });
 
   it("hides Back to Tools and Team Access for non-admin editors on /issues/", async () => {

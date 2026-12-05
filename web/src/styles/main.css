@@ -286,6 +286,42 @@ body {
   gap: 8px;
 }
 
+.autofill-strip {
+  grid-column: 1 / -1;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.site-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.site-chip {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.site-chip.is-active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #fff;
+}
+
 .composer-head h3 {
   margin: 0;
   font-size: 1rem;
@@ -522,6 +558,17 @@ body {
   border-color: var(--accent-dark);
 }
 
+.btn-pdf {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #fff;
+}
+
+.btn-pdf:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
 .btn-resolve {
   background: var(--ok-bg);
   border-color: var(--ok-border);
@@ -744,4 +791,93 @@ th {
   padding: 9px 12px;
   border-radius: 8px;
   font-size: 0.875rem;
+}
+
+@media (max-width: 767px) {
+  .form-field input,
+  .form-field select,
+  .sc-mini-select {
+    font-size: 16px;
+  }
+
+  .form-toolbar > *,
+  .composer-actions .btn {
+    width: 100%;
+  }
+
+  .kbd-hint {
+    display: none;
+  }
+
+  .issues-table-wrap .table-wrap {
+    border: 0;
+    overflow: visible;
+  }
+
+  .issues-table-wrap table,
+  .issues-table-wrap tbody,
+  .issues-table-wrap tr,
+  .issues-table-wrap td {
+    display: block;
+    width: 100%;
+  }
+
+  .issues-table-wrap thead {
+    display: none;
+  }
+
+  .issues-table-wrap tbody tr {
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    box-shadow: var(--shadow);
+  }
+
+  .issues-table-wrap td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid #f1f5f9;
+    text-align: right;
+  }
+
+  .issues-table-wrap td::before {
+    content: attr(data-label);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .issues-table-wrap td[data-label="Issue"] {
+    display: block;
+    text-align: left;
+  }
+
+  .issues-table-wrap td[data-label="Issue"]::before {
+    display: block;
+    margin-bottom: 3px;
+  }
+
+  .issues-table-wrap td.issue-actions {
+    border-bottom: 0;
+    padding-top: 10px;
+    justify-content: stretch;
+  }
+
+  .issues-table-wrap td.issue-actions::before {
+    display: none;
+  }
+
+  .issues-table-wrap td.issue-actions .btn {
+    flex: 1 1 0;
+    min-height: 44px;
+  }
 }

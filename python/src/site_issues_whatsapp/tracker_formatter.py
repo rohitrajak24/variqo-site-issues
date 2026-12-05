@@ -229,7 +229,7 @@ def render_tracker_html_board(view: TrackerRecipientView, report_date: date) -> 
   @page{{size:A4 landscape;margin:10mm}}
   body{{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:20px;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   .wrap{{max-width:1180px;margin:0 auto}}
-  .hdr{{background:#0f172a;color:#fff;padding:16px 20px;border-radius:12px;margin-bottom:14px}}
+  .hdr{{background:#0f172a;color:#fff;padding:16px 20px;border-radius:12px;border-top:4px solid #ff5f04;margin-bottom:14px}}
   .hdr h1{{margin:0 0 4px;font-size:19px}}
   .sub{{color:#cbd5e1;font-size:12px}}
   .kpis{{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr));gap:10px;margin-bottom:14px}}
@@ -273,6 +273,10 @@ def render_tracker_html_board(view: TrackerRecipientView, report_date: date) -> 
         </thead>
         <tbody>{''.join(rows_html)}</tbody>
       </table>
+    </div>
+    <div style="margin-top:10px;display:flex;justify-content:space-between;font-size:10px;color:#64748b">
+      <span>Variqo Consulting LLP &middot; Daily Site Escalation Brief (Auto-aged)</span>
+      <span>As on {esc(report_date.isoformat())}</span>
     </div>
   </div>
 </body>
