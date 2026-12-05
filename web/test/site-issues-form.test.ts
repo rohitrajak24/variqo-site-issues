@@ -90,13 +90,18 @@ describe("standalone mobile daily site escalation issues UI", () => {
     filter.value = "";
     filter.dispatchEvent(new Event("change"));
 
-    // 1-tap Criticality pill, +7d quick timeline chip, and Site -> CEO/GM auto-fill
+    // 1-tap Criticality pill, +7d quick timeline chip, and Site -> CEO/GM auto-fill (including unlisted sites defaulting GM Planning)
     const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    (form.querySelector('input[name="site_name"]') as HTMLInputElement).value = "New Site X";
+    form.querySelector('input[name="site_name"]')?.dispatchEvent(new Event("input"));
+    expect((form.querySelector('input[name="gm_planning"]') as HTMLInputElement).value).toBe("Mr. Rakesh More");
     (form.querySelector('input[name="site_name"]') as HTMLInputElement).value = "SLB";
     form.querySelector('input[name="site_name"]')?.dispatchEvent(new Event("input"));
     expect((form.querySelector('input[name="ceo_name"]') as HTMLInputElement).value).toBe("Mr. Pawan Saluja");
     expect((form.querySelector('input[name="gm_planning"]') as HTMLInputElement).value).toBe("Mr. Rakesh More");
 
+    expect(form.querySelector('button[data-crit-pill="Low"]')).toBeNull();
+    expect(root.querySelector('button[data-crit-filter="Low"]')).toBeNull();
     (form.querySelector('button[data-crit-pill="High"]') as HTMLButtonElement).click();
     expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
 
@@ -365,6 +370,13 @@ function handleMockWaAdmin(
     waForm.dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
     expect(savedWaChannels[0]).toMatchObject({ channel_key: "ceo_west", ceo_target: "+919811110002", allowed_sites: ["Site Alpha"] });
+    (waCard.querySelector('input[name="gm_all_target"]') as HTMLInputElement).value = "+919811110088";
+    (waCard.querySelector('button[data-action="gm-add-all"]') as HTMLButtonElement).click();
+    await settle();
+    expect(savedWaChannels[1]).toMatchObject({
+      channel_key: "ceo_west",
+      cc_targets: expect.arrayContaining([{ name: "Mr. Rakesh More", target: "+919811110088" }]),
+    });
     (root.querySelector('button[data-action="test-wa-channel"]') as HTMLButtonElement).click();
     await settle();
     expect(sentWaTests).toEqual(["ceo_west"]);

@@ -642,7 +642,7 @@ describe("standalone variqo-site-issues worker", () => {
       ).status,
     ).toBe(409);
 
-    // 1) Queue mode: Web save enqueues outbox -> runner polls & acks
+    // 1) Queue mode: Web save enqueues outbox -> runner polls & acks (gm_planning defaults to Mr. Rakesh More)
     const queueEnv: WorkerEnv = { ...TEST_ENV, WHATSAPP_TRANSPORT: "queue" };
     const queuedSave = await apiCall("POST", "/api/v2/forms/site_issues", {
       email: "lead.alpha@example.com",
@@ -650,6 +650,7 @@ describe("standalone variqo-site-issues worker", () => {
       body: { site_name: "Site Alpha", issue: "Concrete slump variance", criticality: "High", current_status: "Re-testing batch" },
     });
     expect(queuedSave.status).toBe(200);
+    expect((queuedSave.body["entry"] as Record<string, unknown>)["gm_planning"]).toBe("Mr. Rakesh More");
 
     const outboxRes = await apiCall("GET", "/api/v2/runner/outbox", {
       runnerToken: "test-runner-token-not-a-secret",

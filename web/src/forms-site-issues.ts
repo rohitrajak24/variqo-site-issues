@@ -213,7 +213,6 @@ function buildCritFilterGroup(onSelect: (crit: string) => void): HTMLElement {
       ["", "All"],
       ["High", "High"],
       ["Medium", "Medium"],
-      ["Low", "Low"],
     ] as const
   ).map(([val, label]) => {
     const node = btn(

@@ -26,6 +26,7 @@ const SITE_EXEC_MAP: Readonly<Record<string, { readonly ceo: string; readonly gm
   "mp ujjain": { ceo: "Mr. A. Saravanan", gm: "Mr. Rakesh More" },
 };
 
+const DEFAULT_GM_PLANNING = "Mr. Rakesh More";
 const KNOWN_SITES = ["SLB", "LBG", "SAB", "NAB", "DBK", "VRK 11", "VRK 12", "Jaipur Metro", "MP Ujjain"] as const;
 
 function isCrit(value: string): value is IssueCriticality {
@@ -108,11 +109,10 @@ function buildCriticalityControl(): {
       ["", "Select criticality"],
       ["High", "High"],
       ["Medium", "Medium"],
-      ["Low", "Low"],
     ],
     "crit-select-sr",
   );
-  const pills: Array<{ readonly value: string; readonly button: HTMLButtonElement }> = (["High", "Medium", "Low"] as const).map(
+  const pills: Array<{ readonly value: string; readonly button: HTMLButtonElement }> = (["High", "Medium"] as const).map(
     (level) => {
       const button = btn("crit-pill", [level], () => {
         select.value = select.value === level ? "" : level;
@@ -170,17 +170,17 @@ function createAutoFiller(formAccessor: () => HTMLFormElement): {
   let lastAutoGm = "";
   const applyForSite = (siteName: string, force = false): void => {
     const execs = lookupSiteExecs(siteName);
-    if (execs === null) return;
     const form = formAccessor();
     const curCeo = valueOf(form, "ceo_name");
     const curGm = valueOf(form, "gm_planning");
-    if (force || curCeo === "" || curCeo === lastAutoCeo) {
+    if (execs !== null && (force || curCeo === "" || curCeo === lastAutoCeo)) {
       setValue(form, "ceo_name", execs.ceo);
       lastAutoCeo = execs.ceo;
     }
+    const targetGm = execs?.gm ?? DEFAULT_GM_PLANNING;
     if (force || curGm === "" || curGm === lastAutoGm) {
-      setValue(form, "gm_planning", execs.gm);
-      lastAutoGm = execs.gm;
+      setValue(form, "gm_planning", targetGm);
+      lastAutoGm = targetGm;
     }
   };
   return {
@@ -207,12 +207,12 @@ function populateFormValues(form: HTMLFormElement, row: SiteIssueRow): void {
 
 function buildMoreDetails(asOn: string): HTMLDetailsElement {
   return el("details", { class: "more-details" }, [
-    el("summary", {}, ["Optional details (Impact, Opened Date, Auto-filled CEO & Planning GM)"]),
+    el("summary", {}, ["Optional details (Impact, Opened Date — CEO auto-filled, GM Planning included on all groups)"]),
     el("div", { class: "more-details-grid" }, [
       field("Impact", el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "Schedule, cost, or milestone impact" })),
       field("Issue opened on (auto-ages daily)", el("input", { name: "opened_on", type: "date", value: asOn })),
       field("CEOs (auto-filled by site)", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
-      field("Planning GM (auto-filled)", el("input", { name: "gm_planning", type: "text", autocomplete: "off" })),
+      field("Planning GM (all groups)", el("input", { name: "gm_planning", type: "text", autocomplete: "off", value: DEFAULT_GM_PLANNING })),
     ]),
   ]);
 }
@@ -270,7 +270,7 @@ function resetComposerFields(
   setValue(formRef, "impact", "");
   setValue(formRef, "current_status", "");
   setValue(formRef, "ceo_name", "");
-  setValue(formRef, "gm_planning", "");
+  setValue(formRef, "gm_planning", DEFAULT_GM_PLANNING);
   autoFill.applyForSite(chosenSite, true);
   formRef.classList.remove("is-editing");
 }

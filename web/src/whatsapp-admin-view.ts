@@ -146,6 +146,62 @@ function buildDeliveryEventsNode(state: WhatsappAdminState): HTMLElement {
   );
 }
 
+const DEFAULT_GM_NAME = "Mr. Rakesh More";
+
+function mergeGmTarget(ccTargets: readonly WhatsappCcTarget[], gmTarget: string): WhatsappCcTarget[] {
+  const filtered = ccTargets.filter((c) => c.name.trim().toLowerCase() !== DEFAULT_GM_NAME.toLowerCase() && c.target !== gmTarget);
+  return [{ name: DEFAULT_GM_NAME, target: gmTarget }, ...filtered];
+}
+
+function buildGmBulkBar(
+  state: WhatsappAdminState,
+  msg: HTMLElement,
+  saveChannel: (input: WhatsappChannelInput) => Promise<void>,
+  reload: () => Promise<void>,
+): HTMLElement {
+  const gmInput = el("input", {
+    name: "gm_all_target",
+    type: "text",
+    placeholder: "+91... (if using 1-to-1 Direct mode)",
+    autocomplete: "off",
+  });
+  const applyBtn = btn(
+    "btn",
+    ["Add GM Planning to All Channels"],
+    () => {
+      hideMessage(msg);
+      const target = gmInput.value.trim();
+      if (target === "") {
+        showMessage(msg, "Enter GM Planning's +91... WhatsApp number to CC all channels.");
+        return;
+      }
+      applyBtn.disabled = true;
+      Promise.all(
+        state.channels.map((ch) =>
+          saveChannel({
+            channel_key: ch.channel_key,
+            ceo_name: ch.ceo_name,
+            ceo_target: ch.ceo_target,
+            cc_targets: mergeGmTarget(ch.cc_targets, target),
+            allowed_sites: [...ch.allowed_sites],
+            active: ch.active,
+          }),
+        ),
+      )
+        .then(() => reload())
+        .catch((err: unknown) => {
+          applyBtn.disabled = false;
+          showMessage(msg, errorText(err));
+        });
+    },
+    { "data-action": "gm-add-all" },
+  );
+  return el("div", { class: "form-toolbar" }, [
+    field(`GM Planning (${DEFAULT_GM_NAME}) — auto-included in every group; optional 1-to-1 CC for all CEOs`, gmInput),
+    applyBtn,
+  ]);
+}
+
 export function whatsappAdminCard(
   state: WhatsappAdminState,
   handlers: {
@@ -196,7 +252,7 @@ export function whatsappAdminCard(
     channelRows.length > 0
       ? entryTable(
           "CEO WhatsApp Channels",
-          "Strict cross-CEO isolated routing — sites cannot overlap across CEOs",
+          "Strict cross-CEO isolated routing — sites cannot overlap across CEOs; GM Planning is included across all groups",
           ["CEO", "Sites", "WhatsApp Target", "CC Targets", "State", "Actions"],
           channelRows,
         )
@@ -208,6 +264,7 @@ export function whatsappAdminCard(
       el("h3", {}, ["WhatsApp Instant CEO Routing"]),
       el("span", { class: "role-badge", "data-wa-transport": state.transport }, [transportLabel]),
     ]),
+    buildGmBulkBar(state, msg, handlers.saveChannel, handlers.reload),
     testStatus,
     channelTable,
     form,

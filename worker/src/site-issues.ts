@@ -9,6 +9,7 @@ import siteIssuesInsertSql from "./sql/site_issues_insert.sql";
 import siteIssuesTargetSql from "./sql/site_issues_target.sql";
 
 export const SITE_ISSUE_MAX_ROWS = 500;
+export const DEFAULT_GM_PLANNING = "Mr. Rakesh More";
 const SHORT_TEXT_MAX = 120;
 const LONG_TEXT_MAX = 400;
 const ALLOWED_FIELDS = new Set([
@@ -162,7 +163,7 @@ export function parseSiteIssueEntry(textBody: string, now: Date): SiteIssueEntry
     impact: optionalPlainText(body, "impact", LONG_TEXT_MAX),
     currentStatus: optionalPlainText(body, "current_status", LONG_TEXT_MAX),
     ceoName: optionalPlainText(body, "ceo_name", SHORT_TEXT_MAX),
-    gmPlanning: optionalPlainText(body, "gm_planning", SHORT_TEXT_MAX),
+    gmPlanning: optionalPlainText(body, "gm_planning", SHORT_TEXT_MAX) || DEFAULT_GM_PLANNING,
     resolved,
     supersedes: optionalId(body, "supersedes"),
   };
