@@ -174,7 +174,7 @@ export async function sendSiteAttachmentsOnWhatsapp(
   }
   const records: PendingDispatchRecord[] = [];
   for (const item of opts.loaded.slice(0, MAX_WA_ATTACHMENTS_PER_SCOPE)) {
-    const kind: "image" | "document" = item.mimeType.startsWith("image/") ? "image" : "document";
+    const kind = "document" as const;
     const tpl = (env.META_WHATSAPP_ATTACHMENT_TEMPLATE_NAME ?? "variqo_site_attachment_v1").trim() || "variqo_site_attachment_v1";
     const attId = newAutoId("BA", now);
     const res = await deliverWhatsappDirect(
