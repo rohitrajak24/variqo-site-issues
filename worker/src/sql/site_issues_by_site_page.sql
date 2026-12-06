@@ -1,5 +1,5 @@
 -- Current (non-superseded) site issue rows for a single site_name and resolved flag (0 or 1).
-SELECT entry_id, issue_key, site_name, issue, timeline, responsibility, opened_on, criticality, impact, current_status, ceo_name, gm_planning, resolved, supersedes, entered_by, entered_utc, photo_key
+SELECT entry_id, issue_key, site_name, issue, timeline, responsibility, opened_on, criticality, impact, current_status, ceo_name, gm_planning, resolved, supersedes, entered_by, entered_utc, photo_key, client_hold, attachment_name, attachment_mime
 FROM site_issue_updates
 WHERE resolved = ?1
   AND site_name = ?2

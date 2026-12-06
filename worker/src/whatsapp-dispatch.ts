@@ -1,4 +1,4 @@
-// Pluggable instant WhatsApp dispatcher (`queue` | `bridge` | `meta` | `off`) + runner outbox ack.
+// Pluggable WhatsApp dispatcher (`queue` | `bridge` | `meta` | `off`), outbox ack, and direct brief/media sends.
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { istToday } from "./dates";
 import { HttpError } from "./http";
@@ -9,6 +9,7 @@ import whatsappOutboxByIdSql from "./sql/whatsapp_outbox_by_id.sql";
 import whatsappOutboxFailCountSql from "./sql/whatsapp_outbox_fail_count.sql";
 import whatsappOutboxInsertSql from "./sql/whatsapp_outbox_insert.sql";
 import whatsappOutboxPendingSql from "./sql/whatsapp_outbox_pending.sql";
+import { dispatchMetaTemplate, type MetaSendOutcome, type WhatsappMediaAttachment } from "./whatsapp-meta";
 import {
   findCrossCeoLeak,
   getWhatsappChannelByKey,
@@ -16,6 +17,7 @@ import {
   type WhatsappChannel,
 } from "./whatsapp-routes";
 
+export type { WhatsappMediaAttachment };
 export type WhatsappTransport = "off" | "queue" | "bridge" | "meta";
 export type WhatsappActionType = "issue_created" | "issue_updated" | "issue_resolved" | "test_ping";
 
@@ -57,14 +59,9 @@ interface OutboxContext {
   readonly actionType: WhatsappActionType;
   readonly messageText: string;
   readonly templateParams: readonly string[];
+  readonly templateName?: string;
+  readonly mediaAttachment?: WhatsappMediaAttachment;
   readonly createdAt: string;
-}
-
-interface SendResult {
-  readonly ok: boolean;
-  readonly retryable: boolean;
-  readonly providerMsgId: string;
-  readonly errorDetail: string;
 }
 
 const ACTION_LABELS: Readonly<Record<WhatsappActionType, string>> = {
@@ -86,7 +83,7 @@ export function normalizeTransport(raw?: string): WhatsappTransport {
   return "off";
 }
 
-function sanitizeParam(raw: string, maxLen = 200): string {
+export function sanitizeParam(raw: string, maxLen = 200): string {
   const clean = raw.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/\s{2,}/g, " ").trim();
   if (clean === "") {
     return "-";
@@ -125,9 +122,7 @@ export function formatInstantIssueAlert(
 }
 
 function collectRecipients(channel: WhatsappChannel): RecipientTarget[] {
-  if (channel.active !== 1) {
-    return [];
-  }
+  if (channel.active !== 1) return [];
   const out: RecipientTarget[] = [];
   if (channel.ceo_target !== "") {
     out.push({ name: channel.ceo_name, role: "ceo", target: channel.ceo_target });
@@ -143,18 +138,16 @@ function collectRecipients(channel: WhatsappChannel): RecipientTarget[] {
 async function sendViaBridge(
   env: WorkerEnv,
   item: OutboxContext,
-  recipient: RecipientTarget,
+  recipient: { readonly name: string; readonly target: string },
   fetcher: KeyFetcher,
-): Promise<SendResult> {
+): Promise<MetaSendOutcome> {
   const bridgeUrl = (env.WHATSAPP_BRIDGE_URL ?? "").trim().replace(/\/+$/, "");
   if (bridgeUrl === "") {
     return { ok: false, retryable: false, providerMsgId: "", errorDetail: "WHATSAPP_BRIDGE_URL is not configured" };
   }
   const headers: Record<string, string> = { "content-type": "application/json" };
   const token = (env.WHATSAPP_BRIDGE_TOKEN ?? "").trim();
-  if (token !== "") {
-    headers["authorization"] = `Bearer ${token}`;
-  }
+  if (token !== "") headers["authorization"] = `Bearer ${token}`;
   const res = await fetcher(`${bridgeUrl}/send`, {
     method: "POST",
     headers,
@@ -164,95 +157,40 @@ async function sendViaBridge(
       text: item.messageText,
       site_name: item.siteName,
       recipient_name: recipient.name,
+      ...(item.mediaAttachment === undefined ? {} : { filename: item.mediaAttachment.filename, mime_type: item.mediaAttachment.mimeType }),
     }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (res.ok) {
-    const id = typeof body["message_id"] === "string" ? body["message_id"] : "";
-    return { ok: true, retryable: false, providerMsgId: id, errorDetail: "" };
+    return { ok: true, retryable: false, providerMsgId: typeof body["message_id"] === "string" ? body["message_id"] : "", errorDetail: "" };
   }
   const detail = typeof body["error"] === "string" ? body["error"] : `bridge_http_${res.status}`;
   return { ok: false, retryable: res.status >= 500 || res.status === 429, providerMsgId: "", errorDetail: detail };
-}
-
-function metaConfig(env: WorkerEnv): {
-  readonly token: string;
-  readonly phoneId: string;
-  readonly version: string;
-  readonly templateName: string;
-  readonly templateLang: string;
-} | null {
-  const token = (env.META_WHATSAPP_ACCESS_TOKEN ?? "").trim();
-  const phoneId = (env.META_WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
-  if (token === "" || phoneId === "") {
-    return null;
-  }
-  return {
-    token,
-    phoneId,
-    version: (env.META_WHATSAPP_API_VERSION ?? "v21.0").trim() || "v21.0",
-    templateName: (env.META_WHATSAPP_TEMPLATE_NAME ?? "ceo_issue_alert_v1").trim() || "ceo_issue_alert_v1",
-    templateLang: (env.META_WHATSAPP_TEMPLATE_LANG ?? "en").trim() || "en",
-  };
-}
-
-function parseMetaSendResponse(status: number, ok: boolean, body: Record<string, unknown>): SendResult {
-  if (ok) {
-    const msgs = Array.isArray(body["messages"]) ? (body["messages"] as Array<Record<string, unknown>>) : [];
-    const wamid = typeof msgs[0]?.["id"] === "string" ? msgs[0]["id"] : "";
-    return { ok: true, retryable: false, providerMsgId: wamid, errorDetail: "" };
-  }
-  const rawErr = body["error"];
-  const errObj = typeof rawErr === "object" && rawErr !== null ? (rawErr as Record<string, unknown>) : {};
-  const detail = typeof errObj["message"] === "string" ? errObj["message"] : `meta_http_${status}`;
-  return { ok: false, retryable: status >= 500 || status === 429, providerMsgId: "", errorDetail: detail };
-}
-
-async function sendViaMeta(
-  env: WorkerEnv,
-  item: OutboxContext,
-  recipient: RecipientTarget,
-  fetcher: KeyFetcher,
-): Promise<SendResult> {
-  if (recipient.target.endsWith("@g.us")) {
-    return { ok: false, retryable: false, providerMsgId: "", errorDetail: "Meta Cloud API does not support @g.us group JIDs" };
-  }
-  const cfg = metaConfig(env);
-  if (cfg === null) {
-    return { ok: false, retryable: false, providerMsgId: "", errorDetail: "Meta Cloud API token or phone number ID missing" };
-  }
-  const res = await fetcher(`https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      to: recipient.target.replace(/^\+/, ""),
-      type: "template",
-      template: {
-        name: cfg.templateName,
-        language: { code: cfg.templateLang },
-        components: [{ type: "body", parameters: item.templateParams.map((text) => ({ type: "text", text })) }],
-      },
-    }),
-  });
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  return parseMetaSendResponse(res.status, res.ok, body);
 }
 
 async function sendWithRetry(
   transport: "bridge" | "meta",
   env: WorkerEnv,
   item: OutboxContext,
-  recipient: RecipientTarget,
+  recipient: { readonly name: string; readonly target: string },
   fetcher: KeyFetcher,
-): Promise<SendResult> {
-  const fn = transport === "bridge" ? sendViaBridge : sendViaMeta;
+): Promise<MetaSendOutcome> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const res = await fn(env, item, recipient, fetcher);
-      if (res.ok || !res.retryable) {
-        return res;
-      }
+      const res =
+        transport === "bridge"
+          ? await sendViaBridge(env, item, recipient, fetcher)
+          : await dispatchMetaTemplate(
+              env,
+              {
+                target: recipient.target,
+                templateParams: item.templateParams,
+                ...(item.templateName === undefined ? {} : { templateName: item.templateName }),
+                ...(item.mediaAttachment === undefined ? {} : { mediaAttachment: item.mediaAttachment }),
+              },
+              fetcher,
+            );
+      if (res.ok || !res.retryable) return res;
     } catch (err) {
       if (attempt === 1) {
         return { ok: false, retryable: false, providerMsgId: "", errorDetail: err instanceof Error ? err.message : String(err) };
@@ -272,7 +210,6 @@ async function recordDirectSend(
 ): Promise<DispatchItemResult> {
   const sent = await sendWithRetry(transport, env, item, recipient, fetcher);
   const status = sent.ok ? "sent" : "failed";
-  const auditAction = sent.ok ? "whatsapp_sent" : "whatsapp_failed";
   const auditDetail = JSON.stringify({
     recipient: recipient.name,
     role: recipient.role,
@@ -283,7 +220,7 @@ async function recordDirectSend(
   });
   await env.DB_ISSUES.batch([
     env.DB_ISSUES.prepare(whatsappEventInsertSql).bind(item.outboxId, status, transport, sent.providerMsgId, sent.errorDetail, nowIso),
-    env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowIso, "whatsapp-dispatcher", auditAction, `${item.siteName}/${item.outboxId}`, auditDetail),
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowIso, "whatsapp-dispatcher", sent.ok ? "whatsapp_sent" : "whatsapp_failed", `${item.siteName}/${item.outboxId}`, auditDetail),
   ]);
   return {
     outbox_id: item.outboxId,
@@ -325,39 +262,16 @@ async function deliverRecipient(
     const detail = `Blocked potential cross-CEO mention of '${leakSite}'`;
     await env.DB_ISSUES.batch([
       env.DB_ISSUES.prepare(whatsappEventInsertSql).bind(item.outboxId, "blocked_leak", transport, "", detail, item.createdAt),
-      env.DB_ISSUES.prepare(auditLogInsertSql).bind(
-        item.createdAt,
-        "whatsapp-guard",
-        "whatsapp_blocked_leak",
-        `${item.siteName}/${item.outboxId}`,
-        JSON.stringify({ recipient: recipient.name, target: recipient.target, detail }),
-      ),
+      env.DB_ISSUES.prepare(auditLogInsertSql).bind(item.createdAt, "whatsapp-guard", "whatsapp_blocked_leak", `${item.siteName}/${item.outboxId}`, JSON.stringify({ recipient: recipient.name, target: recipient.target, detail })),
     ]);
-    return {
-      outbox_id: item.outboxId,
-      recipient_name: recipient.name,
-      recipient_role: recipient.role,
-      target: recipient.target,
-      status: "blocked_leak",
-      provider_msg_id: "",
-      error_detail: detail,
-    };
+    return { outbox_id: item.outboxId, recipient_name: recipient.name, recipient_role: recipient.role, target: recipient.target, status: "blocked_leak", provider_msg_id: "", error_detail: detail };
   }
 
   if (transport === "off" || transport === "queue") {
     const detail = transport === "off" ? "transport_off" : "";
     await env.DB_ISSUES.prepare(whatsappEventInsertSql).bind(item.outboxId, "queued", transport, "", detail, item.createdAt).run();
-    return {
-      outbox_id: item.outboxId,
-      recipient_name: recipient.name,
-      recipient_role: recipient.role,
-      target: recipient.target,
-      status: "queued",
-      provider_msg_id: "",
-      error_detail: detail,
-    };
+    return { outbox_id: item.outboxId, recipient_name: recipient.name, recipient_role: recipient.role, target: recipient.target, status: "queued", provider_msg_id: "", error_detail: detail };
   }
-
   return recordDirectSend(env, transport, item, recipient, fetcher, new Date().toISOString());
 }
 
@@ -376,9 +290,7 @@ async function deliverToChannel(
   fetcher: KeyFetcher,
 ): Promise<DispatchItemResult[]> {
   const recipients = collectRecipients(channel);
-  if (recipients.length === 0) {
-    return [];
-  }
+  if (recipients.length === 0) return [];
   const transport = normalizeTransport(env.WHATSAPP_TRANSPORT);
   const formatted = formatInstantIssueAlert(entry, actionType, istToday(now));
   const createdAt = now.toISOString();
@@ -399,25 +311,6 @@ async function deliverToChannel(
   return out;
 }
 
-export async function dispatchIssueSaved(
-  env: WorkerEnv,
-  entry: SiteIssueRow,
-  actionType: WhatsappActionType,
-  now: Date,
-  fetcher: KeyFetcher,
-): Promise<DispatchItemResult[]> {
-  try {
-    const ctx = await resolveSiteRouteContext(env.DB_ISSUES, entry.site_name);
-    if (ctx.channel === null || ctx.channel.active !== 1) {
-      return [];
-    }
-    return await deliverToChannel(env, ctx.channel, ctx.otherCeoSites, entry, actionType, now, fetcher);
-  } catch (err) {
-    console.error(JSON.stringify({ level: "error", component: "whatsapp_dispatch", site: entry.site_name, message: err instanceof Error ? err.message : String(err) }));
-    return [];
-  }
-}
-
 export async function dispatchTestPing(
   env: WorkerEnv,
   actor: TeamMember,
@@ -425,9 +318,7 @@ export async function dispatchTestPing(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly status: "dispatched"; readonly transport: WhatsappTransport; readonly channel_key: string; readonly results: DispatchItemResult[] }> {
-  if (actor.role !== "admin") {
-    throw new HttpError(403, "forbidden", "admin role required");
-  }
+  if (actor.role !== "admin") throw new HttpError(403, "forbidden", "admin role required");
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);
@@ -438,13 +329,9 @@ export async function dispatchTestPing(
     typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && typeof (parsed as Record<string, unknown>)["channel_key"] === "string"
       ? String((parsed as Record<string, unknown>)["channel_key"]).trim()
       : "";
-  if (channelKey === "") {
-    throw new HttpError(400, "bad_entry", "channel_key is required");
-  }
+  if (channelKey === "") throw new HttpError(400, "bad_entry", "channel_key is required");
   const channel = await getWhatsappChannelByKey(env.DB_ISSUES, channelKey);
-  if (channel === null) {
-    throw new HttpError(404, "not_found", `Unknown WhatsApp channel '${channelKey}'`);
-  }
+  if (channel === null) throw new HttpError(404, "not_found", `Unknown WhatsApp channel '${channelKey}'`);
   const siteName = channel.allowed_sites[0] ?? "TEST-SITE";
   const ctx = await resolveSiteRouteContext(env.DB_ISSUES, siteName);
   const today = istToday(now);
@@ -466,6 +353,9 @@ export async function dispatchTestPing(
     entered_by: actor.email,
     entered_utc: now.toISOString(),
     photo_key: "",
+    client_hold: 0,
+    attachment_name: "",
+    attachment_mime: "",
     aging_days: 0,
   };
   const results = await deliverToChannel(env, channel, ctx.otherCeoSites, synthetic, "test_ping", now, fetcher);
@@ -483,9 +373,7 @@ export async function listPendingOutbox(
 
 function optStr(obj: Record<string, unknown>, key: string, maxLen: number, fallback = ""): string {
   const val = obj[key];
-  if (typeof val !== "string") {
-    return fallback;
-  }
+  if (typeof val !== "string") return fallback;
   const clean = val.trim();
   return clean === "" ? fallback : clean.slice(0, maxLen);
 }
@@ -532,13 +420,10 @@ export async function ackOutboxDelivery(
     db.prepare(whatsappOutboxFailCountSql).bind(ack.outboxId),
   ]);
   const outbox = (item?.results?.[0] ?? null) as { outbox_id: string; site_name: string; recipient_name: string; target: string } | null;
-  if (outbox === null) {
-    throw new HttpError(404, "not_found", `Unknown outbox_id '${ack.outboxId}'`);
-  }
+  if (outbox === null) throw new HttpError(404, "not_found", `Unknown outbox_id '${ack.outboxId}'`);
   const priorFails = Number(((countRow?.results?.[0] ?? {}) as { fail_count?: number }).fail_count ?? 0);
   const finalStatus = ack.ackStatus === "failed" && priorFails + 1 >= MAX_FAILED_ATTEMPTS ? "dead_letter" : ack.ackStatus;
   const nowUtc = now.toISOString();
-  const auditAction = ack.ackStatus === "sent" ? "whatsapp_sent" : "whatsapp_failed";
   const auditDetail = JSON.stringify({
     recipient: outbox.recipient_name,
     target: outbox.target,
@@ -549,7 +434,7 @@ export async function ackOutboxDelivery(
   });
   await db.batch([
     db.prepare(whatsappEventInsertSql).bind(ack.outboxId, finalStatus, ack.transport, ack.providerMsgId, ack.errorDetail, nowUtc),
-    db.prepare(auditLogInsertSql).bind(nowUtc, `runner:${ack.transport}`, auditAction, `${outbox.site_name}/${ack.outboxId}`, auditDetail),
+    db.prepare(auditLogInsertSql).bind(nowUtc, `runner:${ack.transport}`, ack.ackStatus === "sent" ? "whatsapp_sent" : "whatsapp_failed", `${outbox.site_name}/${ack.outboxId}`, auditDetail),
   ]);
   return { status: "recorded", outbox_id: ack.outboxId, event_status: finalStatus };
 }
@@ -559,10 +444,12 @@ export interface DirectWhatsappBriefInput {
   readonly siteName: string;
   readonly channelKey: string;
   readonly recipientName: string;
-  readonly recipientRole: "ceo" | "cc";
+  readonly recipientRole: "ceo" | "cc" | "internal";
   readonly target: string;
   readonly messageText: string;
   readonly templateParams: readonly string[];
+  readonly templateName?: string;
+  readonly mediaAttachment?: WhatsappMediaAttachment;
   readonly otherCeoSites: readonly string[];
 }
 
@@ -604,9 +491,11 @@ export async function deliverWhatsappDirect(
       actionType: "issue_updated",
       messageText: input.messageText,
       templateParams: input.templateParams,
+      ...(input.templateName === undefined ? {} : { templateName: input.templateName }),
+      ...(input.mediaAttachment === undefined ? {} : { mediaAttachment: input.mediaAttachment }),
       createdAt: now.toISOString(),
     },
-    { name: input.recipientName, role: input.recipientRole, target: input.target },
+    { name: input.recipientName, target: input.target },
     fetcher,
   );
   return {

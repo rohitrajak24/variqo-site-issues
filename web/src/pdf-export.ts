@@ -157,7 +157,8 @@ function measureRowLayout(row: SiteIssueRow, showCeoCol: boolean): {
 } {
   const siteLines = wrapText(row.site_name, 14);
   const issueBase = row.impact !== "" ? `${row.issue} (Impact: ${row.impact})` : row.issue;
-  const issueText = row.photo_key ? `${issueBase} [Photo]` : issueBase;
+  const attLabel = row.photo_key ? (row.attachment_name ? `[File: ${row.attachment_name}]` : "[Attachment]") : "";
+  const issueText = attLabel ? `${issueBase} ${attLabel}` : issueBase;
   const issueLines = wrapText(issueText, 40);
   const respLines = wrapText(row.responsibility || "-", 17);
   const statusStr = row.resolved === 1 ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending update";

@@ -1,6 +1,6 @@
-// Mobile-friendly Microsoft SSO Sign-In screen & Admin Team Access + Site Assignment card.
+// Mobile-friendly Microsoft SSO Sign-In screen & Admin Team Access + WhatsApp Phone Directory.
 import type { AuditLogEntry, AuthConfig, MemberInfo, MemberInput, MemberRole } from "./client";
-import { el, sel } from "./dom";
+import { btn, el, sel } from "./dom";
 import { entryTable, errorText, field, hideMessage, messageLine, noData, setValue, showMessage, valueOf } from "./forms-common";
 
 const AUTH_ERRORS: Readonly<Record<string, string>> = {
@@ -45,7 +45,7 @@ export function loginCard(
   const children: HTMLElement[] = [
     el("div", { class: "login-brand" }, [brand, el("h1", {}, ["Variqo Site Escalation Tracker"])]),
     el("p", { class: "state" }, [
-      "Internal portal for Site Team & Head Office input (CEOs receive automated WhatsApp briefings).",
+      "Internal portal for Site Team & Head Office input (CEOs receive automated 11:11 AM WhatsApp briefings).",
     ]),
   ];
   if (authError !== null && authError !== "") {
@@ -83,10 +83,11 @@ export function adminMembersCard(
     ["admin", "Admin"],
   ]);
   const form = el("form", { class: "entry-form", "data-form": "admin-members" }, [
-    el("h3", {}, ["Team Access & Assigned Sites"]),
+    el("h3", {}, ["Team Access, WhatsApp Numbers & Assigned Sites"]),
     field("Work Email", el("input", { name: "email", type: "email", required: "", autocomplete: "off" })),
     field("Full Name", el("input", { name: "name", type: "text", required: "", autocomplete: "off" })),
     field("Role", roleSel),
+    field("WhatsApp Phone (+91... for nudges & urgent alerts)", el("input", { name: "whatsapp_phone", type: "tel", placeholder: "+9198...", autocomplete: "off" })),
     field("Assigned Sites (comma-separated, e.g. LBG, SLB)", el("input", { name: "allowed_sites", type: "text", placeholder: "LBG, SLB", autocomplete: "off" })),
     msg,
     save,
@@ -97,16 +98,18 @@ export function adminMembersCard(
     const email = valueOf(form, "email");
     const name = valueOf(form, "name");
     const role = (valueOf(form, "role") || "editor") as MemberRole;
+    const whatsapp_phone = valueOf(form, "whatsapp_phone");
     const allowed_sites = parseSitesCsv(valueOf(form, "allowed_sites"));
     if (email === "" || name === "") {
       showMessage(msg, "Email and name are required.");
       return;
     }
     save.disabled = true;
-    onSaveMember({ email, name, role, active: 1, allowed_sites }).then(
+    onSaveMember({ email, name, role, active: 1, whatsapp_phone, allowed_sites }).then(
       () => {
         setValue(form, "email", "");
         setValue(form, "name", "");
+        setValue(form, "whatsapp_phone", "");
         setValue(form, "allowed_sites", "");
       },
       (err: unknown) => {
@@ -117,12 +120,27 @@ export function adminMembersCard(
   });
   const rows = members.map((m) => {
     const sitesText = m.role === "admin" ? "All sites (Admin)" : (m.allowedSites ?? []).join(", ") || "None";
-    return el("tr", {}, [el("td", {}, [m.email]), el("td", {}, [m.name]), el("td", {}, [m.role]), el("td", {}, [sitesText])]);
+    const editBtn = btn("btn", ["Edit"], () => {
+      setValue(form, "email", m.email);
+      setValue(form, "name", m.name);
+      setValue(form, "role", m.role);
+      setValue(form, "whatsapp_phone", m.whatsapp_phone ?? "");
+      setValue(form, "allowed_sites", (m.allowedSites ?? []).join(", "));
+      form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    });
+    return el("tr", {}, [
+      el("td", {}, [m.email]),
+      el("td", {}, [m.name]),
+      el("td", {}, [m.role]),
+      el("td", {}, [m.whatsapp_phone || "-"]),
+      el("td", {}, [sitesText]),
+      el("td", { class: "issue-actions" }, [editBtn]),
+    ]);
   });
   const table = entryTable(
     "Authorized team members",
-    "Site team members can only view and edit their assigned site(s)",
-    ["Email", "Name", "Role", "Assigned Sites"],
+    "Site team members receive 09:30 AM nudges; Admins receive 09:30 AM compliance, 10:00 AM preview, and urgent client reply alerts",
+    ["Email", "Name", "Role", "WhatsApp", "Assigned Sites", "Edit"],
     rows,
   );
   return el("section", { class: "card form-card", "data-card": "admin-members" }, [table, form]);
@@ -132,19 +150,20 @@ const AUDIT_LABELS: Readonly<Record<string, string>> = {
   issue_created: "Created issue",
   issue_updated: "Updated issue",
   issue_resolved: "Resolved issue",
+  issue_held: "Held from 11:11 AM",
+  issue_released: "Included in 11:11 AM",
   site_issue_saved: "Saved issue",
   member_saved: "Updated access",
   whatsapp_route_saved: "Updated WA route",
   whatsapp_sent: "WA alert sent",
   whatsapp_failed: "WA alert failed",
   whatsapp_blocked_leak: "Blocked WA leak",
+  client_message_received: "Client WA reply",
 };
 
 function formatIstTime(iso: string): string {
   const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) {
-    return iso;
-  }
+  if (Number.isNaN(dt.getTime())) return iso;
   try {
     return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(dt);
   } catch {
@@ -154,12 +173,9 @@ function formatIstTime(iso: string): string {
 
 function summarizeIssueAudit(obj: Record<string, unknown>): string {
   const parts: string[] = [];
-  if (typeof obj["issue"] === "string" && obj["issue"] !== "") {
-    parts.push(obj["issue"]);
-  }
-  if (typeof obj["current_status"] === "string" && obj["current_status"] !== "") {
-    parts.push(`Status: ${obj["current_status"]}`);
-  }
+  if (typeof obj["issue"] === "string" && obj["issue"] !== "") parts.push(obj["issue"]);
+  if (typeof obj["current_status"] === "string" && obj["current_status"] !== "") parts.push(`Status: ${obj["current_status"]}`);
+  if (typeof obj["text"] === "string" && obj["text"] !== "") parts.push(obj["text"]);
   if (typeof obj["role"] === "string") {
     const sites = Array.isArray(obj["allowed_sites"]) ? obj["allowed_sites"].join(", ") : "";
     parts.push(`Role: ${obj["role"]}${sites ? ` (${sites})` : ""}`);
@@ -168,16 +184,11 @@ function summarizeIssueAudit(obj: Record<string, unknown>): string {
 }
 
 function formatAuditDetail(raw: string): string {
-  if (raw === "") {
-    return "-";
-  }
+  if (raw === "") return "-";
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return raw;
-    }
-    const summary = summarizeIssueAudit(parsed as Record<string, unknown>);
-    return summary || raw;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return raw;
+    return summarizeIssueAudit(parsed as Record<string, unknown>) || raw;
   } catch {
     return raw;
   }
@@ -201,7 +212,7 @@ export function auditLogCard(logs: readonly AuditLogEntry[]): HTMLElement {
   );
   const table = entryTable(
     "Employee Activity & Edit Log",
-    "Append-only history of every employee edit, new issue, resolution, and access update",
+    "Append-only history of every employee edit, hold toggle, resolution, client reply, and access update",
     ["When (IST)", "Employee", "Action", "Target", "Details"],
     rows,
   );

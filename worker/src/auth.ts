@@ -11,6 +11,7 @@ export interface TeamMember {
   readonly name: string;
   readonly role: MemberRole;
   readonly allowedSites: readonly string[];
+  readonly whatsappPhone?: string;
 }
 
 export type KeyFetcher = (url: string, init?: RequestInit) => Promise<Response>;
@@ -34,6 +35,12 @@ export interface WorkerRuntimeSecrets {
   readonly META_WHATSAPP_API_VERSION?: string;
   readonly META_WHATSAPP_TEMPLATE_NAME?: string;
   readonly META_WHATSAPP_TEMPLATE_LANG?: string;
+  readonly META_WHATSAPP_BRIEF_TEMPLATE_NAME?: string;
+  readonly META_WHATSAPP_NUDGE_TEMPLATE_NAME?: string;
+  readonly META_WHATSAPP_URGENT_TEMPLATE_NAME?: string;
+  readonly META_WHATSAPP_ATTACHMENT_TEMPLATE_NAME?: string;
+  readonly META_APP_SECRET?: string;
+  readonly META_WHATSAPP_VERIFY_TOKEN?: string;
   readonly MEDIA_BUCKET?: R2Bucket;
   readonly PUBLIC_BASE_URL?: string;
   readonly PUBLIC_API_BASE_URL?: string;
@@ -46,6 +53,7 @@ export interface WorkerRuntimeSecrets {
   readonly GM_PLANNING_TARGET?: string;
   readonly GM_PLANNING_EMAIL?: string;
   readonly LEADERSHIP_EMAILS?: string;
+  readonly LEADERSHIP_WHATSAPP_TARGETS?: string;
 }
 
 export type WorkerEnv = Omit<
@@ -58,6 +66,10 @@ export type WorkerEnv = Omit<
   | "META_WHATSAPP_API_VERSION"
   | "META_WHATSAPP_TEMPLATE_NAME"
   | "META_WHATSAPP_TEMPLATE_LANG"
+  | "META_WHATSAPP_BRIEF_TEMPLATE_NAME"
+  | "META_WHATSAPP_NUDGE_TEMPLATE_NAME"
+  | "META_WHATSAPP_URGENT_TEMPLATE_NAME"
+  | "META_WHATSAPP_ATTACHMENT_TEMPLATE_NAME"
   | "MEDIA_BUCKET"
   | "PUBLIC_BASE_URL"
   | "PUBLIC_API_BASE_URL"
@@ -67,6 +79,7 @@ export type WorkerEnv = Omit<
   | "GM_PLANNING_TARGET"
   | "GM_PLANNING_EMAIL"
   | "LEADERSHIP_EMAILS"
+  | "LEADERSHIP_WHATSAPP_TARGETS"
 > &
   WorkerRuntimeSecrets;
 
@@ -368,12 +381,12 @@ export async function loadMemberWithSites(db: D1Database, email: string): Promis
     db.prepare(memberByEmailSql).bind(normalized),
     db.prepare(memberSitesByEmailSql).bind(normalized),
   ]);
-  const member = (row?.results?.[0] ?? null) as { email: string; name: string; role: MemberRole; active: number } | null;
+  const member = (row?.results?.[0] ?? null) as { email: string; name: string; role: MemberRole; active: number; whatsapp_phone?: string } | null;
   if (member === null || member.active !== 1) {
     return null;
   }
   const allowedSites = ((sitesRes?.results ?? []) as Array<{ site_name: string }>).map((s) => s.site_name);
-  return { email: member.email, name: member.name, role: member.role, allowedSites };
+  return { email: member.email, name: member.name, role: member.role, allowedSites, whatsappPhone: member.whatsapp_phone ?? "" };
 }
 
 function parsePasscodePayload(rawBody: string): { readonly email: string; readonly passcode: string } {

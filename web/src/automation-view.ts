@@ -1,7 +1,8 @@
-// Executive Site Compliance Strip + 10:30 AM Daily Automation Command Center (Partner / ED / Projects visibility).
+// Executive Site Compliance Strip, 11:11 AM Daily Automation Console, and Urgent Client Replies.
 import type {
   AutomationJobType,
   AutomationState,
+  ClientWhatsappMessage,
   SiteComplianceSummary,
 } from "./client";
 import { btn, el } from "./dom";
@@ -32,33 +33,36 @@ export function siteComplianceStrip(
   onPickSite: (siteName: string) => void,
 ): HTMLElement {
   const chips = compliance.sites.map((s) => {
-    const cls = s.updated_today
+    const incomplete = s.incomplete_count ?? 0;
+    const held = s.held_count ?? 0;
+    const cls = s.updated_today && incomplete === 0
       ? "comp-chip is-green"
-      : s.stale_count > 0 || s.aged_14_count > 0
+      : s.stale_count > 0 || s.aged_14_count > 0 || incomplete > 0
         ? "comp-chip is-red"
-        : s.open_count > 0
-          ? "comp-chip is-amber"
-          : "comp-chip is-green";
-    const statusTxt = s.updated_today ? "Updated" : s.open_count > 0 ? "Pending" : "Clear";
+        : "comp-chip is-amber";
+    const statusTxt = s.updated_today ? (incomplete > 0 ? `${incomplete} incomplete` : "Updated") : "Pending today";
+    const heldTag = held > 0 ? ` · ${held} held` : "";
     return btn(
       cls,
       [
         el("span", { class: "comp-site" }, [s.site_name]),
-        el("span", { class: "comp-meta" }, [`${statusTxt} · ${s.open_count} open${s.high_count > 0 ? ` · ${s.high_count}H` : ""}`]),
+        el("span", { class: "comp-meta" }, [`${statusTxt} · ${s.open_count} open${s.high_count > 0 ? ` · ${s.high_count}H` : ""}${heldTag}`]),
       ],
       () => onPickSite(s.site_name),
       { "data-compliance-site": s.site_name },
     );
   });
 
+  const heldTotal = compliance.total_held ?? 0;
+  const incTotal = compliance.total_incomplete ?? 0;
   return el("section", { class: "card compliance-strip", "data-card": "site-compliance" }, [
     el("div", { class: "compliance-head" }, [
       el("div", { class: "compliance-title-wrap" }, [
-        el("h3", {}, ["Leadership Live Visibility (Zero Holds)"]),
-        el("span", { class: "schedule-pill" }, ["10:30 AM IST Auto-Delivery to CEOs & GM"]),
+        el("h3", {}, ["Leadership Live Visibility (Partner / ED / Projects)"]),
+        el("span", { class: "schedule-pill" }, ["09:30 Nudge · 10:00 Review · 11:11 AM Client Send"]),
       ]),
       el("span", { class: "compliance-counts" }, [
-        `${compliance.updated_today_count}/${compliance.total_sites} sites updated today · ${compliance.total_stale} stale (>=3d)`,
+        `${compliance.updated_today_count}/${compliance.total_sites} updated · ${incTotal} incomplete · ${heldTotal} held · ${compliance.total_stale} stale`,
       ]),
     ]),
     el("div", { class: "compliance-chips" }, chips.length > 0 ? chips : [noData("No sites tracked yet.")]),
@@ -75,14 +79,40 @@ function resolveDownloadHref(rawUrl: string): string {
   }
 }
 
-function buildScheduleGrid(
-  state: AutomationState,
-  onRun: (job: AutomationJobType, button: HTMLButtonElement) => void,
-): HTMLElement {
+export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): HTMLElement {
+  if (messages.length === 0) {
+    return el("section", { class: "card form-card", "data-card": "client-messages" }, [
+      el("h3", {}, ["Urgent Client Messages (CEO / GM Replies)"]),
+      noData("No incoming client WhatsApp replies received yet."),
+    ]);
+  }
+  const rows = messages.map((m) => {
+    const roleTag = m.sender_role === "ceo" ? `CEO (${m.sites_csv})` : m.sender_role === "gm" ? "GM Planning" : "Client";
+    const href = resolveDownloadHref(m.media_url ?? "");
+    const mediaCell = href !== "" ? el("a", { class: "photo-link-badge", href, target: "_blank", rel: "noopener" }, [m.media_name || "View File"]) : el("span", {}, ["-"]);
+    return el("tr", {}, [
+      el("td", { class: "num-cell" }, [fmtIst(m.received_at)]),
+      el("td", {}, [`${m.sender_name || m.sender_phone} · ${roleTag}`]),
+      el("td", {}, [m.message_text]),
+      el("td", {}, [mediaCell]),
+      el("td", {}, [`WA: ${m.forwarded_wa_status || "-"} | Email: ${m.forwarded_email_status || "-"}`]),
+    ]);
+  });
+  return el("section", { class: "card form-card urgent-client-card", "data-card": "client-messages" }, [
+    entryTable(
+      "Urgent Client Messages",
+      "Incoming CEO & GM WhatsApp messages auto-escalated to Partner, ED, Projects & Rohit",
+      ["Received (IST)", "From", "Message", "Attachment", "Urgent Forward Status"],
+      rows,
+    ),
+  ]);
+}
+
+function buildScheduleGrid(state: AutomationState, onRun: (job: AutomationJobType, button: HTMLButtonElement) => void): HTMLElement {
   const jobs: ReadonlyArray<{ readonly job: AutomationJobType; readonly title: string; readonly time: string; readonly desc: string }> = [
-    { job: "site_nudge", title: "1. Site-Team Nudge", time: state.schedule.site_nudge_ist, desc: "Reminds sites with un-updated or >=3d stale open issues." },
-    { job: "leadership_digest", title: "2. Leadership Visibility", time: state.schedule.leadership_digest_ist, desc: "Morning roll-up for Partner, ED, Projects & Rohit." },
-    { job: "daily_client_brief", title: "3. Client CEO & GM PDF Brief", time: state.schedule.daily_client_brief_ist, desc: "Builds isolated CEO PDFs + All-Sites GM PDF and dispatches." },
+    { job: "site_nudge", title: "1. Site & Leadership Nudge", time: state.schedule.site_nudge_ist, desc: "WhatsApp + Email alert to both Site Team & Leadership when a site hasn't updated or has incomplete entries." },
+    { job: "leadership_digest", title: "2. Leadership Pre-Send Review", time: state.schedule.leadership_digest_ist, desc: "Sends Partner, ED, Projects & Rohit the 10:00 AM preview PDF + summary before 11:11 AM delivery." },
+    { job: "daily_client_brief", title: "3. Client CEO & GM Brief", time: state.schedule.daily_client_brief_ist, desc: "Auto-sends isolated CEO & All-Sites GM Variqo PDF + attachments + formatted WhatsApp brief at 11:11 AM IST." },
   ];
   return el(
     "div",
@@ -115,19 +145,15 @@ function buildDispatchesTable(state: AutomationState): HTMLElement {
       el("td", {}, [d.error_detail || d.provider_msg_id || "-"]),
     ]);
   });
-  return entryTable("10:30 AM Brief Dispatches & PDF Archive", "Every CEO brief is isolated to that CEO's sites and archived in R2", ["When (IST)", "Scope", "Recipient", "Issues", "Status", "PDF", "Receipt / Note"], rows);
+  return entryTable("11:11 AM Brief Dispatches & PDF Archive", "Every CEO brief is isolated to that CEO's sites and archived in R2", ["When (IST)", "Scope", "Recipient", "Issues", "Status", "PDF", "Receipt / Note"], rows);
 }
 
 export function automationAdminCard(
   state: AutomationState,
-  actions: {
-    readonly runJob: (job: AutomationJobType) => Promise<void>;
-    readonly reload: () => Promise<void>;
-  },
+  actions: { readonly runJob: (job: AutomationJobType) => Promise<void>; readonly reload: () => Promise<void> },
 ): HTMLElement {
   const msg = messageLine();
   const statusLine = el("p", { class: "state", hidden: "" });
-
   const handleRun = (job: AutomationJobType, button: HTMLButtonElement): void => {
     hideMessage(msg);
     button.disabled = true;
@@ -145,10 +171,9 @@ export function automationAdminCard(
         showMessage(msg, errorText(err));
       });
   };
-
   return el("section", { class: "card form-card", "data-card": "admin-automation" }, [
     el("div", { class: "form-toolbar" }, [
-      el("h3", {}, ["10:30 AM Daily Automation & Dispatch Console"]),
+      el("h3", {}, ["11:11 AM Daily Automation & Dispatch Console"]),
       el("div", { class: "auto-transports" }, [
         el("span", { class: "role-badge", "data-auto-wa": state.whatsapp_transport }, [`WhatsApp: ${state.whatsapp_transport}`]),
         el("span", { class: "role-badge", "data-auto-email": state.email_transport }, [`Email: ${state.email_transport}`]),

@@ -10,6 +10,7 @@ import membersByActiveSql from "./sql/members_by_active.sql";
 import memberUpsertSql from "./sql/member_upsert.sql";
 
 const VALID_ROLES = new Set<string>(["admin", "editor", "viewer"]);
+const E164_PHONE_RE = /^\+[1-9]\d{7,14}$/;
 const MEMBERS_LIMIT = 200;
 const AUDIT_LIMIT = 200;
 
@@ -27,6 +28,7 @@ export interface MemberRow {
   readonly name: string;
   readonly role: MemberRole;
   readonly active: number;
+  readonly whatsapp_phone: string;
   readonly allowed_sites: readonly string[];
 }
 
@@ -62,18 +64,38 @@ function parseSites(raw: unknown): readonly string[] {
   return out;
 }
 
-export async function listActiveMembers(db: D1Database, actor: TeamMember): Promise<{ readonly rows: MemberRow[] }> {
-  assertAdmin(actor);
+function parseOptionalPhone(raw: unknown): string {
+  if (raw === undefined || raw === null || raw === "") {
+    return "";
+  }
+  if (typeof raw !== "string") {
+    throw new HttpError(400, "bad_entry", "whatsapp_phone must be a string");
+  }
+  const clean = raw.trim().replaceAll(/[\s()-]+/g, "");
+  if (clean === "") {
+    return "";
+  }
+  if (!E164_PHONE_RE.test(clean)) {
+    throw new HttpError(400, "bad_entry", "whatsapp_phone must be in E.164 format (e.g. +9198...)");
+  }
+  return clean;
+}
+
+export async function listActiveMemberContacts(db: D1Database): Promise<MemberRow[]> {
   const res = await db.prepare(membersByActiveSql).bind(1, MEMBERS_LIMIT).all<Omit<MemberRow, "allowed_sites">>();
   if (res.results.length === 0) {
-    return { rows: [] };
+    return [];
   }
   const siteQueries = await db.batch(res.results.map((m) => db.prepare(memberSitesByEmailSql).bind(m.email)));
-  const rows: MemberRow[] = res.results.map((m, idx) => {
+  return res.results.map((m, idx) => {
     const sites = ((siteQueries[idx]?.results ?? []) as Array<{ site_name: string }>).map((s) => s.site_name);
-    return { ...m, allowed_sites: sites };
+    return { ...m, whatsapp_phone: m.whatsapp_phone ?? "", allowed_sites: sites };
   });
-  return { rows };
+}
+
+export async function listActiveMembers(db: D1Database, actor: TeamMember): Promise<{ readonly rows: MemberRow[] }> {
+  assertAdmin(actor);
+  return { rows: await listActiveMemberContacts(db) };
 }
 
 export async function saveMember(
@@ -109,19 +131,20 @@ export async function saveMember(
   const email = rawEmail.trim().toLowerCase();
   const name = rawName.trim();
   const role = rawRole as MemberRole;
+  const whatsappPhone = parseOptionalPhone(body["whatsapp_phone"]);
   const allowedSites = parseSites(body["allowed_sites"]);
   const nowUtc = now.toISOString();
 
   const stmts = [
-    db.prepare(memberUpsertSql).bind(email, name, role, active, nowUtc),
+    db.prepare(memberUpsertSql).bind(email, name, role, active, whatsappPhone, nowUtc),
     db.prepare(memberSitesDeleteByEmailSql).bind(email),
     ...allowedSites.map((s) => db.prepare(memberSiteInsertSql).bind(email, s, nowUtc)),
     db
       .prepare(auditLogInsertSql)
-      .bind(nowUtc, actor.email, "member_saved", email, JSON.stringify({ role, active, allowed_sites: allowedSites })),
+      .bind(nowUtc, actor.email, "member_saved", email, JSON.stringify({ role, active, whatsapp_phone: whatsappPhone, allowed_sites: allowedSites })),
   ];
   await db.batch(stmts);
-  return { status: "saved", member: { email, name, role, active, allowed_sites: allowedSites } };
+  return { status: "saved", member: { email, name, role, active, whatsapp_phone: whatsappPhone, allowed_sites: allowedSites } };
 }
 
 export async function listAuditLogs(db: D1Database, actor: TeamMember): Promise<{ readonly rows: AuditLogRow[] }> {

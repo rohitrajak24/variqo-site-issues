@@ -1064,3 +1064,117 @@ th {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.form-field textarea.auto-textarea {
+  min-height: 62px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  background: #fff;
+  color: var(--text);
+  width: 100%;
+  resize: vertical;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.form-field textarea.auto-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 95, 4, 0.16);
+}
+
+@media (max-width: 767px) {
+  .form-field textarea.auto-textarea {
+    font-size: 16px;
+  }
+}
+
+.ceo-queue-strip {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin-bottom: 14px;
+}
+
+.ceo-queue-head {
+  font-size: 0.82rem;
+  color: #334155;
+  margin-bottom: 8px;
+}
+
+.ceo-queue-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.queue-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.queue-chip.is-active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #fff;
+}
+
+.queue-name {
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.queue-meta {
+  font-size: 0.72rem;
+  opacity: 0.85;
+}
+
+.issue-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.badge-held {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
+}
+
+.badge-queued {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.btn-hold {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.btn-release {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.urgent-client-card {
+  border-color: var(--danger-border);
+  background: linear-gradient(180deg, #fff5f5 0%, #ffffff 42%);
+}

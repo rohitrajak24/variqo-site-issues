@@ -652,7 +652,7 @@ describe("standalone variqo-site-issues worker", () => {
       ).status,
     ).toBe(409);
 
-    // 1) Queue mode: Web save enqueues outbox -> runner polls & acks (gm_planning defaults to Mr. Rakesh More)
+    // 1) Saving an issue does NOT fire an instant WhatsApp alert; gm_planning defaults to Mr. Rakesh More
     const queueEnv: WorkerEnv = { ...TEST_ENV, WHATSAPP_TRANSPORT: "queue" };
     const queuedSave = await apiCall("POST", "/api/v2/forms/site_issues", {
       email: "lead.alpha@example.com",
@@ -661,6 +661,20 @@ describe("standalone variqo-site-issues worker", () => {
     });
     expect(queuedSave.status).toBe(200);
     expect((queuedSave.body["entry"] as Record<string, unknown>)["gm_planning"]).toBe("Mr. Rakesh More");
+
+    const outboxAfterSave = await apiCall("GET", "/api/v2/runner/outbox", {
+      runnerToken: "test-runner-token-not-a-secret",
+      runnerClientId: "test-runner-client.access",
+    });
+    expect((outboxAfterSave.body["items"] as unknown[]).length).toBe(0);
+
+    // Admin Test Ping still dispatches through queue -> runner outbox & ack
+    const testPingQueue = await apiCall("POST", "/api/v2/admin/whatsapp/test", {
+      email: "admin@example.com",
+      envOverride: queueEnv,
+      body: { channel_key: "ceo_alpha" },
+    });
+    expect(testPingQueue.status).toBe(200);
 
     const outboxRes = await apiCall("GET", "/api/v2/runner/outbox", {
       runnerToken: "test-runner-token-not-a-secret",
@@ -687,7 +701,7 @@ describe("standalone variqo-site-issues worker", () => {
     });
     expect((outboxAfterAck.body["items"] as unknown[]).length).toBe(0);
 
-    // 2) Bridge mode + Cross-CEO leak guard: mentioning Jaipur Corridor on Site Alpha blocks CEO Alpha send
+    // 2) Bridge mode + Cross-CEO leak guard on scheduled 11:11 AM dispatch: mentioning Jaipur Corridor on Site Alpha blocks CEO Alpha send
     const bridgeCalls: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
     const bridgeEnv: WorkerEnv = {
       ...TEST_ENV,
@@ -698,19 +712,22 @@ describe("standalone variqo-site-issues worker", () => {
     const leakSave = await apiCall("POST", "/api/v2/forms/site_issues", {
       email: "lead.alpha@example.com",
       envOverride: bridgeEnv,
-      extraFetcher: async (url, init) => {
-        bridgeCalls.push({
-          url,
-          auth: new Headers(init?.headers).get("authorization"),
-          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
-        });
-        return new Response(JSON.stringify({ message_id: "br-1" }), { status: 200, headers: { "content-type": "application/json" } });
-      },
       body: { site_name: "Site Alpha", issue: "Crane moved from Jaipur Corridor", criticality: "Medium" },
     });
     expect(leakSave.status).toBe(200);
-    // CEO Alpha is blocked from external send; only GM Sir (CC) is sent
-    expect(bridgeCalls.map((c) => c.body["target"])).toEqual(["+919811110099"]);
+    const bridgeFetcher = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.endsWith("/cdn-cgi/access/certs")) return fakeKeyFetcher();
+      bridgeCalls.push({
+        url,
+        auth: new Headers(init?.headers).get("authorization"),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify({ message_id: "br-1" }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    await handleScheduledCron("41 5 * * *", bridgeEnv, NOW, bridgeFetcher);
+    // CEO Alpha (+919811110001) is blocked from external send; GM Sir (+919811110099) receives without CEO leak
+    expect(bridgeCalls.some((c) => c.body["target"] === "+919811110001")).toBe(false);
+    expect(bridgeCalls.some((c) => c.body["target"] === "+919811110099")).toBe(true);
     expect(bridgeCalls[0]?.auth).toBe("Bearer bridge-secret");
 
     // 3) Meta Cloud API mode: sends template to E.164 phone and fails cleanly for @g.us group JID
@@ -743,7 +760,6 @@ describe("standalone variqo-site-issues worker", () => {
     const routesView = await apiCall("GET", "/api/v2/admin/whatsapp/routes", { email: "admin@example.com", envOverride: metaEnv });
     expect(routesView.status).toBe(200);
     const events = routesView.body["recent_events"] as Array<{ status: string }>;
-    expect(events.some((e) => e.status === "blocked_leak")).toBe(true);
     expect(events.some((e) => e.status === "sent")).toBe(true);
     expect(events.some((e) => e.status === "failed")).toBe(true);
 
@@ -829,9 +845,9 @@ describe("standalone variqo-site-issues worker", () => {
       return fakeKeyFetcher();
     };
 
-    await handleScheduledCron("30 3 * * *", autoEnv, NOW, autoFetcher);
-    await handleScheduledCron("15 4 * * *", autoEnv, NOW, autoFetcher);
-    await handleScheduledCron("0 5 * * *", autoEnv, NOW, autoFetcher);
+    await handleScheduledCron("0 4 * * *", autoEnv, NOW, autoFetcher);
+    await handleScheduledCron("30 4 * * *", autoEnv, NOW, autoFetcher);
+    await handleScheduledCron("41 5 * * *", autoEnv, NOW, autoFetcher);
 
     expect(resendCalls.some((c) => JSON.stringify(c.to).includes("ceo.alpha@client.example") && Array.isArray(c.attachments))).toBe(true);
     expect(resendCalls.some((c) => JSON.stringify(c.to).includes("gm.planning@client.example") && Array.isArray(c.attachments))).toBe(true);

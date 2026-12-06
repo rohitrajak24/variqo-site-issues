@@ -21,6 +21,9 @@ export interface SiteIssueRow {
   readonly entered_by?: string;
   readonly entered_utc: string;
   readonly photo_key?: string;
+  readonly client_hold?: number;
+  readonly attachment_name?: string;
+  readonly attachment_mime?: string;
   readonly aging_days: number;
 }
 
@@ -44,6 +47,9 @@ export interface SiteIssueInput {
   readonly resolved?: 0 | 1;
   readonly supersedes?: string;
   readonly photo_key?: string;
+  readonly client_hold?: 0 | 1;
+  readonly attachment_name?: string;
+  readonly attachment_mime?: string;
 }
 
 function parseCriticality(raw: unknown): IssueCriticality {
@@ -57,12 +63,8 @@ function parseCriticality(raw: unknown): IssueCriticality {
 }
 
 function parseResolved(raw: unknown): 0 | 1 {
-  if (raw === 0 || raw === false) {
-    return 0;
-  }
-  if (raw === 1 || raw === true) {
-    return 1;
-  }
+  if (raw === 0 || raw === false) return 0;
+  if (raw === 1 || raw === true) return 1;
   throw new SchemaError("resolved must be 0/1 or boolean");
 }
 
@@ -87,6 +89,9 @@ function parseIssueRow(raw: unknown): SiteIssueRow {
     entered_by: optText(row, "entered_by", what) ?? "",
     entered_utc: text(row, "entered_utc", what),
     photo_key: optText(row, "photo_key", what) ?? "",
+    client_hold: row["client_hold"] === 1 ? 1 : 0,
+    attachment_name: optText(row, "attachment_name", what) ?? "",
+    attachment_mime: optText(row, "attachment_mime", what) ?? "",
     aging_days: intReq(row, "aging_days", what),
   };
 }

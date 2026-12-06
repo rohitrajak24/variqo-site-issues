@@ -1,8 +1,7 @@
-// Beautified, phone-first Daily Site Escalation Issues workspace:
-// - Top KPI strip (Open, High Priority, Aged 14+ Days, Active Sites)
-// - Fast Issue Composer above the table (1-tap Criticality pills, Timeline chips, Site->CEO auto-fill)
-// - Live search + Site dropdown + Criticality filter chips + 1-tap Update & Resolve
-// - 1-click Variqo-Format Executive PDF export + 11-column Excel (.xlsx) export
+// Phone-first Daily Site Escalation Issues workspace:
+// - 11:11 AM CEO & GM Queue Preview Strip (for Partner / ED / Projects / Rohit) + Hold/Release
+// - Auto-growing Issue Composer + Show Resolved toggle + live search & priority chips
+// - Universal file attachments + 1-click Variqo Orange PDF + 11-column Excel export
 import type { PhotoUploadResult } from "./client";
 import { btn, el, sel } from "./dom";
 import { entryTable, errorText, field, hideMessage, messageLine, noData, rowButton, showMessage } from "./forms-common";
@@ -15,6 +14,9 @@ export interface SiteIssuesActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly reload: (notice?: string) => void;
   readonly uploadPhoto?: (file: File, siteName: string) => Promise<PhotoUploadResult>;
+  readonly toggleHold?: (entryId: string, clientHold: 0 | 1) => Promise<SiteIssueRow>;
+  readonly includeResolved?: boolean;
+  readonly onToggleResolved?: (include: boolean) => void;
   readonly exportXlsx?: (filename: string, sheets: readonly XlsxSheet[]) => void;
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
 }
@@ -77,23 +79,66 @@ export function buildSiteIssuesExportSheet(list: SiteIssueList): XlsxSheet {
   });
 }
 
-function buildIssueCell(row: SiteIssueRow): HTMLElement {
+function buildIssueCell(row: SiteIssueRow, isAdmin: boolean): HTMLElement {
   const kids: HTMLElement[] = [el("div", { class: "issue-title" }, [row.issue])];
   if (row.impact !== "") {
     kids.push(el("div", { class: "issue-sub" }, [`Impact: ${row.impact}`]));
   }
+  const metaRow: HTMLElement[] = [];
+  if (isAdmin && row.resolved === 0) {
+    const held = row.client_hold === 1;
+    metaRow.push(
+      el("span", { class: held ? "badge badge-held" : "badge badge-queued" }, [
+        held ? "HELD (Skipped 11:11 AM)" : "Queued 11:11 AM",
+      ]),
+    );
+  }
   if (row.photo_key) {
     const prefix = typeof window !== "undefined" && window.location.pathname.startsWith("/issues") ? "/api/issues" : "/api/v2";
-    kids.push(el("a", { class: "photo-link-badge", href: `${prefix}/photos/${row.photo_key}`, target: "_blank", rel: "noopener" }, ["View Photo"]));
+    const label = row.attachment_name ? `File: ${row.attachment_name}` : "View Attachment";
+    metaRow.push(el("a", { class: "photo-link-badge", href: `${prefix}/attachments/${row.photo_key}`, target: "_blank", rel: "noopener" }, [label]));
+  }
+  if (metaRow.length > 0) {
+    kids.push(el("div", { class: "issue-meta-pills" }, metaRow));
   }
   return el("td", { class: "issue-cell", "data-label": "Issue" }, kids);
 }
 
+function buildRowActionCells(
+  row: SiteIssueRow,
+  opts: {
+    readonly canHold: boolean;
+    readonly onUpdate: (row: SiteIssueRow) => void;
+    readonly onResolve: (row: SiteIssueRow) => void;
+    readonly onToggleHold: (row: SiteIssueRow) => void;
+  },
+): HTMLElement {
+  const actionCells = [rowButton("Update", "update-issue", () => opts.onUpdate(row))];
+  if (row.resolved === 0) {
+    if (opts.canHold) {
+      const held = row.client_hold === 1;
+      actionCells.push(
+        btn(held ? "btn btn-release" : "btn btn-hold", [held ? "Include" : "Hold"], () => opts.onToggleHold(row), {
+          "data-action": "toggle-hold",
+          "data-held": held ? "1" : "0",
+        }),
+      );
+    }
+    actionCells.push(btn("btn btn-resolve", ["Resolve"], () => opts.onResolve(row), { "data-action": "resolve-issue" }));
+  }
+  return el("td", { class: "issue-actions", "data-label": "Actions" }, actionCells);
+}
+
 function buildRows(
   rows: readonly SiteIssueRow[],
-  canEnter: boolean,
-  onUpdate: (row: SiteIssueRow) => void,
-  onResolve: (row: SiteIssueRow) => void,
+  opts: {
+    readonly canEnter: boolean;
+    readonly isAdmin: boolean;
+    readonly canHold: boolean;
+    readonly onUpdate: (row: SiteIssueRow) => void;
+    readonly onResolve: (row: SiteIssueRow) => void;
+    readonly onToggleHold: (row: SiteIssueRow) => void;
+  },
 ): HTMLElement[] {
   return rows.map((row) => {
     const critLabel = row.criticality === "" ? "Open" : row.criticality;
@@ -101,7 +146,7 @@ function buildRows(
     const statusText = row.resolved === 1 ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending";
     const cells = [
       el("td", { "data-label": "Site" }, [el("span", { class: "site-pill" }, [row.site_name])]),
-      buildIssueCell(row),
+      buildIssueCell(row, opts.isAdmin),
       el("td", { "data-label": "Priority" }, [el("span", { class: critClass }, [critLabel])]),
       el("td", { "data-label": "Aging" }, [el("span", { class: ageClassFor(row.aging_days) }, [`${row.aging_days} days`])]),
       el("td", { class: "num-cell", "data-label": "Timeline" }, [row.opened_on]),
@@ -112,23 +157,14 @@ function buildRows(
       el("td", { "data-label": "GM Planning" }, [row.gm_planning || "-"]),
       el("td", { "data-label": "Updated By" }, [el("span", { class: "user-pill", title: row.entered_by ?? "" }, [shortActor(row.entered_by)])]),
     ];
-    if (canEnter) {
-      const updateBtn = rowButton("Update", "update-issue", () => onUpdate(row));
-      const actionCells = [updateBtn];
-      if (row.resolved === 0) {
-        const resolveBtn = btn("btn btn-resolve", ["Resolve"], () => onResolve(row), { "data-action": "resolve-issue" });
-        actionCells.push(resolveBtn);
-      }
-      cells.push(el("td", { class: "issue-actions", "data-label": "Actions" }, actionCells));
+    if (opts.canEnter) {
+      cells.push(buildRowActionCells(row, opts));
     }
     return el("tr", { "data-entry": row.entry_id, "data-site": row.site_name }, cells);
   });
 }
 
-function makeResolveHandler(
-  actions: SiteIssuesActions,
-  actionMsg: HTMLElement,
-): (row: SiteIssueRow) => void {
+function makeResolveHandler(actions: SiteIssuesActions, actionMsg: HTMLElement): (row: SiteIssueRow) => void {
   return (row: SiteIssueRow): void => {
     hideMessage(actionMsg);
     actions
@@ -153,14 +189,31 @@ function makeResolveHandler(
   };
 }
 
+function makeHoldHandler(actions: SiteIssuesActions, actionMsg: HTMLElement): (row: SiteIssueRow) => void {
+  return (row: SiteIssueRow): void => {
+    if (actions.toggleHold === undefined) return;
+    hideMessage(actionMsg);
+    const nextHold: 0 | 1 = row.client_hold === 1 ? 0 : 1;
+    actions
+      .toggleHold(row.entry_id, nextHold)
+      .then(
+        () => actions.reload(nextHold === 1 ? `Held ${row.site_name} issue from 11:11 AM client brief` : `Included ${row.site_name} issue in 11:11 AM client brief`),
+        (err: unknown) => showMessage(actionMsg, errorText(err)),
+      );
+  };
+}
+
 function filterRows(
   rows: readonly SiteIssueRow[],
   selectedSite: string,
   selectedCrit: string,
   searchQuery: string,
+  ceoFilterSites: readonly string[] | null,
 ): readonly SiteIssueRow[] {
   const q = searchQuery.trim().toLowerCase();
+  const ceoSet = ceoFilterSites !== null ? new Set(ceoFilterSites.map((s) => s.toLowerCase())) : null;
   return rows.filter((r) => {
+    if (ceoSet !== null && !ceoSet.has(r.site_name.trim().toLowerCase())) return false;
     if (selectedSite !== "" && r.site_name !== selectedSite) return false;
     if (selectedCrit !== "" && r.criticality !== selectedCrit) return false;
     if (q !== "") {
@@ -188,45 +241,45 @@ function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[]): vo
   );
 }
 
-function renderSiteIssueTable(
-  host: HTMLElement,
-  visible: readonly SiteIssueRow[],
-  asOn: string,
-  canEnter: boolean,
-  onUpdate: (row: SiteIssueRow) => void,
-  onResolve: (row: SiteIssueRow) => void,
-): void {
-  if (visible.length === 0) {
-    host.replaceChildren(noData("No matching open site issues."));
-    return;
-  }
-  const heads = [
-    "Site",
-    "Issue",
-    "Criticality",
-    "Aging",
-    "Timeline",
-    "Responsibility",
-    "Impact",
-    "Current status",
-    "CEOs",
-    "Planning GM",
-    "Updated By",
-    ...(canEnter ? ["Actions"] : []),
+function buildCeoQueueStrip(
+  rows: readonly SiteIssueRow[],
+  onPickScope: (scopeKey: string, sites: readonly string[] | null) => void,
+): { readonly node: HTMLElement; readonly syncActive: (scopeKey: string) => void } {
+  const openRows = rows.filter((r) => r.resolved === 0);
+  const items: Array<{ readonly key: string; readonly label: string; readonly sites: readonly string[] | null }> = [
+    { key: "all", label: "GM Planning (All Sites)", sites: null },
+    ...Object.entries(CEO_PDF_SCOPES).map(([key, info]) => ({ key, label: info.label.replace("CEO: ", ""), sites: info.sites })),
   ];
-  host.replaceChildren(
-    entryTable(
-      "Daily site escalation issues",
-      `Showing ${visible.length} open issue(s) as on ${asOn} — tap Update to revise status or + Add New Issue to log another`,
-      heads,
-      buildRows(visible, canEnter, onUpdate, onResolve),
-    ),
-  );
+  const buttons = items.map((item) => {
+    const scoped = item.sites === null ? openRows : openRows.filter((r) => item.sites!.some((s) => s.toLowerCase() === r.site_name.trim().toLowerCase()));
+    const ready = scoped.filter((r) => r.client_hold !== 1).length;
+    const held = scoped.length - ready;
+    const meta = held > 0 ? `${ready} ready · ${held} held` : `${ready} queued 11:11 AM`;
+    const button = btn(
+      item.key === "all" ? "queue-chip is-active" : "queue-chip",
+      [el("span", { class: "queue-name" }, [item.label]), el("span", { class: "queue-meta" }, [meta])],
+      () => onPickScope(item.key, item.sites),
+      { "data-ceo-queue": item.key },
+    );
+    return { key: item.key, button };
+  });
+  const syncActive = (scopeKey: string): void => {
+    for (const b of buttons) b.button.classList.toggle("is-active", b.key === scopeKey);
+  };
+  return {
+    node: el("div", { class: "ceo-queue-strip", "data-card": "ceo-queue-preview" }, [
+      el("div", { class: "ceo-queue-head" }, [
+        el("strong", {}, ["11:11 AM Client Dispatch Preview (Tap a CEO to inspect exact outgoing brief)"]),
+      ]),
+      el("div", { class: "ceo-queue-chips" }, buttons.map((b) => b.button)),
+    ]),
+    syncActive,
+  };
 }
 
 function buildCritFilterGroup(onSelect: (crit: string) => void): HTMLElement {
   let active = "";
-  const buttons: Array<{ readonly value: string; readonly node: HTMLButtonElement }> = (
+  const buttons = (
     [
       ["", "All"],
       ["High", "High"],
@@ -260,30 +313,18 @@ function resolvePdfExport(
   const ceoScope = CEO_PDF_SCOPES[scope];
   if (ceoScope !== undefined) {
     const siteSet = new Set(ceoScope.sites.map((s) => s.toLowerCase()));
-    const scopedRows = list.rows.filter((r) => siteSet.has(r.site_name.trim().toLowerCase()));
+    const scopedRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1 && siteSet.has(r.site_name.trim().toLowerCase()));
     return {
       filename: `Variqo_Escalation_Brief_${ceoScope.slug}_${list.as_on}.pdf`,
-      bytes: buildVariqoIssuesPdfBytes({
-        title: "VARIQO - DAILY SITE ESCALATION BRIEF",
-        scopeLabel: `${ceoScope.label} (${ceoScope.sites.join(", ")})`,
-        asOn: list.as_on,
-        rows: scopedRows,
-        showCeoCol: false,
-      }),
+      bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - DAILY SITE ESCALATION BRIEF", scopeLabel: `${ceoScope.label} (${ceoScope.sites.join(", ")})`, asOn: list.as_on, rows: scopedRows, showCeoCol: false }),
     };
   }
   const isAllGm = scope === "gm_all";
-  const rows = isAllGm ? list.rows : visibleRows;
+  const rows = isAllGm ? list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1) : visibleRows;
   const scopeLabel = isAllGm ? "All Sites - Planning GM Roll-Up" : siteFilterValue ? `Site: ${siteFilterValue}` : "Filtered View";
   return {
     filename: `Variqo_Escalation_Brief_${list.as_on}.pdf`,
-    bytes: buildVariqoIssuesPdfBytes({
-      title: "VARIQO - DAILY SITE ESCALATION BRIEF",
-      scopeLabel,
-      asOn: list.as_on,
-      rows,
-      showCeoCol: true,
-    }),
+    bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - DAILY SITE ESCALATION BRIEF", scopeLabel, asOn: list.as_on, rows, showCeoCol: true }),
   };
 }
 
@@ -307,19 +348,23 @@ function buildExportControls(
         ])
       : null;
 
-  const pdfBtn = btn(
-    "btn btn-pdf",
-    ["Download Variqo PDF"],
-    () => {
-      const payload = resolvePdfExport(list, scopeSel?.value ?? "filtered", getVisible(), getSiteFilter());
-      exporterPdf(payload.filename, payload.bytes);
-    },
-    { "data-action": "export-pdf" },
-  );
+  const pdfBtn = btn("btn btn-pdf", ["Download Variqo PDF"], () => {
+    const payload = resolvePdfExport(list, scopeSel?.value ?? "filtered", getVisible(), getSiteFilter());
+    exporterPdf(payload.filename, payload.bytes);
+  }, { "data-action": "export-pdf" });
   const excelBtn = btn("btn", ["Export Excel (.xlsx)"], () => {
     exporterXlsx(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
   });
-  return scopeSel !== null ? [field("PDF Scope", scopeSel), pdfBtn, excelBtn] : [pdfBtn, excelBtn];
+  const out: HTMLElement[] = scopeSel !== null ? [field("PDF Scope", scopeSel), pdfBtn, excelBtn] : [pdfBtn, excelBtn];
+  if (actions.onToggleResolved !== undefined) {
+    const active = actions.includeResolved === true;
+    out.push(
+      btn(active ? "btn btn-main" : "btn", [active ? "Hide Resolved" : "Show Resolved"], () => actions.onToggleResolved?.(!active), {
+        "data-action": "toggle-resolved",
+      }),
+    );
+  }
+  return out;
 }
 
 export function siteIssuesCard(
@@ -329,49 +374,52 @@ export function siteIssuesCard(
   allowedSites: readonly string[] | null = null,
   defaultSites: readonly string[] = allowedSites ?? [],
 ): HTMLElement {
-  const sites =
-    allowedSites !== null ? [...allowedSites] : [...new Set(list.rows.map((r) => r.site_name))].sort();
+  const isAdmin = allowedSites === null;
+  const sites = allowedSites !== null ? [...allowedSites] : [...new Set(list.rows.map((r) => r.site_name))].sort();
   const filterOpts: readonly (readonly [string, string])[] =
-    allowedSites !== null && sites.length === 1
-      ? [[sites[0] ?? "", sites[0] ?? ""]]
-      : [["", "All assigned sites"], ...sites.map((s) => [s, s] as const)];
+    allowedSites !== null && sites.length === 1 ? [[sites[0] ?? "", sites[0] ?? ""]] : [["", "All assigned sites"], ...sites.map((s) => [s, s] as const)];
   const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
-  const searchInput = el("input", {
-    name: "issue_search",
-    type: "search",
-    placeholder: "Search issue, owner, status...",
-    "aria-label": "Search issues",
-  });
-
+  const searchInput = el("input", { name: "issue_search", type: "search", placeholder: "Search issue, owner, status...", "aria-label": "Search issues" });
   const kpiHost = el("div", { class: "kpi-strip" });
   const tableHost = el("div", { class: "issues-table-wrap" });
   const owners = list.rows.map((r) => r.responsibility);
   const editor = canEnter
-    ? issueComposerBlock(
-        list.as_on,
-        {
-          save: actions.save,
-          onSaved: (verb) => actions.reload(verb === "added" ? "New issue logged and queued for CEO alert" : "Issue update saved"),
-          ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
-        },
-        defaultSites,
-        sites,
-        owners,
-      )
+    ? issueComposerBlock(list.as_on, { save: actions.save, onSaved: (verb) => actions.reload(verb === "added" ? "Saved — scheduled for 11:11 AM IST CEO & GM brief" : "Issue update saved"), ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }) }, defaultSites, sites, owners)
     : null;
 
   let critFilter = "";
+  let ceoFilterSites: readonly string[] | null = null;
   let currentVisible: readonly SiteIssueRow[] = list.rows;
   const actionMsg = messageLine();
   const handleResolve = makeResolveHandler(actions, actionMsg);
+  const handleHold = makeHoldHandler(actions, actionMsg);
   const redraw = (): void => {
-    currentVisible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value);
+    currentVisible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value, ceoFilterSites);
     renderKpiStrip(kpiHost, currentVisible);
-    renderSiteIssueTable(tableHost, currentVisible, list.as_on, canEnter, (r) => editor?.prefillUpdate(r), handleResolve);
+    if (currentVisible.length === 0) {
+      tableHost.replaceChildren(noData("No matching site issues."));
+      return;
+    }
+    const heads = ["Site", "Issue", "Criticality", "Aging", "Timeline", "Responsibility", "Impact", "Current status", "CEOs", "Planning GM", "Updated By", ...(canEnter ? ["Actions"] : [])];
+    tableHost.replaceChildren(
+      entryTable(
+        "Daily site escalation issues",
+        `Showing ${currentVisible.length} issue(s) as on ${list.as_on} — tap Update to revise status`,
+        heads,
+        buildRows(currentVisible, { canEnter, isAdmin, canHold: isAdmin && actions.toggleHold !== undefined, onUpdate: (r) => editor?.prefillUpdate(r), onResolve: handleResolve, onToggleHold: handleHold }),
+      ),
+    );
   };
 
   filterSelect.addEventListener("change", redraw);
   searchInput.addEventListener("input", redraw);
+  const queueStrip = isAdmin
+    ? buildCeoQueueStrip(list.rows, (key, scopeSites) => {
+        ceoFilterSites = scopeSites;
+        queueStrip?.syncActive(key);
+        redraw();
+      })
+    : null;
 
   const toolbarItems: HTMLElement[] = [
     field("Site filter", filterSelect),
@@ -383,20 +431,13 @@ export function siteIssuesCard(
     ...buildExportControls(list, allowedSites, actions, () => currentVisible, () => filterSelect.value),
   ];
   if (editor !== null) {
-    toolbarItems.push(
-      btn("btn btn-main", ["+ Add New Issue"], () => editor.startNew(filterSelect.value), { "data-action": "new-issue" }),
-    );
+    toolbarItems.push(btn("btn btn-main", ["+ Add New Issue"], () => editor.startNew(filterSelect.value), { "data-action": "new-issue" }));
   }
   redraw();
 
   const children: HTMLElement[] = [kpiHost];
-  if (editor !== null) {
-    children.push(editor.node);
-  }
-  children.push(
-    el("div", { class: "issues-section-head" }, [el("h2", {}, ["Open Site Escalations"]), el("div", { class: "form-toolbar" }, toolbarItems)]),
-    actionMsg,
-    tableHost,
-  );
+  if (queueStrip !== null) children.push(queueStrip.node);
+  if (editor !== null) children.push(editor.node);
+  children.push(el("div", { class: "issues-section-head" }, [el("h2", {}, ["Site Escalations"]), el("div", { class: "form-toolbar" }, toolbarItems)]), actionMsg, tableHost);
   return el("section", { class: "card form-card", "data-card": "site-issues" }, children);
 }

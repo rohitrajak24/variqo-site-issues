@@ -1,4 +1,4 @@
-// Live site update compliance, 14d+ aging, and >=3d staleness roll-ups for Variqo Leadership visibility.
+// Live site update compliance, incomplete-field checks, held count, 14d+ aging, and >=3d staleness roll-ups.
 import { daysBetween, istToday } from "./dates";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import memberSitesAllSql from "./sql/member_sites_all.sql";
@@ -13,6 +13,9 @@ export interface SiteComplianceItem {
   readonly high_count: number;
   readonly aged_14_count: number;
   readonly stale_count: number;
+  readonly incomplete_count: number;
+  readonly held_count: number;
+  readonly ready_count: number;
   readonly updated_today: boolean;
   readonly last_updated_utc: string;
   readonly site_team_emails: readonly string[];
@@ -27,7 +30,19 @@ export interface SiteComplianceSummary {
   readonly total_high: number;
   readonly total_aged_14: number;
   readonly total_stale: number;
+  readonly total_incomplete: number;
+  readonly total_held: number;
+  readonly total_ready: number;
   readonly sites: readonly SiteComplianceItem[];
+}
+
+export function isIncompleteRow(row: SiteIssueRow): boolean {
+  return (
+    row.criticality.trim() === "" ||
+    row.responsibility.trim() === "" ||
+    row.current_status.trim() === "" ||
+    row.impact.trim() === ""
+  );
 }
 
 function isStaleRow(row: SiteIssueRow, asOn: string): boolean {
@@ -47,9 +62,7 @@ function ensureSiteBucket(
   const clean = siteName.trim();
   const key = clean.toLowerCase();
   const existing = map.get(key);
-  if (existing !== undefined) {
-    return existing;
-  }
+  if (existing !== undefined) return existing;
   const fresh = { name: clean, rows: [] as SiteIssueRow[], emails: new Set<string>() };
   map.set(key, fresh);
   return fresh;
@@ -64,12 +77,16 @@ function buildComplianceItem(
   let highCount = 0;
   let aged14 = 0;
   let staleCount = 0;
+  let incompleteCount = 0;
+  let heldCount = 0;
   let updatedToday = false;
   let lastUtc = "";
   for (const r of rows) {
     if (r.criticality === "High") highCount += 1;
     if (r.aging_days >= ESCALATION_AGING_DAYS) aged14 += 1;
     if (isStaleRow(r, asOn)) staleCount += 1;
+    if (isIncompleteRow(r)) incompleteCount += 1;
+    if (r.client_hold === 1) heldCount += 1;
     if (updatedTodayRow(r, asOn)) updatedToday = true;
     if (r.entered_utc > lastUtc) lastUtc = r.entered_utc;
   }
@@ -79,6 +96,9 @@ function buildComplianceItem(
     high_count: highCount,
     aged_14_count: aged14,
     stale_count: staleCount,
+    incomplete_count: incompleteCount,
+    held_count: heldCount,
+    ready_count: rows.length - heldCount,
     updated_today: updatedToday,
     last_updated_utc: lastUtc,
     site_team_emails: emails,
@@ -91,22 +111,31 @@ function summarizeCompliance(asOn: string, sites: readonly SiteComplianceItem[])
   let totalHigh = 0;
   let totalAged14 = 0;
   let totalStale = 0;
+  let totalIncomplete = 0;
+  let totalHeld = 0;
+  let totalReady = 0;
   for (const s of sites) {
     if (s.updated_today) updatedTodayCount += 1;
     totalOpen += s.open_count;
     totalHigh += s.high_count;
     totalAged14 += s.aged_14_count;
     totalStale += s.stale_count;
+    totalIncomplete += s.incomplete_count;
+    totalHeld += s.held_count;
+    totalReady += s.ready_count;
   }
   return {
     as_on: asOn,
     total_sites: sites.length,
     updated_today_count: updatedTodayCount,
-    pending_today_count: sites.filter((s) => s.open_count > 0 && !s.updated_today).length,
+    pending_today_count: sites.filter((s) => !s.updated_today).length,
     total_open: totalOpen,
     total_high: totalHigh,
     total_aged_14: totalAged14,
     total_stale: totalStale,
+    total_incomplete: totalIncomplete,
+    total_held: totalHeld,
+    total_ready: totalReady,
     sites,
   };
 }

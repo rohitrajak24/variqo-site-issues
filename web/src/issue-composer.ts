@@ -1,8 +1,8 @@
-// Fast, frictionless Daily Site Escalation composer:
-// - 1-tap Criticality segmented pills (High / Medium / Low)
-// - 1-tap Timeline quick chips (Today, +3d, +7d, +14d, Clear)
-// - Automatic Site -> CEO & Planning GM pre-fill
-// - Progressive secondary details drawer + Ctrl/Cmd+Enter quick save
+// Fast, phone-friendly Daily Site Escalation composer:
+// - 1-tap Site chips + Criticality mandatory pills (High / Medium)
+// - Auto-growing multi-line textareas for Issue, Current Status, and Impact
+// - Universal File Attachment (Photo, PDF, Excel, Word, CSV)
+// - 1-tap Timeline past chips + automatic Site -> CEO & Planning GM pre-fill
 import type { PhotoUploadResult } from "./client";
 import { btn, el, sel } from "./dom";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
@@ -31,15 +31,17 @@ const SITE_EXEC_MAP: Readonly<Record<string, { readonly ceo: string; readonly gm
 const DEFAULT_GM_PLANNING = "Mr. Rakesh More";
 const KNOWN_SITES = ["SLB", "LBG", "SAB", "NAB", "DBK", "VRK 11", "VRK 12", "Jaipur Metro", "MP Ujjain"] as const;
 
-function isCrit(value: string): value is IssueCriticality {
-  return value === "" || value === "High" || value === "Medium" || value === "Low";
+function isValidCrit(value: string): value is "High" | "Medium" | "Low" {
+  return value === "High" || value === "Medium" || value === "Low";
+}
+
+function cleanSingleLine(raw: string): string {
+  return raw.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/\s{2,}/g, " ").trim();
 }
 
 export function addDaysIso(baseIso: string, days: number): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(baseIso);
-  if (m === null) {
-    return baseIso;
-  }
+  if (m === null) return baseIso;
   const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
   return dt.toISOString().slice(0, 10);
 }
@@ -59,33 +61,47 @@ export function agingDaysFrom(startIso: string, asOnIso: string): number {
 }
 
 function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: string): SiteIssueInput | string {
-  const site_name = valueOf(form, "site_name");
-  const issue = valueOf(form, "issue");
+  const site_name = cleanSingleLine(valueOf(form, "site_name"));
+  const issue = cleanSingleLine(valueOf(form, "issue"));
   const startedOn = valueOf(form, "timeline") || asOn;
   const critRaw = valueOf(form, "criticality");
   const photo_key = valueOf(form, "photo_key");
+  const attachment_name = valueOf(form, "attachment_name");
+  const attachment_mime = valueOf(form, "attachment_mime");
 
   if (site_name === "") return "Site name is required.";
   if (issue === "") return "Issue description is required.";
+  if (!isValidCrit(critRaw)) return "Please tap High or Medium priority before saving.";
   if (!PLAIN_DATE.test(startedOn)) return "Timeline (issue start date) must be a valid date.";
   if (startedOn > asOn) return "Timeline (issue start date) cannot be in the future.";
-  if (!isCrit(critRaw)) return "Criticality must be High or Medium.";
 
   return {
     site_name,
     issue,
     timeline: startedOn,
     opened_on: startedOn,
-    responsibility: valueOf(form, "responsibility"),
-    criticality: critRaw,
-    impact: valueOf(form, "impact"),
-    current_status: valueOf(form, "current_status"),
-    ceo_name: valueOf(form, "ceo_name"),
-    gm_planning: valueOf(form, "gm_planning"),
+    responsibility: cleanSingleLine(valueOf(form, "responsibility")),
+    criticality: critRaw as IssueCriticality,
+    impact: cleanSingleLine(valueOf(form, "impact")),
+    current_status: cleanSingleLine(valueOf(form, "current_status")),
+    ceo_name: cleanSingleLine(valueOf(form, "ceo_name")),
+    gm_planning: cleanSingleLine(valueOf(form, "gm_planning")),
     resolved: 0,
     ...(photo_key === "" ? {} : { photo_key }),
+    ...(attachment_name === "" ? {} : { attachment_name }),
+    ...(attachment_mime === "" ? {} : { attachment_mime }),
     ...(supersedes === null ? {} : { supersedes }),
   };
+}
+
+function autoTextarea(attrs: Record<string, string>): HTMLTextAreaElement {
+  const ta = el("textarea", { rows: "2", class: "auto-textarea", ...attrs }) as HTMLTextAreaElement;
+  const resize = (): void => {
+    ta.style.height = "auto";
+    if (ta.scrollHeight > 0) ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+  };
+  ta.addEventListener("input", resize);
+  return ta;
 }
 
 function siteControlFor(
@@ -122,22 +138,16 @@ function siteControlFor(
     for (const c of chipBtns) c.button.classList.toggle("is-active", c.site.toLowerCase() === clean);
   };
   const children: HTMLElement[] = [];
-  if (chipBtns.length > 0) {
-    children.push(el("div", { class: "site-chips" }, chipBtns.map((c) => c.button)));
-  }
+  if (chipBtns.length > 0) children.push(el("div", { class: "site-chips" }, chipBtns.map((c) => c.button)));
   children.push(input, datalist);
   return { node: el("div", { class: "site-input-wrap" }, children), syncChips };
 }
 
 function resolveSiteChoice(preferredSite: string, defaultSites: readonly string[]): string {
-  if (preferredSite !== "") return preferredSite;
-  return defaultSites[0] ?? "";
+  return preferredSite !== "" ? preferredSite : (defaultSites[0] ?? "");
 }
 
-function buildCriticalityControl(): {
-  readonly node: HTMLElement;
-  readonly syncPills: (val: string) => void;
-} {
+function buildCriticalityControl(): { readonly node: HTMLElement; readonly syncPills: (val: string) => void } {
   const select = sel(
     { name: "criticality", class: "crit-select-sr", "aria-label": "Criticality" },
     [
@@ -164,11 +174,8 @@ function buildCriticalityControl(): {
     }
   };
   select.addEventListener("change", () => syncPills(select.value));
-  const row = el("div", { class: "crit-pills", role: "group", "aria-label": "Criticality" }, [
-    ...pills.map((p) => p.button),
-    select,
-  ]);
-  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Criticality"]), row]), syncPills };
+  const row = el("div", { class: "crit-pills", role: "group", "aria-label": "Criticality" }, [...pills.map((p) => p.button), select]);
+  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority (required: High or Medium)"]), row]), syncPills };
 }
 
 function buildTimelineControl(asOn: string, formAccessor: () => HTMLFormElement, onChange: () => void): HTMLElement {
@@ -241,48 +248,60 @@ function populateFormValues(form: HTMLFormElement, row: SiteIssueRow): void {
   setValue(form, "ceo_name", row.ceo_name);
   setValue(form, "gm_planning", row.gm_planning);
   setValue(form, "photo_key", row.photo_key ?? "");
+  setValue(form, "attachment_name", row.attachment_name ?? "");
+  setValue(form, "attachment_mime", row.attachment_mime ?? "");
 }
 
 function buildPhotoControl(
   getForm: () => HTMLFormElement,
   uploadPhoto: ((file: File, siteName: string) => Promise<PhotoUploadResult>) | undefined,
   errMsg: HTMLElement,
-): { readonly node: HTMLElement; readonly syncPhoto: (photoKey: string) => void } {
+): { readonly node: HTMLElement; readonly syncPhoto: (photoKey: string, fileName?: string, mime?: string) => void } {
   const hiddenInput = el("input", { name: "photo_key", type: "hidden", value: "" }) as HTMLInputElement;
-  const fileInput = el("input", { type: "file", accept: "image/*", capture: "environment", class: "photo-file-input", "data-photo-input": "true" }) as HTMLInputElement;
-  const statusEl = el("span", { class: "photo-status" }, ["Optional site photo"]);
+  const nameInput = el("input", { name: "attachment_name", type: "hidden", value: "" }) as HTMLInputElement;
+  const mimeInput = el("input", { name: "attachment_mime", type: "hidden", value: "" }) as HTMLInputElement;
+  const fileInput = el("input", {
+    type: "file",
+    accept: "image/*,.pdf,.xlsx,.xls,.docx,.doc,.pptx,.csv,.txt",
+    class: "photo-file-input",
+    "data-photo-input": "true",
+  }) as HTMLInputElement;
+  const statusEl = el("span", { class: "photo-status" }, ["Optional photo, PDF, or file (max 15 MB)"]);
   const clearBtn = btn("btn btn-clear-photo", ["Remove"], () => {
-    hiddenInput.value = "";
     fileInput.value = "";
-    syncPhoto("");
+    syncPhoto("", "", "");
   }, { hidden: "" });
-  const syncPhoto = (photoKey: string): void => {
+  const syncPhoto = (photoKey: string, fileName = "", mime = ""): void => {
     hiddenInput.value = photoKey;
+    nameInput.value = fileName;
+    mimeInput.value = mime;
     clearBtn.hidden = photoKey === "";
-    statusEl.textContent = photoKey !== "" ? `Attached (${photoKey})` : "Optional site photo";
+    statusEl.textContent = photoKey !== "" ? `Attached: ${fileName || photoKey}` : "Optional photo, PDF, or file (max 15 MB)";
   };
   fileInput.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     if (file === undefined || uploadPhoto === undefined) return;
     hideMessage(errMsg);
-    statusEl.textContent = "Uploading photo...";
+    statusEl.textContent = `Uploading ${file.name}...`;
     fileInput.disabled = true;
     uploadPhoto(file, valueOf(getForm(), "site_name")).then(
       (res) => {
         fileInput.disabled = false;
-        syncPhoto(res.photo_key);
+        syncPhoto(res.photo_key, res.attachment_name || file.name, res.content_type || file.type);
       },
       (err: unknown) => {
         fileInput.disabled = false;
-        syncPhoto(hiddenInput.value);
+        syncPhoto(hiddenInput.value, nameInput.value, mimeInput.value);
         showMessage(errMsg, errorText(err));
       },
     );
   });
   return {
     node: el("div", { class: "form-field photo-field" }, [
-      el("span", {}, ["Site Photo (optional, 1-tap camera)"]),
+      el("span", {}, ["Attach Photo, PDF, or File (sent to Leadership & Client CEO/GM)"]),
       hiddenInput,
+      nameInput,
+      mimeInput,
       el("div", { class: "photo-row" }, [fileInput, statusEl, clearBtn]),
     ]),
     syncPhoto,
@@ -291,9 +310,8 @@ function buildPhotoControl(
 
 function buildMoreDetails(): HTMLDetailsElement {
   return el("details", { class: "more-details" }, [
-    el("summary", {}, ["Optional details (Impact — CEO auto-filled, GM Planning included on all groups)"]),
+    el("summary", {}, ["Routing override (CEO auto-filled by site · GM Planning included on all groups)"]),
     el("div", { class: "more-details-grid" }, [
-      field("Impact", el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "Schedule, cost, or milestone impact" })),
       field("CEOs (auto-filled by site)", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
       field("Planning GM (all groups)", el("input", { name: "gm_planning", type: "text", autocomplete: "off", value: DEFAULT_GM_PLANNING })),
     ]),
@@ -329,7 +347,7 @@ function attachComposerSubmit(
       () => actions.onSaved(verb),
       (err: unknown) => {
         save.disabled = false;
-        save.textContent = supersedes === null ? "Add issue" : "Save update";
+        save.textContent = supersedes === null ? "Save issue" : "Save update";
         showMessage(message, errorText(err));
       },
     );
@@ -355,6 +373,8 @@ function resetComposerFields(
   setValue(formRef, "ceo_name", "");
   setValue(formRef, "gm_planning", DEFAULT_GM_PLANNING);
   setValue(formRef, "photo_key", "");
+  setValue(formRef, "attachment_name", "");
+  setValue(formRef, "attachment_mime", "");
   autoFill.applyForSite(chosenSite, true);
   formRef.classList.remove("is-editing");
 }
@@ -418,14 +438,14 @@ function applyRowToComposer(
   syncCrit(row.criticality);
   updateAutofillStrip(elements.autofillStrip, formRef, elements.asOn);
   formRef.classList.add("is-editing");
-  elements.moreDetails.open = true;
+  elements.moreDetails.open = false;
   elements.title.textContent = `Updating: ${row.site_name}`;
   elements.modePill.textContent = "Edit Mode";
   elements.save.textContent = "Save update";
   elements.cancel.hidden = false;
   hideMessage(elements.message);
   formRef.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-  (formRef.querySelector('input[name="current_status"]') as HTMLInputElement | null)?.focus?.();
+  (formRef.querySelector('textarea[name="current_status"], input[name="current_status"]') as HTMLElement | null)?.focus?.();
 }
 
 function resetComposerMode(elements: {
@@ -439,7 +459,7 @@ function resetComposerMode(elements: {
   elements.moreDetails.open = false;
   elements.title.textContent = "Quick Log Site Issue";
   elements.modePill.textContent = "New Issue";
-  elements.save.textContent = "Add issue";
+  elements.save.textContent = "Save issue";
   elements.cancel.hidden = true;
   hideMessage(elements.message);
 }
@@ -459,7 +479,7 @@ export function issueComposerBlock(
   const title = el("h3", {}, ["Quick Log Site Issue"]);
   const modePill = el("span", { class: "composer-mode" }, ["New Issue"]);
   const autofillStrip = el("div", { class: "autofill-strip", "data-autofill": "summary" }, [""]);
-  const save = el("button", { type: "submit", class: "btn btn-main" }, ["Add issue"]);
+  const save = el("button", { type: "submit", class: "btn btn-main" }, ["Save issue"]);
   const cancel = el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel update"]);
   const crit = buildCriticalityControl();
   const moreDetails = buildMoreDetails();
@@ -477,8 +497,9 @@ export function issueComposerBlock(
     autofillStrip,
     el("div", { class: "form-field" }, [el("span", {}, ["Site"]), siteUi.node]),
     crit.node,
-    field("Issue / Blocker", el("input", { name: "issue", type: "text", required: "", autocomplete: "off", placeholder: "Describe the site blocker or escalation..." })),
-    field("Current status / Action taken", el("input", { name: "current_status", type: "text", autocomplete: "off", placeholder: "Latest progress or action required..." })),
+    field("Issue / Blocker", autoTextarea({ name: "issue", required: "", placeholder: "Describe the site blocker or escalation..." })),
+    field("Current status / Action taken", autoTextarea({ name: "current_status", placeholder: "Latest progress or action required..." })),
+    field("Impact", el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "Schedule, cost, or milestone impact" })),
     buildResponsibilityField(knownOwners),
     buildTimelineControl(asOn, getForm, refreshStrip),
     photoUi.node,
@@ -494,7 +515,7 @@ export function issueComposerBlock(
     supersedes = null;
     const chosen = resolveSiteChoice(preferredSite, defaultSites);
     resetComposerFields(formRef, asOn, chosen, crit, autoFill);
-    photoUi.syncPhoto("");
+    photoUi.syncPhoto("", "", "");
     siteUi.syncChips(chosen);
     refreshStrip();
     resetComposerMode(editEls);
@@ -508,12 +529,12 @@ export function issueComposerBlock(
       autoFill.resetTracking();
       supersedes = row.entry_id;
       applyRowToComposer(formRef, row, editEls, crit.syncPills, siteUi.syncChips);
-      photoUi.syncPhoto(row.photo_key ?? "");
+      photoUi.syncPhoto(row.photo_key ?? "", row.attachment_name ?? "", row.attachment_mime ?? "");
     },
     startNew: (preferredSite = ""): void => {
       resetToNew(preferredSite);
       formRef.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-      (formRef.querySelector('input[name="issue"]') as HTMLInputElement | null)?.focus?.();
+      (formRef.querySelector('textarea[name="issue"], input[name="issue"]') as HTMLElement | null)?.focus?.();
     },
   };
 }

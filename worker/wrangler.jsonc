@@ -35,7 +35,7 @@
     }
   ],
   "triggers": {
-    "crons": ["30 3 * * *", "15 4 * * *", "0 5 * * *"]
+    "crons": ["0 4 * * *", "30 4 * * *", "41 5 * * *"]
   },
   "vars": {
     "ACCESS_TEAM_DOMAIN": "https://rohit-rajak.cloudflareaccess.com",
@@ -46,6 +46,10 @@
     "META_WHATSAPP_API_VERSION": "v21.0",
     "META_WHATSAPP_TEMPLATE_NAME": "ceo_issue_alert_v1",
     "META_WHATSAPP_TEMPLATE_LANG": "en",
+    "META_WHATSAPP_BRIEF_TEMPLATE_NAME": "variqo_daily_brief_pdf_v1",
+    "META_WHATSAPP_NUDGE_TEMPLATE_NAME": "variqo_site_nudge_v1",
+    "META_WHATSAPP_URGENT_TEMPLATE_NAME": "variqo_client_reply_urgent_v1",
+    "META_WHATSAPP_ATTACHMENT_TEMPLATE_NAME": "variqo_site_attachment_v1",
     "PUBLIC_BASE_URL": "https://tools.variqo.in/issues",
     "PUBLIC_API_BASE_URL": "https://tools.variqo.in/api/issues",
     "EMAIL_TRANSPORT": "queue",
@@ -53,6 +57,7 @@
     "GM_PLANNING_NAME": "Mr. Rakesh More",
     "GM_PLANNING_TARGET": "",
     "GM_PLANNING_EMAIL": "",
-    "LEADERSHIP_EMAILS": "partner@variqo.in,ed@variqo.in,projects@variqo.in,rohit.rajak@variqo.in"
+    "LEADERSHIP_EMAILS": "partner@variqo.in,ed@variqo.in,projects@variqo.in,rohit.rajak@variqo.in",
+    "LEADERSHIP_WHATSAPP_TARGETS": ""
   }
 }

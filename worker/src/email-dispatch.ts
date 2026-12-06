@@ -1,4 +1,4 @@
-// Pluggable Email dispatcher (`off` | `queue` | `resend` | `webhook`) with optional PDF attachment.
+// Pluggable Email dispatcher (`off` | `queue` | `resend` | `webhook`) with multi-attachment & urgent priority support.
 import type { KeyFetcher, WorkerEnv } from "./auth";
 
 export type EmailTransport = "off" | "queue" | "resend" | "webhook";
@@ -6,6 +6,7 @@ export type EmailTransport = "off" | "queue" | "resend" | "webhook";
 export interface EmailAttachment {
   readonly filename: string;
   readonly bytes: Uint8Array;
+  readonly contentType?: string;
 }
 
 export interface EmailSendRequest {
@@ -14,6 +15,8 @@ export interface EmailSendRequest {
   readonly text: string;
   readonly html?: string;
   readonly attachment?: EmailAttachment;
+  readonly attachments?: readonly EmailAttachment[];
+  readonly highPriority?: boolean;
 }
 
 export interface EmailSendOutcome {
@@ -41,16 +44,25 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(chunks.join(""));
 }
 
+function collectAttachments(req: EmailSendRequest): readonly EmailAttachment[] {
+  if (req.attachments !== undefined && req.attachments.length > 0) {
+    return req.attachments;
+  }
+  return req.attachment !== undefined ? [req.attachment] : [];
+}
+
 async function sendViaResend(env: WorkerEnv, req: EmailSendRequest, fetcher: KeyFetcher): Promise<EmailSendOutcome> {
   const apiKey = (env.RESEND_API_KEY ?? "").trim();
   const from = (env.EMAIL_FROM ?? "Variqo Site Briefs <briefs@variqo.in>").trim();
   if (apiKey === "") {
     return { status: "failed", transport: "resend", providerMsgId: "", errorDetail: "RESEND_API_KEY is missing" };
   }
+  const files = collectAttachments(req);
   const attachments =
-    req.attachment === undefined
+    files.length === 0
       ? undefined
-      : [{ filename: req.attachment.filename, content: bytesToBase64(req.attachment.bytes) }];
+      : files.map((f) => ({ filename: f.filename, content: bytesToBase64(f.bytes) }));
+  const headers = req.highPriority === true ? { "X-Priority": "1", Importance: "High" } : undefined;
   const res = await fetcher("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
@@ -60,6 +72,7 @@ async function sendViaResend(env: WorkerEnv, req: EmailSendRequest, fetcher: Key
       subject: req.subject,
       text: req.text,
       ...(req.html === undefined ? {} : { html: req.html }),
+      ...(headers === undefined ? {} : { headers }),
       ...(attachments === undefined ? {} : { attachments }),
     }),
   });
@@ -81,6 +94,9 @@ async function sendViaWebhook(env: WorkerEnv, req: EmailSendRequest, fetcher: Ke
   if (token !== "") {
     headers["authorization"] = `Bearer ${token}`;
   }
+  const files = collectAttachments(req);
+  const primary = files[0];
+  const encodedFiles = files.map((f) => ({ filename: f.filename, content_type: f.contentType ?? "application/octet-stream", base64: bytesToBase64(f.bytes) }));
   const res = await fetcher(url, {
     method: "POST",
     headers,
@@ -90,9 +106,9 @@ async function sendViaWebhook(env: WorkerEnv, req: EmailSendRequest, fetcher: Ke
       subject: req.subject,
       text: req.text,
       html: req.html ?? "",
-      ...(req.attachment === undefined
-        ? {}
-        : { pdf_filename: req.attachment.filename, pdf_base64: bytesToBase64(req.attachment.bytes) }),
+      priority: req.highPriority === true ? "high" : "normal",
+      ...(primary === undefined ? {} : { pdf_filename: primary.filename, pdf_base64: bytesToBase64(primary.bytes) }),
+      ...(encodedFiles.length === 0 ? {} : { attachments: encodedFiles }),
     }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;

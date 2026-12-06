@@ -9,14 +9,15 @@ import {
   type KeyFetcher,
   type WorkerEnv,
 } from "./auth";
-import { errorResponse, HttpError, jsonResponse } from "./http";
 import { getAutomationDashboard, handleScheduledCron, runManualAutomationJob } from "./automation";
-import { serveArchivedBriefPdf, serveSitePhoto, uploadSitePhoto } from "./media";
+import { errorResponse, HttpError, jsonResponse } from "./http";
+import { serveArchivedBriefPdf, serveSiteAttachment, uploadSitePhoto } from "./media";
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
-import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue } from "./site-issues";
-import { ackOutboxDelivery, dispatchIssueSaved, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
+import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
+import { ackOutboxDelivery, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
 import { listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
+import { handleIncomingMetaWebhook, listClientMessages, verifyMetaWebhook } from "./whatsapp-webhook";
 
 export interface AppDeps {
   readonly now?: () => Date;
@@ -98,13 +99,34 @@ async function routeAdminMembers(
   now: Date,
   requestId: string,
 ): Promise<Response> {
-  if (request.method === "GET") {
-    return jsonResponse(200, await listActiveMembers(env.DB_ISSUES, member), requestId);
-  }
-  if (request.method === "POST") {
-    return jsonResponse(200, await saveMember(env.DB_ISSUES, member, await request.text(), now), requestId);
-  }
+  if (request.method === "GET") return jsonResponse(200, await listActiveMembers(env.DB_ISSUES, member), requestId);
+  if (request.method === "POST") return jsonResponse(200, await saveMember(env.DB_ISSUES, member, await request.text(), now), requestId);
   throw new HttpError(405, "method_not_allowed");
+}
+
+async function routeAdminWhatsapp(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  fetcher: KeyFetcher,
+  requestId: string,
+  pathname: string,
+): Promise<Response | null> {
+  if (pathname === "/api/v2/admin/whatsapp/routes") {
+    if (request.method === "GET") return jsonResponse(200, await listWhatsappRoutingState(env.DB_ISSUES, member, normalizeTransport(env.WHATSAPP_TRANSPORT)), requestId);
+    if (request.method === "POST") return jsonResponse(200, await saveWhatsappChannel(env.DB_ISSUES, member, await request.text(), now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/whatsapp/test") {
+    if (request.method === "POST") return jsonResponse(200, await dispatchTestPing(env, member, await request.text(), now, fetcher), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/client-messages") {
+    if (request.method === "GET") return jsonResponse(200, await listClientMessages(env.DB_ISSUES, env, member, now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  return null;
 }
 
 async function routeAdminEndpoints(
@@ -116,43 +138,24 @@ async function routeAdminEndpoints(
   requestId: string,
   pathname: string,
 ): Promise<Response | null> {
-  if (pathname === "/api/v2/admin/members") {
-    return routeAdminMembers(request, env, member, now, requestId);
-  }
+  if (pathname === "/api/v2/admin/members") return routeAdminMembers(request, env, member, now, requestId);
   if (pathname === "/api/v2/admin/audit") {
-    if (request.method === "GET") {
-      return jsonResponse(200, await listAuditLogs(env.DB_ISSUES, member), requestId);
-    }
-    throw new HttpError(405, "method_not_allowed");
-  }
-  if (pathname === "/api/v2/admin/whatsapp/routes") {
-    if (request.method === "GET") {
-      return jsonResponse(200, await listWhatsappRoutingState(env.DB_ISSUES, member, normalizeTransport(env.WHATSAPP_TRANSPORT)), requestId);
-    }
-    if (request.method === "POST") {
-      return jsonResponse(200, await saveWhatsappChannel(env.DB_ISSUES, member, await request.text(), now), requestId);
-    }
-    throw new HttpError(405, "method_not_allowed");
-  }
-  if (pathname === "/api/v2/admin/whatsapp/test") {
-    if (request.method === "POST") {
-      return jsonResponse(200, await dispatchTestPing(env, member, await request.text(), now, fetcher), requestId);
-    }
+    if (request.method === "GET") return jsonResponse(200, await listAuditLogs(env.DB_ISSUES, member), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
   if (pathname === "/api/v2/admin/automation") {
-    if (request.method === "GET") {
-      return jsonResponse(200, await getAutomationDashboard(env.DB_ISSUES, env, member, now), requestId);
-    }
+    if (request.method === "GET") return jsonResponse(200, await getAutomationDashboard(env.DB_ISSUES, env, member, now), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
   if (pathname === "/api/v2/admin/automation/run") {
-    if (request.method === "POST") {
-      return jsonResponse(200, await runManualAutomationJob(env, member, await request.text(), now, fetcher), requestId);
-    }
+    if (request.method === "POST") return jsonResponse(200, await runManualAutomationJob(env, member, await request.text(), now, fetcher), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
-  return null;
+  if (pathname === "/api/v2/admin/issues/hold") {
+    if (request.method === "POST") return jsonResponse(200, await toggleIssueHold(env.DB_ISSUES, member, await request.text(), now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  return routeAdminWhatsapp(request, env, member, now, fetcher, requestId, pathname);
 }
 
 async function routeSiteIssuesForm(
@@ -160,8 +163,6 @@ async function routeSiteIssuesForm(
   env: WorkerEnv,
   member: Awaited<ReturnType<typeof authenticatePerson>>,
   now: Date,
-  fetcher: KeyFetcher,
-  waitUntil: (promise: Promise<unknown>) => void,
   requestId: string,
   url: URL,
 ): Promise<Response> {
@@ -172,10 +173,8 @@ async function routeSiteIssuesForm(
     return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now), requestId);
   }
   if (request.method === "POST") {
-    const saved = await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now);
-    const actionType = saved.entry.resolved === 1 ? "issue_resolved" : saved.entry.supersedes !== null ? "issue_updated" : "issue_created";
-    waitUntil(dispatchIssueSaved(env, saved.entry, actionType, now, fetcher));
-    return jsonResponse(200, saved, requestId);
+    // Zero instant CEO/GM WhatsApp alerts on save: issues queue cleanly for 10:00 AM Leadership preview & 11:11 AM Client brief.
+    return jsonResponse(200, await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
   }
   throw new HttpError(405, "method_not_allowed");
 }
@@ -187,7 +186,6 @@ async function routePersonEndpoints(
   teamDomain: string,
   now: Date,
   fetcher: KeyFetcher,
-  waitUntil: (promise: Promise<unknown>) => void,
   requestId: string,
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -205,19 +203,16 @@ async function routePersonEndpoints(
           role: member.role,
           allowed_sites: member.role === "admin" ? null : member.allowedSites,
           assigned_sites: member.allowedSites,
+          whatsapp_phone: member.whatsappPhone ?? "",
         },
       },
       requestId,
     );
   }
   const adminRes = await routeAdminEndpoints(request, env, member, now, fetcher, requestId, url.pathname);
-  if (adminRes !== null) {
-    return adminRes;
-  }
-  if (url.pathname === "/api/v2/forms/site_issues") {
-    return routeSiteIssuesForm(request, env, member, now, fetcher, waitUntil, requestId, url);
-  }
-  if (url.pathname === "/api/v2/photos" && request.method === "POST") {
+  if (adminRes !== null) return adminRes;
+  if (url.pathname === "/api/v2/forms/site_issues") return routeSiteIssuesForm(request, env, member, now, requestId, url);
+  if ((url.pathname === "/api/v2/photos" || url.pathname === "/api/v2/attachments") && request.method === "POST") {
     return jsonResponse(200, await uploadSitePhoto(request, env, member, now), requestId);
   }
   throw new HttpError(404, "not_found");
@@ -258,9 +253,7 @@ async function tryOptionalMember(
   try {
     return await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
   } catch (err) {
-    if (err instanceof HttpError && (err.status === 401 || err.status === 403)) {
-      return null;
-    }
+    if (err instanceof HttpError && (err.status === 401 || err.status === 403)) return null;
     throw err;
   }
 }
@@ -273,10 +266,11 @@ async function routeSignedMediaEndpoints(
   now: Date,
   url: URL,
 ): Promise<Response | null> {
-  if (request.method === "GET" && url.pathname.startsWith("/api/v2/photos/")) {
-    const photoKey = url.pathname.slice("/api/v2/photos/".length);
+  if (request.method === "GET" && (url.pathname.startsWith("/api/v2/photos/") || url.pathname.startsWith("/api/v2/attachments/"))) {
+    const prefix = url.pathname.startsWith("/api/v2/attachments/") ? "/api/v2/attachments/" : "/api/v2/photos/";
+    const photoKey = url.pathname.slice(prefix.length);
     const member = url.searchParams.has("sig") ? null : await tryOptionalMember(request, env, teamDomain, fetcher, now);
-    return serveSitePhoto(photoKey, env, url, now, member);
+    return serveSiteAttachment(photoKey, env, url, now, member);
   }
   if (request.method === "GET" && url.pathname === "/api/v2/briefs/archive") {
     const r2Key = url.searchParams.get("key") ?? "";
@@ -288,30 +282,27 @@ async function routeSignedMediaEndpoints(
 
 async function routeApi(request: Request, env: WorkerEnv, deps: AppDeps, requestId: string): Promise<Response> {
   const url = new URL(request.url);
-  const nowFn = deps.now ?? (() => new Date());
-  const now = nowFn();
+  const now = (deps.now ?? (() => new Date()))();
   const fetcher = deps.keyFetcher ?? ((targetUrl: string, init?: RequestInit) => fetch(targetUrl, init));
-  const waitUntil = deps.waitUntil ?? ((p: Promise<unknown>) => { void p; });
 
   if (request.method === "GET" && url.pathname === "/api/v2/health") {
     const check = await env.DB_ISSUES.prepare("SELECT 1 AS ok").first<{ ok: number }>();
     return jsonResponse(200, { status: "ok", db: check?.ok === 1 ? "ready" : "error" }, requestId);
   }
-  const authRes = await routeAuth(request, env, now, fetcher, requestId);
-  if (authRes !== null) {
-    return authRes;
+  if (url.pathname === "/api/v2/whatsapp/webhook") {
+    if (request.method === "GET") return verifyMetaWebhook(url, env);
+    if (request.method === "POST") return handleIncomingMetaWebhook(request, env, now, fetcher);
+    throw new HttpError(405, "method_not_allowed");
   }
+  const authRes = await routeAuth(request, env, now, fetcher, requestId);
+  if (authRes !== null) return authRes;
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? "").replace(/\/+$/, "");
   const mediaRes = await routeSignedMediaEndpoints(request, env, teamDomain, fetcher, now, url);
-  if (mediaRes !== null) {
-    return mediaRes;
-  }
+  if (mediaRes !== null) return mediaRes;
   const runnerRes = await routeRunnerEndpoints(request, env, teamDomain, fetcher, now, requestId, url.pathname);
-  if (runnerRes !== null) {
-    return runnerRes;
-  }
+  if (runnerRes !== null) return runnerRes;
   const member = await authenticatePerson(request, env, keyRingFor(teamDomain, fetcher), now);
-  return routePersonEndpoints(request, env, member, teamDomain, now, fetcher, waitUntil, requestId);
+  return routePersonEndpoints(request, env, member, teamDomain, now, fetcher, requestId);
 }
 
 export async function handleRequest(request: Request, env: WorkerEnv, deps: AppDeps = {}): Promise<Response> {
@@ -326,35 +317,17 @@ export async function handleRequest(request: Request, env: WorkerEnv, deps: AppD
     return res;
   } catch (err) {
     if (err instanceof HttpError) {
-      console.log(
-        JSON.stringify({
-          level: "warn",
-          requestId,
-          method: request.method,
-          path: url.pathname,
-          status: err.status,
-          code: err.code,
-          reason: err.reason,
-        }),
-      );
+      console.log(JSON.stringify({ level: "warn", requestId, method: request.method, path: url.pathname, status: err.status, code: err.code, reason: err.reason }));
       return errorResponse(err.status, err.code, requestId, err.detail);
     }
-    console.error(
-      JSON.stringify({
-        level: "error",
-        requestId,
-        method: request.method,
-        path: url.pathname,
-        message: err instanceof Error ? err.message : String(err),
-      }),
-    );
+    console.error(JSON.stringify({ level: "error", requestId, method: request.method, path: url.pathname, message: err instanceof Error ? err.message : String(err) }));
     return errorResponse(500, "internal_error", requestId);
   }
 }
 
 export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    return handleRequest(request, env as WorkerEnv, { waitUntil: (p) => ctx.waitUntil(p) });
+  fetch(request: Request, env: Env): Promise<Response> {
+    return handleRequest(request, env as WorkerEnv);
   },
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
     ctx.waitUntil(handleScheduledCron(controller.cron, env as WorkerEnv, new Date(), fetch));

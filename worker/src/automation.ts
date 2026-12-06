@@ -1,9 +1,26 @@
-// Daily 9:00 AM / 9:45 AM / 10:30 AM IST automation engine, PDF archival, and CEO/GM dispatch.
+// Daily 09:30 AM / 10:00 AM / 11:11 AM IST automation engine, native PDF/attachment delivery & dashboard.
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
-import { computeSiteCompliance, ESCALATION_AGING_DAYS, type SiteComplianceSummary } from "./compliance";
+import {
+  buildDispatchRecord,
+  buildEmailAttachmentList,
+  loadScopeAttachments,
+  loadSignedAttachmentMap,
+  newAutoId,
+  resolveLeadershipContacts,
+  sendSiteAttachmentsOnWhatsapp,
+  type PendingDispatchRecord,
+} from "./automation-helpers";
+import {
+  formatExecutiveClientBrief,
+  formatLeadershipNudgeText,
+  formatLeadershipPreviewText,
+  formatSiteNudgeText,
+} from "./brief-formatter";
+import { computeSiteCompliance, type SiteComplianceSummary } from "./compliance";
 import { dispatchEmailMessage, normalizeEmailTransport } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedBriefUrl } from "./media";
+import { listActiveMemberContacts } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
@@ -14,6 +31,7 @@ import dailyBriefDispatchesRecentSql from "./sql/daily_brief_dispatches_recent.s
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 
+export { resolveLeadershipContacts };
 export type AutomationJobType = "site_nudge" | "leadership_digest" | "daily_client_brief";
 
 export interface AutomationRunRow {
@@ -46,61 +64,9 @@ export interface DailyBriefDispatchRow {
   readonly created_at: string;
 }
 
-interface PendingDispatchRecord {
-  readonly dispatch_id: string;
-  readonly scope_key: string;
-  readonly scope_label: string;
-  readonly recipient_name: string;
-  readonly channel: "whatsapp" | "email";
-  readonly target: string;
-  readonly pdf_r2_key: string;
-  readonly issue_count: number;
-  readonly high_count: number;
-  readonly delivery_status: string;
-  readonly transport: string;
-  readonly provider_msg_id: string;
-  readonly error_detail: string;
-}
-
-const CRON_SITE_NUDGE = "30 3 * * *";
-const CRON_LEADERSHIP_DIGEST = "15 4 * * *";
-const CRON_DAILY_CLIENT_BRIEF = "0 5 * * *";
-
-function newAutoId(prefix: string, now: Date): string {
-  const stamp = now.toISOString().replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "");
-  return `${prefix}${stamp}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
-}
-
-function buildDispatchRecord(
-  dispatchId: string,
-  meta: {
-    readonly scopeKey: string;
-    readonly scopeLabel: string;
-    readonly recipientName: string;
-    readonly channel: "whatsapp" | "email";
-    readonly target: string;
-    readonly r2Key: string;
-    readonly issueCount: number;
-    readonly highCount: number;
-  },
-  outcome: { readonly status: string; readonly transport: string; readonly providerMsgId: string; readonly errorDetail: string },
-): PendingDispatchRecord {
-  return {
-    dispatch_id: dispatchId,
-    scope_key: meta.scopeKey,
-    scope_label: meta.scopeLabel,
-    recipient_name: meta.recipientName,
-    channel: meta.channel,
-    target: meta.target,
-    pdf_r2_key: meta.r2Key,
-    issue_count: meta.issueCount,
-    high_count: meta.highCount,
-    delivery_status: outcome.status,
-    transport: outcome.transport,
-    provider_msg_id: outcome.providerMsgId,
-    error_detail: outcome.errorDetail,
-  };
-}
+const CRON_SITE_NUDGE = "0 4 * * *";
+const CRON_LEADERSHIP_DIGEST = "30 4 * * *";
+const CRON_DAILY_CLIENT_BRIEF = "41 5 * * *";
 
 function deriveRunStatus(dispatches: readonly PendingDispatchRecord[]): "completed" | "partial" | "failed" {
   if (dispatches.length === 0) return "completed";
@@ -111,44 +77,29 @@ function deriveRunStatus(dispatches: readonly PendingDispatchRecord[]): "complet
 
 async function persistRunAndDispatches(
   db: D1Database,
-  runId: string,
-  runType: AutomationJobType,
-  asOn: string,
-  triggerSource: "cron" | "manual",
-  summary: Record<string, unknown>,
-  dispatches: readonly PendingDispatchRecord[],
-  nowUtc: string,
+  opts: {
+    readonly runId: string;
+    readonly runType: AutomationJobType;
+    readonly asOn: string;
+    readonly triggerSource: "cron" | "manual";
+    readonly summary: Record<string, unknown>;
+    readonly dispatches: readonly PendingDispatchRecord[];
+    readonly nowUtc: string;
+  },
 ): Promise<AutomationRunRow> {
-  const status = deriveRunStatus(dispatches);
-  const summaryJson = JSON.stringify(summary);
+  const status = deriveRunStatus(opts.dispatches);
+  const summaryJson = JSON.stringify(opts.summary);
   const stmts = [
-    db.prepare(automationRunInsertSql).bind(runId, runType, asOn, triggerSource, status, summaryJson, nowUtc),
-    ...dispatches.map((d) =>
+    db.prepare(automationRunInsertSql).bind(opts.runId, opts.runType, opts.asOn, opts.triggerSource, status, summaryJson, opts.nowUtc),
+    ...opts.dispatches.map((d) =>
       db
         .prepare(dailyBriefDispatchInsertSql)
-        .bind(
-          d.dispatch_id,
-          runId,
-          asOn,
-          d.scope_key,
-          d.scope_label,
-          d.recipient_name,
-          d.channel,
-          d.target,
-          d.pdf_r2_key,
-          d.issue_count,
-          d.high_count,
-          d.delivery_status,
-          d.transport,
-          d.provider_msg_id,
-          d.error_detail,
-          nowUtc,
-        ),
+        .bind(d.dispatch_id, opts.runId, opts.asOn, d.scope_key, d.scope_label, d.recipient_name, d.channel, d.target, d.pdf_r2_key, d.issue_count, d.high_count, d.delivery_status, d.transport, d.provider_msg_id, d.error_detail, opts.nowUtc),
     ),
-    db.prepare(auditLogInsertSql).bind(nowUtc, `automation:${triggerSource}`, `automation_${runType}`, runId, summaryJson),
+    db.prepare(auditLogInsertSql).bind(opts.nowUtc, `automation:${opts.triggerSource}`, `automation_${opts.runType}`, opts.runId, summaryJson),
   ];
   await db.batch(stmts);
-  return { run_id: runId, run_type: runType, as_on: asOn, trigger_source: triggerSource, status, summary_json: summaryJson, created_at: nowUtc };
+  return { run_id: opts.runId, run_type: opts.runType, as_on: opts.asOn, trigger_source: opts.triggerSource, status, summary_json: summaryJson, created_at: opts.nowUtc };
 }
 
 function filterChannelRows(rows: readonly SiteIssueRow[], channel: WhatsappChannel): SiteIssueRow[] {
@@ -166,9 +117,7 @@ function otherChannelSites(channels: readonly WhatsappChannel[], currentKey: str
 }
 
 async function storePdfArchive(env: WorkerEnv, r2Key: string, pdfBytes: Uint8Array, scopeLabel: string, asOn: string): Promise<string> {
-  if (env.MEDIA_BUCKET === undefined) {
-    return "";
-  }
+  if (env.MEDIA_BUCKET === undefined) return "";
   await env.MEDIA_BUCKET.put(r2Key, pdfBytes, {
     httpMetadata: { contentType: "application/pdf" },
     customMetadata: { scope_label: scopeLabel, as_on: asOn },
@@ -176,89 +125,48 @@ async function storePdfArchive(env: WorkerEnv, r2Key: string, pdfBytes: Uint8Arr
   return r2Key;
 }
 
-function formatDailyWhatsappText(
-  header: string,
-  rows: readonly SiteIssueRow[],
-  asOn: string,
-  pdfUrl: string,
-  gmName: string,
-): { readonly messageText: string; readonly templateParams: readonly string[] } {
-  const highCount = rows.filter((r) => r.criticality === "High").length;
-  const aged14 = rows.filter((r) => r.aging_days >= ESCALATION_AGING_DAYS).length;
-  const lines = [
-    `*${header}* (${asOn})`,
-    `Open: *${rows.length}* | High: *${highCount}* | 14d+ Aged: *${aged14}*`,
-    `Planning GM: ${gmName}`,
-  ];
-  for (const r of rows.slice(0, 5)) {
-    lines.push(`- ${r.site_name} [${r.criticality || "Open"}, ${r.aging_days}d]: ${r.issue}`);
-  }
-  if (rows.length > 5) {
-    lines.push(`+ ${rows.length - 5} more item(s) in the attached Variqo PDF.`);
-  }
-  if (pdfUrl !== "") {
-    lines.push(`Variqo PDF Brief: ${pdfUrl}`);
-  }
-  const templateParams = [
-    header,
-    `Open: ${rows.length} | High: ${highCount} | Aged 14d+: ${aged14}`,
-    rows[0] !== undefined ? `${rows[0].site_name}: ${rows[0].issue}` : "All clear — 0 open issues.",
-    pdfUrl || `As on ${asOn} | GM: ${gmName}`,
-  ];
-  return { messageText: lines.join("\n"), templateParams };
-}
-
 async function dispatchCeoScope(
   env: WorkerEnv,
-  channel: WhatsappChannel,
-  allChannels: readonly WhatsappChannel[],
-  allRows: readonly SiteIssueRow[],
-  asOn: string,
-  gmName: string,
-  now: Date,
-  fetcher: KeyFetcher,
+  ctx: {
+    readonly channel: WhatsappChannel;
+    readonly allChannels: readonly WhatsappChannel[];
+    readonly readyRows: readonly SiteIssueRow[];
+    readonly signedUrls: ReadonlyMap<string, string>;
+    readonly asOn: string;
+    readonly gmName: string;
+    readonly now: Date;
+    readonly fetcher: KeyFetcher;
+  },
 ): Promise<PendingDispatchRecord[]> {
-  const scopedRows = filterChannelRows(allRows, channel);
+  const { channel, allChannels, readyRows, signedUrls, asOn, gmName, now, fetcher } = ctx;
+  const scopedRows = filterChannelRows(readyRows, channel);
   const scopeLabel = `${channel.ceo_name} (${channel.allowed_sites.join(", ") || "No sites"})`;
-  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: scopedRows, showCeoCol: false });
+  const pdfFilename = `Variqo_Escalation_Brief_${channel.channel_key}_${asOn}.pdf`;
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: scopedRows, showCeoCol: false, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/${channel.channel_key}.pdf`, pdfBytes, scopeLabel, asOn);
   const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
   const highCount = scopedRows.filter((r) => r.criticality === "High").length;
-  const msg = formatDailyWhatsappText(`VARIQO 10:30 AM BRIEF - ${channel.ceo_name}`, scopedRows, asOn, pdfUrl, gmName);
+  const { refs, loaded } = await loadScopeAttachments(env, scopedRows, signedUrls);
+  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: scopeLabel, rows: scopedRows, asOn, pdfUrl, gmName, attachments: refs });
+  const otherSites = otherChannelSites(allChannels, channel.channel_key);
+  const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 
   const waId = newAutoId("BD", now);
   const waRes = await deliverWhatsappDirect(
     env,
-    {
-      refId: waId,
-      siteName: channel.allowed_sites[0] ?? channel.channel_key,
-      channelKey: channel.channel_key,
-      recipientName: channel.ceo_name,
-      recipientRole: "ceo",
-      target: channel.ceo_target,
-      messageText: msg.messageText,
-      templateParams: msg.templateParams,
-      otherCeoSites: otherChannelSites(allChannels, channel.channel_key),
-    },
+    { refId: waId, siteName: channel.allowed_sites[0] ?? channel.channel_key, channelKey: channel.channel_key, recipientName: channel.ceo_name, recipientRole: "ceo", target: channel.ceo_target, messageText: msg.messageText, templateParams: msg.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: otherSites },
     fetcher,
     now,
   );
+  const attRecords = await sendSiteAttachmentsOnWhatsapp(env, { scopeKey: channel.channel_key, scopeLabel, recipientName: channel.ceo_name, recipientRole: "ceo", target: channel.ceo_target, otherCeoSites: otherSites, loaded, r2Key }, fetcher, now);
   const emailId = newAutoId("BD", now);
   const emailRes = await dispatchEmailMessage(
     env,
-    {
-      to: channel.ceo_email !== "" ? [channel.ceo_email] : [],
-      subject: `Variqo Daily Site Escalation Brief (${asOn}) - ${channel.ceo_name}`,
-      text: msg.messageText.replaceAll("*", ""),
-      attachment: { filename: `Variqo_Escalation_Brief_${channel.channel_key}_${asOn}.pdf`, bytes: pdfBytes },
-    },
+    { to: channel.ceo_email !== "" ? [channel.ceo_email] : [], subject: `Variqo Daily Site Escalation Brief (${asOn}) - ${channel.ceo_name}`, text: msg.messageText.replaceAll("*", "").replaceAll("_", ""), attachments: buildEmailAttachmentList(pdfFilename, pdfBytes, loaded) },
     fetcher,
   );
   const base = { scopeKey: channel.channel_key, scopeLabel, recipientName: channel.ceo_name, r2Key, issueCount: scopedRows.length, highCount };
-  return [
-    buildDispatchRecord(waId, { ...base, channel: "whatsapp", target: channel.ceo_target }, waRes),
-    buildDispatchRecord(emailId, { ...base, channel: "email", target: channel.ceo_email }, emailRes),
-  ];
+  return [buildDispatchRecord(waId, { ...base, channel: "whatsapp", target: channel.ceo_target }, waRes), ...attRecords, buildDispatchRecord(emailId, { ...base, channel: "email", target: channel.ceo_email }, emailRes)];
 }
 
 function collectGmWhatsappTargets(env: WorkerEnv, channels: readonly WhatsappChannel[]): Array<{ name: string; target: string }> {
@@ -284,65 +192,46 @@ function collectGmWhatsappTargets(env: WorkerEnv, channels: readonly WhatsappCha
 
 async function dispatchGmScope(
   env: WorkerEnv,
-  channels: readonly WhatsappChannel[],
-  allRows: readonly SiteIssueRow[],
-  asOn: string,
-  gmName: string,
-  now: Date,
-  fetcher: KeyFetcher,
+  ctx: {
+    readonly channels: readonly WhatsappChannel[];
+    readonly readyRows: readonly SiteIssueRow[];
+    readonly signedUrls: ReadonlyMap<string, string>;
+    readonly asOn: string;
+    readonly gmName: string;
+    readonly now: Date;
+    readonly fetcher: KeyFetcher;
+  },
 ): Promise<PendingDispatchRecord[]> {
+  const { channels, readyRows, signedUrls, asOn, gmName, now, fetcher } = ctx;
   const scopeLabel = `All Sites - ${gmName}`;
-  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: allRows, showCeoCol: true });
+  const pdfFilename = `Variqo_All_Sites_Brief_${asOn}.pdf`;
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: readyRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/gm_planning.pdf`, pdfBytes, scopeLabel, asOn);
   const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
-  const highCount = allRows.filter((r) => r.criticality === "High").length;
-  const msg = formatDailyWhatsappText(`VARIQO 10:30 AM ALL-SITES BRIEF - ${gmName}`, allRows, asOn, pdfUrl, gmName);
+  const highCount = readyRows.filter((r) => r.criticality === "High").length;
+  const { refs, loaded } = await loadScopeAttachments(env, readyRows, signedUrls);
+  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites Roll-Up", rows: readyRows, asOn, pdfUrl, gmName, attachments: refs });
+  const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 
   const records: PendingDispatchRecord[] = [];
   for (const gmTarget of collectGmWhatsappTargets(env, channels)) {
     const waId = newAutoId("BD", now);
     const waRes = await deliverWhatsappDirect(
       env,
-      {
-        refId: waId,
-        siteName: "ALL-SITES",
-        channelKey: "gm_planning",
-        recipientName: gmTarget.name,
-        recipientRole: "cc",
-        target: gmTarget.target,
-        messageText: msg.messageText,
-        templateParams: msg.templateParams,
-        otherCeoSites: [],
-      },
+      { refId: waId, siteName: "ALL-SITES", channelKey: "gm_planning", recipientName: gmTarget.name, recipientRole: "cc", target: gmTarget.target, messageText: msg.messageText, templateParams: msg.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] },
       fetcher,
       now,
     );
-    records.push(
-      buildDispatchRecord(
-        waId,
-        { scopeKey: "gm_planning", scopeLabel, recipientName: gmTarget.name, channel: "whatsapp", target: gmTarget.target, r2Key, issueCount: allRows.length, highCount },
-        waRes,
-      ),
-    );
+    records.push(buildDispatchRecord(waId, { scopeKey: "gm_planning", scopeLabel, recipientName: gmTarget.name, channel: "whatsapp", target: gmTarget.target, r2Key, issueCount: readyRows.length, highCount }, waRes));
+    records.push(...(await sendSiteAttachmentsOnWhatsapp(env, { scopeKey: "gm_planning", scopeLabel, recipientName: gmTarget.name, recipientRole: "cc", target: gmTarget.target, otherCeoSites: [], loaded, r2Key }, fetcher, now)));
   }
   const gmEmail = (env.GM_PLANNING_EMAIL ?? "").trim();
   const emailRes = await dispatchEmailMessage(
     env,
-    {
-      to: gmEmail !== "" ? [gmEmail] : [],
-      subject: `Variqo All-Sites Daily Escalation Brief (${asOn}) - ${gmName}`,
-      text: msg.messageText.replaceAll("*", ""),
-      attachment: { filename: `Variqo_All_Sites_Brief_${asOn}.pdf`, bytes: pdfBytes },
-    },
+    { to: gmEmail !== "" ? [gmEmail] : [], subject: `Variqo All-Sites Daily Escalation Brief (${asOn}) - ${gmName}`, text: msg.messageText.replaceAll("*", "").replaceAll("_", ""), attachments: buildEmailAttachmentList(pdfFilename, pdfBytes, loaded) },
     fetcher,
   );
-  records.push(
-    buildDispatchRecord(
-      newAutoId("BD", now),
-      { scopeKey: "gm_planning", scopeLabel, recipientName: gmName, channel: "email", target: gmEmail, r2Key, issueCount: allRows.length, highCount },
-      emailRes,
-    ),
-  );
+  records.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "gm_planning", scopeLabel, recipientName: gmName, channel: "email", target: gmEmail, r2Key, issueCount: readyRows.length, highCount }, emailRes));
   return records;
 }
 
@@ -352,55 +241,43 @@ export async function runSiteNudgeJob(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
-  const compliance = await computeSiteCompliance(env.DB_ISSUES, now);
-  const needsNudge = compliance.sites.filter((s) => s.open_count > 0 && (!s.updated_today || s.stale_count > 0));
-  const baseUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
+  const [compliance, members] = await Promise.all([computeSiteCompliance(env.DB_ISSUES, now), listActiveMemberContacts(env.DB_ISSUES)]);
+  const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
+  const flagged = compliance.sites
+    .filter((s) => !s.updated_today || s.incomplete_count > 0 || s.stale_count > 0)
+    .map((site) => ({ site, fmt: formatSiteNudgeText(site, compliance.as_on, portalUrl) }));
+  const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
   const dispatches: PendingDispatchRecord[] = [];
+  const memberByEmail = new Map(members.map((m) => [m.email.toLowerCase(), m]));
 
-  for (const site of needsNudge) {
-    const id = newAutoId("BD", now);
-    const text = [
-      `Variqo 9:00 AM Update Reminder — ${site.site_name} (${compliance.as_on})`,
-      `Open issues: ${site.open_count} | High: ${site.high_count} | Stale (>=3d): ${site.stale_count}`,
-      `Please review and update before the 10:30 AM IST Client Brief: ${baseUrl}/`,
-    ].join("\n");
-    const res = await dispatchEmailMessage(
-      env,
-      {
-        to: site.site_team_emails,
-        subject: `[Variqo Reminder] Update ${site.site_name} issues before 10:30 AM Client Brief`,
-        text,
-      },
-      fetcher,
-    );
-    dispatches.push({
-      dispatch_id: id,
-      scope_key: `site_${site.site_name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "_")}`,
-      scope_label: `9:00 AM Nudge - ${site.site_name}`,
-      recipient_name: `${site.site_name} Site Team`,
-      channel: "email",
-      target: site.site_team_emails.join(", "),
-      pdf_r2_key: "",
-      issue_count: site.open_count,
-      high_count: site.high_count,
-      delivery_status: res.status,
-      transport: res.transport,
-      provider_msg_id: res.providerMsgId,
-      error_detail: res.errorDetail,
-    });
+  for (const item of flagged) {
+    const scopeKey = `site_${item.site.site_name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "_")}`;
+    const emailRes = await dispatchEmailMessage(env, { to: item.site.site_team_emails, subject: `[Variqo 9:30 AM Reminder] Update ${item.site.site_name}`, text: item.fmt.messageText.replaceAll("*", "") }, fetcher);
+    dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey, scopeLabel: `09:30 AM Nudge - ${item.site.site_name}`, recipientName: `${item.site.site_name} Site Team`, channel: "email", target: item.site.site_team_emails.join(", "), r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count }, emailRes));
+
+    for (const email of item.site.site_team_emails) {
+      const m = memberByEmail.get(email.toLowerCase());
+      const waTarget = m?.whatsapp_phone ?? "";
+      if (waTarget === "") continue;
+      const waId = newAutoId("BD", now);
+      const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: item.site.site_name, channelKey: scopeKey, recipientName: m?.name ?? email, recipientRole: "internal", target: waTarget, messageText: item.fmt.messageText, templateParams: item.fmt.templateParams, templateName: nudgeTpl, otherCeoSites: [] }, fetcher, now);
+      dispatches.push(buildDispatchRecord(waId, { scopeKey, scopeLabel: `09:30 AM Nudge - ${item.site.site_name}`, recipientName: m?.name ?? email, channel: "whatsapp", target: waTarget, r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count }, waRes));
+    }
   }
 
-  const runId = newAutoId("AR", now);
-  const run = await persistRunAndDispatches(
-    env.DB_ISSUES,
-    runId,
-    "site_nudge",
-    compliance.as_on,
-    triggerSource,
-    { nudged_sites: needsNudge.map((s) => s.site_name), count: needsNudge.length },
-    dispatches,
-    now.toISOString(),
-  );
+  if (flagged.length > 0) {
+    const leadership = resolveLeadershipContacts(env, members);
+    const leadFmt = formatLeadershipNudgeText(flagged.map((f) => ({ site: f.site, reason: f.fmt.reason })), compliance.as_on, portalUrl);
+    const leadEmailRes = await dispatchEmailMessage(env, { to: leadership.emails, subject: `[Variqo 9:30 AM Compliance] ${flagged.length} site(s) pending or incomplete`, text: leadFmt.messageText.replaceAll("*", "") }, fetcher);
+    dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "leadership_nudge", scopeLabel: "09:30 AM Leadership Compliance Alert", recipientName: "Partner / ED / Projects / Rohit", channel: "email", target: leadership.emails.join(", "), r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high }, leadEmailRes));
+    for (const leader of leadership.waTargets) {
+      const waId = newAutoId("BD", now);
+      const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: "LEADERSHIP", channelKey: "leadership_nudge", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: leadFmt.messageText, templateParams: leadFmt.templateParams, templateName: nudgeTpl, otherCeoSites: [] }, fetcher, now);
+      dispatches.push(buildDispatchRecord(waId, { scopeKey: "leadership_nudge", scopeLabel: "09:30 AM Leadership Compliance Alert", recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high }, waRes));
+    }
+  }
+
+  const run = await persistRunAndDispatches(env.DB_ISSUES, { runId: newAutoId("AR", now), runType: "site_nudge", asOn: compliance.as_on, triggerSource, summary: { nudged_sites: flagged.map((f) => f.site.site_name), count: flagged.length }, dispatches, nowUtc: now.toISOString() });
   return { run, dispatches };
 }
 
@@ -410,58 +287,37 @@ export async function runLeadershipDigestJob(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
-  const compliance = await computeSiteCompliance(env.DB_ISSUES, now);
-  const recipients = (env.LEADERSHIP_EMAILS ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter((s) => s.includes("@"));
-  const pendingNames = compliance.sites.filter((s) => s.open_count > 0 && !s.updated_today).map((s) => s.site_name);
-  const baseUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  const text = [
-    `Variqo 9:45 AM Leadership Visibility Digest (${compliance.as_on})`,
-    `Sites updated today: ${compliance.updated_today_count}/${compliance.total_sites}`,
-    `Total Open: ${compliance.total_open} | High: ${compliance.total_high} | Aged 14d+: ${compliance.total_aged_14} | Stale (>=3d): ${compliance.total_stale}`,
-    `Sites pending update today: ${pendingNames.join(", ") || "None"}`,
-    `10:30 AM Client Briefs auto-deliver on schedule. Live view: ${baseUrl}/`,
-  ].join("\n");
+  const [compliance, issuesRes, channels, members] = await Promise.all([
+    computeSiteCompliance(env.DB_ISSUES, now),
+    listSiteIssues(env.DB_ISSUES, null, false, now),
+    fetchAllChannels(env.DB_ISSUES),
+    listActiveMemberContacts(env.DB_ISSUES),
+  ]);
+  const readyRows = issuesRes.rows.filter((r) => r.client_hold === 0);
+  const heldRows = issuesRes.rows.filter((r) => r.client_hold === 1);
+  const signedUrls = await loadSignedAttachmentMap(env, readyRows, now);
+  const pdfFilename = `Variqo_10AM_Leadership_Review_${compliance.as_on}.pdf`;
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: "10:00 AM Leadership Review (Queued for 11:11 AM)", asOn: compliance.as_on, rows: readyRows, showCeoCol: true, attachmentUrls: signedUrls });
+  const r2Key = await storePdfArchive(env, `briefs/${compliance.as_on}/leadership_preview.pdf`, pdfBytes, "10:00 AM Leadership Review", compliance.as_on);
+  const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
+  const ceoCounts = channels.filter((c) => c.active === 1).map((c) => `${c.ceo_name}: ${filterChannelRows(readyRows, c).length}`);
+  const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
+  const fmt = formatLeadershipPreviewText({ asOn: compliance.as_on, compliance, readyRows, heldRows, ceoCounts, pdfUrl, portalUrl });
+  const leadership = resolveLeadershipContacts(env, members);
+  const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 
-  const res = await dispatchEmailMessage(
-    env,
-    { to: recipients, subject: `Variqo 9:45 AM Leadership Visibility (${compliance.as_on})`, text },
-    fetcher,
-  );
-  const dispatch: PendingDispatchRecord = {
-    dispatch_id: newAutoId("BD", now),
-    scope_key: "leadership_digest",
-    scope_label: "9:45 AM Partner / ED / Projects Visibility",
-    recipient_name: "Variqo Leadership",
-    channel: "email",
-    target: recipients.join(", "),
-    pdf_r2_key: "",
-    issue_count: compliance.total_open,
-    high_count: compliance.total_high,
-    delivery_status: res.status,
-    transport: res.transport,
-    provider_msg_id: res.providerMsgId,
-    error_detail: res.errorDetail,
-  };
-  const run = await persistRunAndDispatches(
-    env.DB_ISSUES,
-    newAutoId("AR", now),
-    "leadership_digest",
-    compliance.as_on,
-    triggerSource,
-    {
-      updated_today: compliance.updated_today_count,
-      total_sites: compliance.total_sites,
-      pending_sites: pendingNames,
-      total_open: compliance.total_open,
-      total_high: compliance.total_high,
-    },
-    [dispatch],
-    now.toISOString(),
-  );
-  return { run, dispatches: [dispatch] };
+  const dispatches: PendingDispatchRecord[] = [];
+  const emailRes = await dispatchEmailMessage(env, { to: leadership.emails, subject: `Variqo 10:00 AM Pre-Send Review (${compliance.as_on}) — ${readyRows.length} Ready for 11:11 AM`, text: fmt.messageText.replaceAll("*", ""), attachment: { filename: pdfFilename, bytes: pdfBytes, contentType: "application/pdf" } }, fetcher);
+  dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "leadership_digest", scopeLabel: "10:00 AM Leadership Pre-Send Review", recipientName: "Partner / ED / Projects / Rohit", channel: "email", target: leadership.emails.join(", "), r2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length }, emailRes));
+
+  for (const leader of leadership.waTargets) {
+    const waId = newAutoId("BD", now);
+    const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: "LEADERSHIP-PREVIEW", channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] }, fetcher, now);
+    dispatches.push(buildDispatchRecord(waId, { scopeKey: "leadership_digest", scopeLabel: "10:00 AM Leadership Pre-Send Review", recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length }, waRes));
+  }
+
+  const run = await persistRunAndDispatches(env.DB_ISSUES, { runId: newAutoId("AR", now), runType: "leadership_digest", asOn: compliance.as_on, triggerSource, summary: { updated_today: compliance.updated_today_count, total_sites: compliance.total_sites, ready_count: readyRows.length, held_count: heldRows.length }, dispatches, nowUtc: now.toISOString() });
+  return { run, dispatches };
 }
 
 export async function runDailyClientBriefJob(
@@ -471,29 +327,27 @@ export async function runDailyClientBriefJob(
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
   const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, false, now), fetchAllChannels(env.DB_ISSUES)]);
+  const readyRows = issuesRes.rows.filter((r) => r.client_hold === 0);
+  const heldCount = issuesRes.rows.length - readyRows.length;
+  const signedUrls = await loadSignedAttachmentMap(env, readyRows, now);
   const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
   const dispatches: PendingDispatchRecord[] = [];
 
   for (const ch of channels) {
     if (ch.active !== 1) continue;
-    dispatches.push(...(await dispatchCeoScope(env, ch, channels, issuesRes.rows, issuesRes.as_on, gmName, now, fetcher)));
+    dispatches.push(...(await dispatchCeoScope(env, { channel: ch, allChannels: channels, readyRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher })));
   }
-  dispatches.push(...(await dispatchGmScope(env, channels, issuesRes.rows, issuesRes.as_on, gmName, now, fetcher)));
+  dispatches.push(...(await dispatchGmScope(env, { channels, readyRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher })));
 
-  const run = await persistRunAndDispatches(
-    env.DB_ISSUES,
-    newAutoId("AR", now),
-    "daily_client_brief",
-    issuesRes.as_on,
+  const run = await persistRunAndDispatches(env.DB_ISSUES, {
+    runId: newAutoId("AR", now),
+    runType: "daily_client_brief",
+    asOn: issuesRes.as_on,
     triggerSource,
-    {
-      ceo_channels: channels.filter((c) => c.active === 1).length,
-      open_issues: issuesRes.rows.length,
-      dispatch_count: dispatches.length,
-    },
+    summary: { ceo_channels: channels.filter((c) => c.active === 1).length, ready_issues: readyRows.length, held_skipped: heldCount, dispatch_count: dispatches.length },
     dispatches,
-    now.toISOString(),
-  );
+    nowUtc: now.toISOString(),
+  });
   return { run, dispatches };
 }
 
@@ -512,24 +366,20 @@ export async function getAutomationDashboard(
   readonly recent_runs: readonly AutomationRunRow[];
   readonly recent_dispatches: readonly DailyBriefDispatchRow[];
 }> {
-  if (actor.role !== "admin") {
-    throw new HttpError(403, "forbidden", "admin role required");
-  }
+  if (actor.role !== "admin") throw new HttpError(403, "forbidden", "admin role required");
   const [compliance, runsRes, dispRes] = await Promise.all([
     computeSiteCompliance(db, now),
     db.prepare(automationRunsRecentSql).bind("", 20).all<AutomationRunRow>(),
     db.prepare(dailyBriefDispatchesRecentSql).bind("", 50).all<DailyBriefDispatchRow>(),
   ]);
   const dispatches = await Promise.all(
-    dispRes.results.map(async (d) =>
-      d.pdf_r2_key === "" ? d : { ...d, pdf_url: await createSignedBriefUrl(env, d.pdf_r2_key, now) },
-    ),
+    dispRes.results.map(async (d) => (d.pdf_r2_key === "" ? d : { ...d, pdf_url: await createSignedBriefUrl(env, d.pdf_r2_key, now) })),
   );
   return {
     schedule: {
-      site_nudge_ist: "09:00 IST (30 3 * * * UTC)",
-      leadership_digest_ist: "09:45 IST (15 4 * * * UTC)",
-      daily_client_brief_ist: "10:30 IST (0 5 * * * UTC)",
+      site_nudge_ist: "09:30 IST (0 4 * * * UTC)",
+      leadership_digest_ist: "10:00 IST (30 4 * * * UTC)",
+      daily_client_brief_ist: "11:11 IST (41 5 * * * UTC)",
     },
     whatsapp_transport: normalizeTransport(env.WHATSAPP_TRANSPORT),
     email_transport: normalizeEmailTransport(env.EMAIL_TRANSPORT),
@@ -548,9 +398,7 @@ export async function runManualAutomationJob(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
-  if (actor.role !== "admin") {
-    throw new HttpError(403, "forbidden", "admin role required");
-  }
+  if (actor.role !== "admin") throw new HttpError(403, "forbidden", "admin role required");
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);

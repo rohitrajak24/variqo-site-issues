@@ -134,7 +134,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
 
     const updateBtn = root.querySelector('tr[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement;
     updateBtn.click();
-    const statusInput = form.querySelector('input[name="current_status"]') as HTMLInputElement;
+    const statusInput = form.querySelector('textarea[name="current_status"]') as HTMLTextAreaElement;
     statusInput.value = "18 piles/day after rig 2";
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
@@ -152,7 +152,8 @@ describe("standalone mobile daily site escalation issues UI", () => {
     const newIssueBtn = root.querySelector('button[data-action="new-issue"]') as HTMLButtonElement;
     newIssueBtn.click();
     (form.querySelector('input[name="site_name"]') as HTMLInputElement).value = "Site Alpha";
-    (form.querySelector('input[name="issue"]') as HTMLInputElement).value = "Batching plant sensor fault";
+    (form.querySelector('button[data-crit-pill="High"]') as HTMLButtonElement).click();
+    (form.querySelector('textarea[name="issue"]') as HTMLTextAreaElement).value = "Batching plant sensor fault";
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
 
@@ -497,18 +498,36 @@ function handleMockWaAdmin(
     expect(accessLogoutCalled).toBe(1);
   });
 
-  it("renders site photo badge, compliance strip, automation console, and queues offline saves", async () => {
-    const rowWithPhoto = { ...ROW_1, photo_key: "PH_20261205_abc123" };
+  it("renders site attachment badge, compliance strip, Hold/Show Resolved, automation console, and queues offline saves", async () => {
+    const rowWithPhoto = { ...ROW_1, photo_key: "PH_20261205_abc123", attachment_name: "pier_drawing.pdf", client_hold: 0 };
+    const heldCalls: Array<{ id: string; hold: number }> = [];
+    const resolvedToggles: boolean[] = [];
     const card = siteIssuesCard(
       { ...LIST, rows: [rowWithPhoto] },
       true,
-      { save: async () => rowWithPhoto, reload: () => {} },
+      {
+        save: async () => rowWithPhoto,
+        reload: () => {},
+        toggleHold: async (id, hold) => {
+          heldCalls.push({ id, hold });
+          return { ...rowWithPhoto, client_hold: hold };
+        },
+        includeResolved: false,
+        onToggleResolved: (inc) => resolvedToggles.push(inc),
+      },
       null,
       ["LBG", "SLB"],
     );
     const photoLink = card.querySelector("a.photo-link-badge") as HTMLAnchorElement;
     expect(photoLink).not.toBeNull();
-    expect(photoLink.getAttribute("href")).toContain("/photos/PH_20261205_abc123");
+    expect(photoLink.getAttribute("href")).toContain("/attachments/PH_20261205_abc123");
+    expect(photoLink.textContent).toContain("pier_drawing.pdf");
+    expect(card.querySelector('[data-card="ceo-queue-preview"]')).not.toBeNull();
+    (card.querySelector('button[data-action="toggle-hold"]') as HTMLButtonElement).click();
+    await settle();
+    expect(heldCalls).toEqual([{ id: rowWithPhoto.entry_id, hold: 1 }]);
+    (card.querySelector('button[data-action="toggle-resolved"]') as HTMLButtonElement).click();
+    expect(resolvedToggles).toEqual([true]);
 
     const ranJobs: string[] = [];
     const compStrip = siteComplianceStrip(
