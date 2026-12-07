@@ -167,7 +167,13 @@ function buildRows(
     if (opts.canEnter) {
       cells.push(buildRowActionCells(row, opts));
     }
-    const trAttrs: Record<string, string> = { "data-entry": row.entry_id, "data-site": row.site_name, "data-resolved": String(row.resolved) };
+    const trAttrs: Record<string, string> = {
+      "data-entry": row.entry_id,
+      "data-site": row.site_name,
+      "data-resolved": String(row.resolved),
+      "data-criticality": row.criticality || "Open",
+      "data-held": row.client_hold === 1 ? "1" : "0",
+    };
     if (isResolved) trAttrs["class"] = "is-resolved";
     return el("tr", trAttrs, cells);
   });
@@ -233,19 +239,29 @@ function filterRows(
   });
 }
 
-function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[]): void {
+function renderKpiStrip(
+  host: HTMLElement,
+  visible: readonly SiteIssueRow[],
+  activeCrit: string,
+  onTapKpi: (kind: "open" | "high" | "aged" | "sites") => void,
+): void {
   const highCount = visible.filter((r) => r.criticality === "High").length;
   const agedCount = visible.filter((r) => r.aging_days >= 14).length;
   const siteCount = new Set(visible.map((r) => r.site_name)).size;
-  const cards: Array<readonly [string, number, string]> = [
-    ["Open Issues", visible.length, "kpi-card"],
-    ["High Priority", highCount, "kpi-card kpi-danger"],
-    ["Aged 14+ Days", agedCount, "kpi-card kpi-warn"],
-    ["Active Sites", siteCount, "kpi-card"],
+  const cards: Array<readonly ["open" | "high" | "aged" | "sites", string, number, string]> = [
+    ["open", "Open Issues", visible.length, "kpi-card"],
+    ["high", "High Priority", highCount, activeCrit === "High" ? "kpi-card kpi-danger is-active" : "kpi-card kpi-danger"],
+    ["aged", "Aged 14+ Days", agedCount, "kpi-card kpi-warn"],
+    ["sites", "Active Sites", siteCount, "kpi-card"],
   ];
   host.replaceChildren(
-    ...cards.map(([label, val, cls]) =>
-      el("div", { class: cls }, [el("span", { class: "kpi-label" }, [label]), el("strong", { class: "kpi-value" }, [String(val)])]),
+    ...cards.map(([kind, label, val, cls]) =>
+      btn(
+        cls,
+        [el("span", { class: "kpi-label" }, [label]), el("strong", { class: "kpi-value" }, [String(val)])],
+        () => onTapKpi(kind),
+        { "data-kpi": kind },
+      ),
     ),
   );
 }
@@ -286,8 +302,7 @@ function buildCeoQueueStrip(
   };
 }
 
-function buildCritFilterGroup(onSelect: (crit: string) => void): HTMLElement {
-  let active = "";
+function buildCritFilterGroup(onSelect: (crit: string) => void): { readonly node: HTMLElement; readonly syncActive: (crit: string) => void } {
   const buttons = (
     [
       ["", "All"],
@@ -299,18 +314,23 @@ function buildCritFilterGroup(onSelect: (crit: string) => void): HTMLElement {
       val === "" ? "filter-chip is-active" : "filter-chip",
       [label],
       () => {
-        active = val;
-        for (const b of buttons) b.node.classList.toggle("is-active", b.value === active);
-        onSelect(active);
+        syncActive(val);
+        onSelect(val);
       },
       { "data-crit-filter": val || "all" },
     );
     return { value: val, node };
   });
-  return el("div", { class: "form-field" }, [
-    el("span", {}, ["Priority"]),
-    el("div", { class: "filter-chips", role: "group", "aria-label": "Filter by priority" }, buttons.map((b) => b.node)),
-  ]);
+  const syncActive = (crit: string): void => {
+    for (const b of buttons) b.node.classList.toggle("is-active", b.value === crit);
+  };
+  return {
+    node: el("div", { class: "form-field" }, [
+      el("span", {}, ["Priority"]),
+      el("div", { class: "filter-chips", role: "group", "aria-label": "Filter by priority" }, buttons.map((b) => b.node)),
+    ]),
+    syncActive,
+  };
 }
 
 function resolvePdfExport(
@@ -376,6 +396,23 @@ function buildExportControls(
   return out;
 }
 
+function buildSectionHeader(
+  filterSelect: HTMLSelectElement,
+  searchInput: HTMLInputElement,
+  critNode: HTMLElement,
+  countPill: HTMLElement,
+  exportControls: readonly HTMLElement[],
+  onNewIssue: (() => void) | null,
+): HTMLElement {
+  const filterBar = el("div", { class: "filter-bar" }, [field("Search", searchInput), field("Site filter", filterSelect), critNode]);
+  const exportBar = el("div", { class: "export-bar" }, exportControls);
+  const titleBtns: HTMLElement[] = [el("div", { class: "issues-title-meta" }, [el("h2", {}, ["Site Escalations"]), countPill])];
+  if (onNewIssue !== null) {
+    titleBtns.push(btn("btn btn-main", ["+ Add New Issue"], onNewIssue, { "data-action": "new-issue" }));
+  }
+  return el("div", { class: "issues-section-head" }, [el("div", { class: "issues-title-row" }, titleBtns), filterBar, exportBar]);
+}
+
 export function siteIssuesCard(
   list: SiteIssueList,
   canEnter: boolean,
@@ -399,54 +436,51 @@ export function siteIssuesCard(
   let critFilter = "";
   let ceoFilterSites: readonly string[] | null = null;
   let currentVisible: readonly SiteIssueRow[] = list.rows;
+  const countPill = el("span", { class: "section-count-pill", "data-issue-count": "true" }, [`${list.rows.length}`]);
   const actionMsg = messageLine();
   const handleResolve = makeResolveHandler(actions, actionMsg);
   const handleHold = makeHoldHandler(actions, actionMsg);
+  const critGroup = buildCritFilterGroup((c) => {
+    critFilter = c;
+    redraw();
+  });
+  const queueStrip = isAdmin ? buildCeoQueueStrip(list.rows, (key, scopeSites) => { ceoFilterSites = scopeSites; queueStrip?.syncActive(key); redraw(); }) : null;
+  const handleTapKpi = (kind: "open" | "high" | "aged" | "sites"): void => {
+    if (kind === "high") critFilter = critFilter === "High" ? "" : "High";
+    else if (kind === "open") {
+      critFilter = "";
+      filterSelect.value = "";
+      searchInput.value = "";
+      ceoFilterSites = null;
+      queueStrip?.syncActive("all");
+    } else {
+      tableHost.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    critGroup.syncActive(critFilter);
+    redraw();
+  };
   const redraw = (): void => {
     currentVisible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value, ceoFilterSites);
-    renderKpiStrip(kpiHost, currentVisible);
+    countPill.textContent = `${currentVisible.length} shown`;
+    renderKpiStrip(kpiHost, currentVisible, critFilter, handleTapKpi);
     if (currentVisible.length === 0) {
       tableHost.replaceChildren(noData("No matching site issues."));
       return;
     }
     const heads = ["Site", "Issue", "Criticality", "Aging", "Timeline", "Responsibility", "Impact", "Current status", "CEOs", "Planning GM", "Updated By", ...(canEnter ? ["Actions"] : [])];
-    tableHost.replaceChildren(
-      entryTable(
-        "Daily site escalation issues",
-        `Showing ${currentVisible.length} issue(s) as on ${list.as_on} — tap Update to revise status`,
-        heads,
-        buildRows(currentVisible, { canEnter, isAdmin, canHold: isAdmin && actions.toggleHold !== undefined, onUpdate: (r) => editor?.prefillUpdate(r), onResolve: handleResolve, onToggleHold: handleHold }),
-      ),
-    );
+    tableHost.replaceChildren(entryTable("Daily site escalation issues", `Showing ${currentVisible.length} issue(s) as on ${list.as_on} — tap Update to revise status`, heads, buildRows(currentVisible, { canEnter, isAdmin, canHold: isAdmin && actions.toggleHold !== undefined, onUpdate: (r) => editor?.prefillUpdate(r), onResolve: handleResolve, onToggleHold: handleHold })));
   };
 
   filterSelect.addEventListener("change", redraw);
   searchInput.addEventListener("input", redraw);
-  const queueStrip = isAdmin
-    ? buildCeoQueueStrip(list.rows, (key, scopeSites) => {
-        ceoFilterSites = scopeSites;
-        queueStrip?.syncActive(key);
-        redraw();
-      })
-    : null;
-
-  const toolbarItems: HTMLElement[] = [
-    field("Site filter", filterSelect),
-    field("Search", searchInput),
-    buildCritFilterGroup((c) => {
-      critFilter = c;
-      redraw();
-    }),
-    ...buildExportControls(list, allowedSites, actions, () => currentVisible, () => filterSelect.value),
-  ];
-  if (editor !== null) {
-    toolbarItems.push(btn("btn btn-main", ["+ Add New Issue"], () => editor.startNew(filterSelect.value), { "data-action": "new-issue" }));
-  }
+  const exportControls = buildExportControls(list, allowedSites, actions, () => currentVisible, () => filterSelect.value);
+  const sectionHead = buildSectionHeader(filterSelect, searchInput, critGroup.node, countPill, exportControls, editor !== null ? () => editor.startNew(filterSelect.value) : null);
   redraw();
 
   const children: HTMLElement[] = [kpiHost];
   if (queueStrip !== null) children.push(queueStrip.node);
   if (editor !== null) children.push(editor.node);
-  children.push(el("div", { class: "issues-section-head" }, [el("h2", {}, ["Site Escalations"]), el("div", { class: "form-toolbar" }, toolbarItems)]), actionMsg, tableHost);
+  children.push(sectionHead, actionMsg, tableHost);
   return el("section", { class: "card form-card", "data-card": "site-issues" }, children);
 }

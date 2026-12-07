@@ -91,11 +91,11 @@ export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): 
     const href = resolveDownloadHref(m.media_url ?? "");
     const mediaCell = href !== "" ? el("a", { class: "photo-link-badge", href, target: "_blank", rel: "noopener" }, [m.media_name || "View File"]) : el("span", {}, ["-"]);
     return el("tr", {}, [
-      el("td", { class: "num-cell" }, [fmtIst(m.received_at)]),
-      el("td", {}, [`${m.sender_name || m.sender_phone} · ${roleTag}`]),
-      el("td", {}, [m.message_text]),
-      el("td", {}, [mediaCell]),
-      el("td", {}, [`WA: ${m.forwarded_wa_status || "-"} | Email: ${m.forwarded_email_status || "-"}`]),
+      el("td", { class: "num-cell", "data-label": "Received" }, [fmtIst(m.received_at)]),
+      el("td", { "data-label": "From" }, [`${m.sender_name || m.sender_phone} · ${roleTag}`]),
+      el("td", { "data-label": "Message" }, [m.message_text]),
+      el("td", { "data-label": "Attachment" }, [mediaCell]),
+      el("td", { "data-label": "Status" }, [`WA: ${m.forwarded_wa_status || "-"} | Email: ${m.forwarded_email_status || "-"}`]),
     ]);
   });
   return el("section", { class: "card form-card urgent-client-card", "data-card": "client-messages" }, [
@@ -136,13 +136,13 @@ function buildDispatchesTable(state: AutomationState): HTMLElement {
     const href = resolveDownloadHref(d.pdf_url ?? "");
     const pdfCell = href !== "" ? el("a", { class: "photo-link-badge", href, target: "_blank", rel: "noopener" }, ["Variqo PDF"]) : el("span", {}, ["-"]);
     return el("tr", {}, [
-      el("td", { class: "num-cell" }, [fmtIst(d.created_at)]),
-      el("td", {}, [d.scope_label]),
-      el("td", {}, [`${d.recipient_name} (${d.channel.toUpperCase()})`]),
-      el("td", { class: "num-cell" }, [`${d.issue_count} open (${d.high_count}H)`]),
-      el("td", {}, [el("span", { class: STATUS_BADGE[d.delivery_status] ?? "badge badge-open" }, [`${d.delivery_status} · ${d.transport}`])]),
-      el("td", {}, [pdfCell]),
-      el("td", {}, [d.error_detail || d.provider_msg_id || "-"]),
+      el("td", { class: "num-cell", "data-label": "When" }, [fmtIst(d.created_at)]),
+      el("td", { "data-label": "Scope" }, [d.scope_label]),
+      el("td", { "data-label": "Recipient" }, [`${d.recipient_name} (${d.channel.toUpperCase()})`]),
+      el("td", { class: "num-cell", "data-label": "Issues" }, [`${d.issue_count} open (${d.high_count}H)`]),
+      el("td", { "data-label": "Status" }, [el("span", { class: STATUS_BADGE[d.delivery_status] ?? "badge badge-open" }, [`${d.delivery_status} · ${d.transport}`])]),
+      el("td", { "data-label": "PDF" }, [pdfCell]),
+      el("td", { "data-label": "Note" }, [d.error_detail || d.provider_msg_id || "-"]),
     ]);
   });
   return entryTable("11:11 AM Brief Dispatches & PDF Archive", "Every CEO brief is isolated to that CEO's sites and archived in R2", ["When (IST)", "Scope", "Recipient", "Issues", "Status", "PDF", "Receipt / Note"], rows);

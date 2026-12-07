@@ -614,4 +614,62 @@ function handleMockWaAdmin(
     expect(flushed).toEqual({ flushed: 1, remaining: 0 });
     expect(loadOfflineQueue().length).toBe(0);
   });
+
+  it("supports collapsible mobile sheet composer, admin site chips, interactive KPI filters, and mobile bottom nav", async () => {
+    const adminCard = siteIssuesCard(LIST, true, { save: async () => ROW_1, reload: () => {} }, null, []);
+    const shell = adminCard.querySelector('[data-composer-shell="true"]') as HTMLElement;
+    expect(shell).not.toBeNull();
+    expect(shell.classList.contains("is-open")).toBe(false);
+
+    // Admin gets 1-tap site chips even when defaultSites is empty
+    const adminSiteChip = adminCard.querySelector('button[data-site-chip="SLB"]') as HTMLButtonElement;
+    expect(adminSiteChip).not.toBeNull();
+    adminSiteChip.click();
+    expect((adminCard.querySelector('input[name="site_name"]') as HTMLInputElement).value).toBe("SLB");
+
+    // Open and close sheet via launcher, close button, update, cancel, and new-issue
+    (adminCard.querySelector('button[data-action="open-composer"]') as HTMLButtonElement).click();
+    expect(shell.classList.contains("is-open")).toBe(true);
+    (adminCard.querySelector('button[data-action="close-composer"]') as HTMLButtonElement).click();
+    expect(shell.classList.contains("is-open")).toBe(false);
+
+    (adminCard.querySelector('tr[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement).click();
+    expect(shell.classList.contains("is-open")).toBe(true);
+    (adminCard.querySelector('button[data-action="cancel-issue"]') as HTMLButtonElement).click();
+    expect(shell.classList.contains("is-open")).toBe(false);
+
+    // Rows expose data-criticality for mobile left priority border
+    expect(adminCard.querySelector('tr[data-entry="SI20261204060000aa11bb"]')?.getAttribute("data-criticality")).toBe("High");
+    expect(adminCard.querySelector('tr[data-entry="SI20261204060000cc22dd"]')?.getAttribute("data-criticality")).toBe("Medium");
+
+    // Interactive KPI filter toggles High Priority and resets on Open Issues
+    expect(adminCard.querySelectorAll("tbody tr").length).toBe(2);
+    (adminCard.querySelector('button[data-kpi="high"]') as HTMLButtonElement).click();
+    expect(adminCard.querySelectorAll("tbody tr").length).toBe(1);
+    (adminCard.querySelector('button[data-kpi="open"]') as HTMLButtonElement).click();
+    expect(adminCard.querySelectorAll("tbody tr").length).toBe(2);
+
+    // mountSiteIssuesApp renders sticky mobile bottom nav wired to open composer sheet
+    const navApi = createSiteIssuesApi(async (url) => {
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({ authenticated: true, auth_mode: "access", member: { email: "ed@variqo.in", name: "ED", role: "admin", allowed_sites: null } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/admin/members")) return new Response(JSON.stringify({ rows: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/admin/audit")) return new Response(JSON.stringify({ rows: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/admin/whatsapp/routes")) {
+        return new Response(JSON.stringify({ transport: "meta", channels: [], recent_events: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify(LIST), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    await mountSiteIssuesApp(root, navApi);
+    const mobileNav = root.querySelector('[data-mobile-nav="true"]') as HTMLElement;
+    expect(mobileNav).not.toBeNull();
+    const mountedShell = root.querySelector('[data-composer-shell="true"]') as HTMLElement;
+    expect(mountedShell.classList.contains("is-open")).toBe(false);
+    (mobileNav.querySelector('button[data-mnav="log"]') as HTMLButtonElement).click();
+    expect(mountedShell.classList.contains("is-open")).toBe(true);
+  });
 });

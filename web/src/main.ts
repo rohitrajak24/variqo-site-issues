@@ -12,6 +12,7 @@ import {
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
+import { mobileBottomNav } from "./mobile-nav";
 import { enqueueOfflineIssue, flushOfflineQueue, isOfflineNetworkError, loadOfflineQueue } from "./offline-queue";
 import { registerVariqoPwa } from "./pwa";
 import type { SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
@@ -47,7 +48,7 @@ function renderHeader(
   return el("header", { class: "app-header" }, [
     el("div", { class: "brand-wrap" }, [
       el("div", { class: "brand-mark", "aria-hidden": "true" }, ["V"]),
-      el("div", {}, [
+      el("div", { class: "header-brand-text" }, [
         el("h1", {}, ["Variqo Site Escalation Tracker"]),
         el("span", { class: "header-sub" }, [
           el("span", { class: "live-dot", "aria-hidden": "true" }),
@@ -221,6 +222,21 @@ function selectSiteFilter(issuesCard: HTMLElement, siteName: string): void {
   issuesCard.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
 }
 
+function buildDashboardMobileNav(root: HTMLElement, header: HTMLElement, issuesCard: HTMLElement, isAdmin: boolean, canEnter: boolean): HTMLElement {
+  return mobileBottomNav({
+    isAdmin,
+    canEnter,
+    onOverview: () => (root.querySelector('[data-card="site-compliance"]') ?? header).scrollIntoView?.({ behavior: "smooth", block: "start" }),
+    onIssues: () => (issuesCard.querySelector(".issues-section-head") ?? issuesCard).scrollIntoView?.({ behavior: "smooth", block: "start" }),
+    onOpenComposer: () => ((issuesCard.querySelector('button[data-action="new-issue"]') ?? issuesCard.querySelector('button[data-action="open-composer"]')) as HTMLButtonElement | null)?.click(),
+    onFilters: () => {
+      (issuesCard.querySelector(".issues-section-head") ?? issuesCard).scrollIntoView?.({ behavior: "smooth", block: "start" });
+      (issuesCard.querySelector('input[name="issue_search"]') as HTMLElement | null)?.focus?.();
+    },
+    onAdmin: () => root.querySelector(".admin-drawer")?.scrollIntoView?.({ behavior: "smooth", block: "start" }),
+  });
+}
+
 async function renderDashboardScreen(
   root: HTMLElement,
   api: SiteIssuesApi,
@@ -276,16 +292,11 @@ async function renderDashboardScreen(
     nodes.push(el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [state.pendingNotice]));
     state.setNotice(null);
   }
-  if (member.role === "admin" && clientMessages.length > 0) {
-    nodes.push(clientMessagesCard(clientMessages));
-  }
-  if (automationState !== null) {
-    nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
-  }
+  if (member.role === "admin" && clientMessages.length > 0) nodes.push(clientMessagesCard(clientMessages));
+  if (automationState !== null) nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
   nodes.push(issuesCard);
-  if (member.role === "admin") {
-    appendAdminDrawers(nodes, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
-  }
+  if (member.role === "admin") appendAdminDrawers(nodes, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
+  nodes.push(buildDashboardMobileNav(root, header, issuesCard, member.role === "admin", canEnter));
   root.replaceChildren(...nodes);
 }
 
