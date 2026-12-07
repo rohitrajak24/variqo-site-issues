@@ -702,9 +702,11 @@ function handleMockWaAdmin(
     const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
     expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
     expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("CEO: Mr. Live CEO");
-    expect(form.querySelector('button[data-resp-chip="CPM"]')).not.toBeNull();
-    (form.querySelector('button[data-resp-chip="CPM"]') as HTMLButtonElement).click();
-    expect((form.querySelector('input[name="responsibility"]') as HTMLInputElement).value).toBe("CPM");
+    expect(form.querySelector("button[data-resp-chip]")).toBeNull();
+    const respInput = form.querySelector('input[name="responsibility"]') as HTMLInputElement;
+    respInput.value = "Mr. R. K. Verma";
+    expect(respInput.value).toBe("Mr. R. K. Verma");
+    expect(form.querySelector("#variqo-resp-options option")?.getAttribute("value")).toBe("Lead Alpha");
 
     // 1-tap No Change directly from open row
     (root.querySelector('button[data-action="confirm-no-change"]') as HTMLButtonElement).click();

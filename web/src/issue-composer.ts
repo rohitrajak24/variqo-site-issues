@@ -390,7 +390,7 @@ function buildComposerInputs(
     opts.autoFill.applyForSite(s);
     opts.refreshStrip();
   }, opts.isAdmin);
-  const respUi = buildResponsibilityField(knownOwners, opts.getForm);
+  const respUi = buildResponsibilityField(knownOwners);
   const timelineUi = buildTimelineControl(asOn, opts.getForm, opts.refreshStrip);
   const photoUi = buildSplitMediaControl(opts.getForm, opts.uploadPhoto, opts.message);
   const issueField = field("Issue / Blocker", autoTextarea({ name: "issue", required: "", placeholder: "Describe the site blocker or escalation..." }));

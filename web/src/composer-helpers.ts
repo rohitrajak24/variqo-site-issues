@@ -1,6 +1,5 @@
 // Helper controls for the phone-first Daily Site Escalation composer.
 import type { SiteExecEntry } from "./client";
-import { CLIENT_ROLE_CHIPS, buildChipStrip } from "./composer-chips";
 import { btn, el } from "./dom";
 import { setValue, valueOf } from "./forms-common";
 import type { SiteIssueRow } from "./site-issues-schema";
@@ -188,29 +187,25 @@ export function buildTimelineControl(
   return { node: details, syncLabel };
 }
 
-export function buildResponsibilityField(
-  knownOwners: readonly string[],
-  getForm: () => HTMLFormElement,
-): { readonly node: HTMLElement; readonly syncChips: () => void } {
-  const recent = [...new Set(knownOwners.map((o) => o.trim()).filter((o) => o !== ""))];
-  const presets = [...new Set([...CLIENT_ROLE_CHIPS, ...recent])].slice(0, 10);
-  const datalist = el("datalist", { id: "variqo-resp-options" }, presets.map((o) => el("option", { value: o })));
+export function buildResponsibilityField(knownOwners: readonly string[]): {
+  readonly node: HTMLElement;
+  readonly syncChips: () => void;
+} {
+  const owners = [...new Set(knownOwners.map((o) => o.trim()).filter((o) => o !== ""))].sort();
+  const datalist = el("datalist", { id: "variqo-resp-options" }, owners.map((o) => el("option", { value: o })));
   const input = el("input", {
     name: "responsibility",
     type: "text",
     autocomplete: "off",
     list: "variqo-resp-options",
-    placeholder: "Client action owner (e.g. Project Director, CPM, Name)",
-  }) as HTMLInputElement;
-  const strip = buildChipStrip(presets, () => (getForm().elements.namedItem("responsibility") as HTMLInputElement | null) ?? input, "resp-chip");
-  input.addEventListener("input", strip.sync);
+    placeholder: "Name of responsible person (filled by site team)",
+  });
   return {
-    node: el("div", { class: "form-field" }, [
-      el("span", {}, ["Responsibility (Client Team / Owner)"]),
-      strip.node,
+    node: el("label", { class: "form-field" }, [
+      el("span", {}, ["Responsibility"]),
       el("div", { class: "site-input-wrap" }, [input, datalist]),
     ]),
-    syncChips: strip.sync,
+    syncChips: () => {},
   };
 }
 

@@ -3,14 +3,6 @@ import type { PhotoUploadResult } from "./client";
 import { btn, el } from "./dom";
 import { errorText, hideMessage, showMessage, valueOf } from "./forms-common";
 
-export const CLIENT_ROLE_CHIPS = [
-  "Project Director",
-  "CPM",
-  "Structure Head",
-  "Planning",
-  "Billing / Commercial",
-] as const;
-
 export const IMPACT_PRESET_CHIPS = [
   "Work stopped",
   "Schedule delay",
