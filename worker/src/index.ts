@@ -15,7 +15,7 @@ import { serveArchivedBriefPdf, serveSiteAttachment, uploadSitePhoto } from "./m
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
-import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressCardPng } from "./site-progress";
+import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressCardPng, serveProgressPdf } from "./site-progress";
 import { ackOutboxDelivery, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
 import { listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
 import { handleIncomingMetaWebhook, listClientMessages, verifyMetaWebhook } from "./whatsapp-webhook";
@@ -196,6 +196,9 @@ async function routeProgressEndpoints(
   }
   if (url.pathname === "/api/v2/progress/card" && request.method === "GET") {
     return serveProgressCardPng(url.searchParams.get("id") ?? "", env, member);
+  }
+  if (url.pathname === "/api/v2/progress/pdf" && request.method === "GET") {
+    return serveProgressPdf(url.searchParams.get("id") ?? "", env, member, now);
   }
   if (url.pathname === "/api/v2/progress/send") {
     if (request.method === "POST") return jsonResponse(200, await sendSiteProgressWhatsapp(env, member, await request.text(), now, fetcher), requestId);

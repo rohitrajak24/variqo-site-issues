@@ -32,8 +32,12 @@ function buildProgressCardActions(
   },
 ): HTMLElement[] {
   const actions: HTMLElement[] = [];
+  const pdfHref = row.pdf_url || (row.card_url.includes("/progress/card") ? row.card_url.replace("/progress/card", "/progress/pdf") : "");
+  if (pdfHref !== "") {
+    actions.push(el("a", { class: "btn btn-pdf", href: pdfHref, target: "_blank", rel: "noopener" }, ["Download PDF"]));
+  }
   if (row.card_url !== "") {
-    actions.push(el("a", { class: "btn btn-pdf", href: row.card_url, target: "_blank", rel: "noopener" }, ["View PNG Card"]));
+    actions.push(el("a", { class: "btn", href: row.card_url, target: "_blank", rel: "noopener" }, ["View PNG Card"]));
   }
   actions.push(
     btn("btn", ["Copy WhatsApp Text"], () => {
@@ -172,6 +176,16 @@ export function dailyProgressSection(
 
   const parts: HTMLElement[] = [toastEl];
   if (formUi !== null) parts.push(formUi.node);
+  const firstPdf = list.rows[0]?.pdf_url ?? (list.rows[0]?.card_url?.includes("/progress/card") ? list.rows[0].card_url.replace("/progress/card", "/progress/pdf") : "");
+  const combinedPdfHref = firstPdf ? firstPdf.split("?")[0] ?? "" : "";
+  if (combinedPdfHref !== "" && list.rows.length > 0) {
+    parts.push(
+      el("div", { class: "issues-title-row", style: "margin-bottom:12px" }, [
+        el("h2", { style: "margin:0;font-size:1.05rem" }, [`Daily Site Progress Scorecards (${list.rows.length})`]),
+        el("a", { class: "btn btn-pdf", href: combinedPdfHref, target: "_blank", rel: "noopener", "data-action": "export-progress-pdf" }, ["Download Combined Progress PDF"]),
+      ]),
+    );
+  }
   parts.push(gallery);
   return el("section", { class: "progress-workspace", "data-card": "daily-progress" }, parts);
 }

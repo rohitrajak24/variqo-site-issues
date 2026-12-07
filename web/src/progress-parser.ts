@@ -25,6 +25,7 @@ export interface ProgressReportRow extends ProgressReportInput {
   readonly financial_pct: number;
   readonly whatsapp_text: string;
   readonly card_url: string;
+  readonly pdf_url?: string;
   readonly entered_by: string;
   readonly entered_utc: string;
 }

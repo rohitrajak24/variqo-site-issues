@@ -41,6 +41,7 @@ function parseProgressRow(raw: unknown): ProgressReportRow {
     financial_pct: optFloat(obj, "financial_pct"),
     whatsapp_text: optText(obj, "whatsapp_text", "progress_row") ?? "",
     card_url: optText(obj, "card_url", "progress_row") ?? "",
+    ...(optText(obj, "pdf_url", "progress_row") ? { pdf_url: optText(obj, "pdf_url", "progress_row") ?? "" } : {}),
     entered_by: optText(obj, "entered_by", "progress_row") ?? "",
     entered_utc: optText(obj, "entered_utc", "progress_row") ?? "",
   };

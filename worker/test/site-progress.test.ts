@@ -112,6 +112,24 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const pngBytes = new Uint8Array(await cardRes.arrayBuffer());
     expect(Array.from(pngBytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
 
+    // 4b. GET /api/v2/progress/pdf (single & combined) returns valid Variqo PDF 1.4
+    const pdfSingleRes = await handleRequest(
+      new Request(`http://localhost/api/v2/progress/pdf?id=${encodeURIComponent(saved2.report.report_id)}`),
+      localEnv("lead@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(pdfSingleRes.status).toBe(200);
+    expect(pdfSingleRes.headers.get("content-type")).toBe("application/pdf");
+    const pdfRaw = new TextDecoder("latin1").decode(await pdfSingleRes.arrayBuffer());
+    expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdfRaw).toContain("SAB - DAILY SITE PROGRESS");
+    expect(pdfRaw).toContain("31%");
+    expect(pdfRaw.trimEnd().endsWith("%%EOF")).toBe(true);
+
+    const pdfAllRes = await handleRequest(new Request("http://localhost/api/v2/progress/pdf"), localEnv("lead@variqo.in"), { now: () => NOW });
+    expect(pdfAllRes.status).toBe(200);
+    expect(pdfAllRes.headers.get("content-type")).toBe("application/pdf");
+
     // 5. POST /api/v2/progress/send uploads image & dispatches variqo_ceo_card_v4 via Meta Graph API
     const metaCalls: Array<{ url: string; body: unknown }> = [];
     const sendRes = await handleRequest(

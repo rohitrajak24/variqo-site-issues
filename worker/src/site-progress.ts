@@ -4,6 +4,7 @@ import { istToday } from "./dates";
 import { HttpError } from "./http";
 import { listActiveMemberContacts } from "./members";
 import { renderProgressCardPng } from "./progress-card-png";
+import { buildProgressPdfBytes } from "./progress-pdf-generator";
 import {
   calcProgressPct,
   formatProgressWhatsappMessage,
@@ -23,6 +24,7 @@ export interface ProgressReportOut extends ProgressReportData {
   readonly financial_pct: number;
   readonly whatsapp_text: string;
   readonly card_url: string;
+  readonly pdf_url: string;
   readonly card_r2_key: string;
 }
 
@@ -125,6 +127,7 @@ function toOutReport(raw: RawProgressRow, env: WorkerEnv): ProgressReportOut {
     financial_pct: calcProgressPct(data.achieved_till_date_cr, data.plan_month_cr),
     whatsapp_text: formatProgressWhatsappMessage(data).messageText,
     card_url: `${apiPathPrefix(env)}/progress/card?id=${encodeURIComponent(raw.report_id)}`,
+    pdf_url: `${apiPathPrefix(env)}/progress/pdf?id=${encodeURIComponent(raw.report_id)}`,
     card_r2_key: raw.card_r2_key,
   };
 }
@@ -252,6 +255,37 @@ export async function serveProgressCardPng(reportId: string, env: WorkerEnv, mem
   const copy = new Uint8Array(png.byteLength);
   copy.set(png);
   return new Response(copy.buffer, { headers: { "content-type": "image/png", "cache-control": "private, max-age=300" } });
+}
+
+export async function serveProgressPdf(reportId: string, env: WorkerEnv, member: TeamMember, now: Date): Promise<Response> {
+  const cleanId = reportId.trim();
+  let reports: ProgressReportOut[];
+  let filename: string;
+  let asOn: string;
+  if (cleanId !== "") {
+    const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(cleanId).first<RawProgressRow>();
+    if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
+    if (!canAccessSite(member, raw.site_name)) throw new HttpError(403, "forbidden", "Site outside your scope");
+    reports = [toOutReport(raw, env)];
+    asOn = raw.report_date;
+    const slug = raw.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
+    filename = `Variqo_Progress_${slug}_${raw.report_date}.pdf`;
+  } else {
+    const list = await listSiteProgressForMember(env.DB_ISSUES, member, env, now);
+    reports = [...list.rows];
+    asOn = list.as_on;
+    filename = `Variqo_Daily_Progress_${asOn}.pdf`;
+  }
+  const pdf = buildProgressPdfBytes(reports, asOn);
+  const copy = new Uint8Array(pdf.byteLength);
+  copy.set(pdf);
+  return new Response(copy.buffer, {
+    headers: {
+      "content-type": "application/pdf",
+      "content-disposition": `inline; filename="${filename}"`,
+      "cache-control": "private, max-age=120",
+    },
+  });
 }
 
 interface ProgressTarget {
