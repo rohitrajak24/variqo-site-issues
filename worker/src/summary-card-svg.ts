@@ -1,4 +1,5 @@
 // Crisp 1080x920 Executive Visual Summary Card SVG generator for WhatsApp IMAGE preview.
+import { formatShortDate } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
 import { VARIQO_LOGO_JPG_B64 } from "./variqo-logo-data";
 
@@ -61,7 +62,7 @@ function renderHeader(opts: SummaryCardOptions): string {
     `<text x="246" y="46" font-family="Poppins" font-size="23" font-weight="700" fill="#FFFFFF">VARIQO CONSULTING LLP  |  ${tag}</text>`,
     `<text x="246" y="84" font-family="Poppins" font-size="19" font-weight="400" fill="#FFF7ED">${escXml(`Sites: ${opts.scopeLabel}`.slice(0, 50))}</text>`,
     `<rect x="876" y="34" width="168" height="44" rx="10" fill="#C2410C"/>`,
-    `<text x="960" y="63" text-anchor="middle" font-family="Poppins" font-size="20" font-weight="700" fill="#FFFFFF">${escXml(opts.asOn)}</text>`,
+    `<text x="960" y="63" text-anchor="middle" font-family="Poppins" font-size="20" font-weight="700" fill="#FFFFFF">${escXml(formatShortDate(opts.asOn))}</text>`,
   ].join("");
 }
 

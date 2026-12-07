@@ -57,6 +57,15 @@ export function sanitizePdfText(raw: string): string {
   return ascii.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
 }
 
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+export function formatShortDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (m === null) return iso;
+  const mon = SHORT_MONTHS[Number(m[2]) - 1] ?? m[2];
+  return `${m[3]} ${mon}'${m[1]!.slice(2)}`;
+}
+
 export function wrapText(raw: string, maxChars: number): string[] {
   const clean = raw.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/\s{2,}/g, " ").trim();
   if (clean === "") return ["-"];
@@ -120,14 +129,14 @@ export function drawTopBanner(ops: string[], scopeLabel: string, asOn: string): 
   textAt(ops, "F2", 15, MARGIN_X + 126, 48, "1 1 1", "VARIQO CONSULTING LLP");
   textAt(ops, "F1", 9.8, MARGIN_X + 126, 66, "1 0.94 0.88", `Site Issue Sheet  |  ${scopeLabel}`.slice(0, 62));
   fillRect(ops, MARGIN_X + CONTENT_W - 96, 36, 84, 24, VARIQO_DEEP_ORANGE);
-  textAt(ops, "F2", 9.8, MARGIN_X + CONTENT_W - 86, 51, "1 1 1", asOn);
+  textAt(ops, "F2", 9.8, MARGIN_X + CONTENT_W - 78, 51, "1 1 1", formatShortDate(asOn));
   return 92;
 }
 
 export function drawContHeader(ops: string[], scopeLabel: string, asOn: string): number {
   fillRect(ops, MARGIN_X, 24, CONTENT_W, 28, VARIQO_ORANGE);
   textAt(ops, "F2", 10.5, MARGIN_X + 12, 42, "1 1 1", `SITE ISSUE SHEET (Cont.)  |  ${scopeLabel}`);
-  textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 76, 42, "1 1 1", asOn);
+  textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 76, 42, "1 1 1", formatShortDate(asOn));
   return 62;
 }
 
@@ -183,7 +192,7 @@ export function measureCardLayout(row: SiteIssueRow): CardLayout {
   const impactLines = wrapText(`Impact: ${impactStr}`, 74);
   const statusStr = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "Pending update");
   const statusLines = wrapText(`Current Status: ${statusStr}`, 74);
-  const startDate = row.opened_on || row.timeline || "-";
+  const startDate = formatShortDate(row.opened_on || row.timeline || "-");
   const metaParts = [`Responsibility: ${row.responsibility || "-"}`, `Start Date: ${startDate}`];
   const metaLines = wrapText(metaParts.join("  |  "), 80);
   const fileLabel = row.photo_key !== "" ? `Attachment: ${row.attachment_name || "Site File"}` : "";

@@ -4,6 +4,7 @@ import {
   CONTENT_W,
   drawLogoBadge,
   fillRect,
+  formatShortDate,
   hLine,
   MARGIN_X,
   PAGE_H,
@@ -15,8 +16,6 @@ import {
 } from "./pdf-card-draw";
 import { calcProgressPct, formatCompactNum, type ProgressActivity, type ProgressReportData } from "./progress-card-svg";
 import { VARIQO_LOGO_H, VARIQO_LOGO_W, variqoLogoJpgBytes } from "./variqo-logo-data";
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 interface PctRgb {
   readonly solid: string;
@@ -30,16 +29,10 @@ function pctRgbFor(pct: number): PctRgb {
   return { solid: "0.392 0.455 0.545", track: "0.945 0.961 0.976" };
 }
 
-function fmtDateLabel(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (m === null) return iso;
-  return `${m[3]} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
-}
-
 function drawProgressBanner(ops: string[], report: ProgressReportData, cont = false): number {
   const h = cont ? 30 : 58;
   fillRect(ops, MARGIN_X, 24, CONTENT_W, h, VARIQO_ORANGE);
-  const dateTxt = fmtDateLabel(report.report_date);
+  const dateTxt = formatShortDate(report.report_date);
   if (cont) {
     textAt(ops, "F2", 10.5, MARGIN_X + 12, 42, "1 1 1", `${report.site_name.toUpperCase()} - PROGRESS SHEET (Cont.)`);
     textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 84, 42, "1 1 1", dateTxt);
@@ -50,7 +43,7 @@ function drawProgressBanner(ops: string[], report: ProgressReportData, cont = fa
   textAt(ops, "F2", 13.5, MARGIN_X + 126, 48, "1 1 1", title);
   textAt(ops, "F1", 9.5, MARGIN_X + 126, 66, "1 0.94 0.88", "Variqo Consulting LLP  |  Progress Sheet");
   fillRect(ops, MARGIN_X + CONTENT_W - 102, 34, 88, 24, VARIQO_DEEP_ORANGE);
-  textAt(ops, "F2", 10, MARGIN_X + CONTENT_W - 92, 49, "1 1 1", dateTxt);
+  textAt(ops, "F2", 10, MARGIN_X + CONTENT_W - 84, 49, "1 1 1", dateTxt);
   return 92;
 }
 
@@ -156,7 +149,7 @@ function assembleSimplePdf(streams: readonly string[], asOn: string): Uint8Array
     hLine(ops, MARGIN_X, MARGIN_X + CONTENT_W, 804, VARIQO_ORANGE, 0.85);
     textAt(ops, "F2", 8.5, MARGIN_X, 819, VARIQO_ORANGE, "Variqo Consulting LLP");
     textAt(ops, "F1", 8.5, MARGIN_X + 104, 819, "0.35 0.35 0.35", "- Progress Sheet (Auto-Calculated %)");
-    textAt(ops, "F2", 8.5, MARGIN_X + CONTENT_W - 118, 819, VARIQO_DEEP_ORANGE, `Page ${idx + 1} of ${streams.length}  |  ${asOn}`);
+    textAt(ops, "F2", 8.5, MARGIN_X + CONTENT_W - 118, 819, VARIQO_DEEP_ORANGE, `Page ${idx + 1} of ${streams.length}  |  ${formatShortDate(asOn)}`);
     return { stream: ops.join("\n"), streamId: nextId++, pageId: nextId++ };
   });
   const logoBytes = variqoLogoJpgBytes();

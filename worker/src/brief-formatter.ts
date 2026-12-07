@@ -1,5 +1,6 @@
 // Pure executive WhatsApp & Email message formatters for 09:30 AM, 10:00 AM, and 11:11 AM IST briefs.
 import { ESCALATION_AGING_DAYS, type SiteComplianceItem, type SiteComplianceSummary } from "./compliance";
+import { formatShortDate } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
 import { sanitizeParam } from "./whatsapp-dispatch";
 
@@ -49,9 +50,10 @@ export function formatExecutiveClientBrief(opts: {
   const medCount = sorted.filter((r) => r.criticality === "Medium").length;
   const aged14 = sorted.filter((r) => r.aging_days >= ESCALATION_AGING_DAYS).length;
   const headingTag = opts.isWeeklySummary ? "Weekly Site Issue Sheet" : "Site Issue Sheet";
+  const dateLbl = formatShortDate(opts.asOn);
 
   const lines: string[] = [
-    `*${headingTag} — ${opts.scopeTitle} (${opts.asOn})*`,
+    `*${headingTag} — ${opts.scopeTitle} (${dateLbl})*`,
     sorted.length === 0
       ? `✅ *All clear today* — 0 active escalations` + (closed.length > 0 ? ` | 🟢 *${closed.length} Closed*` : ``)
       : `🔴 *${highCount} High*  |  🟡 *${medCount} Med*  |  ⏱️ *${aged14} Aged 14d+*  |  🟢 *${closed.length} Closed*`,
@@ -71,7 +73,7 @@ export function formatExecutiveClientBrief(opts: {
   }
 
   const templateParams = [
-    sanitizeParam(`${headingTag} (${opts.scopeTitle} · ${opts.asOn})`, 140),
+    sanitizeParam(`${headingTag} (${opts.scopeTitle} · ${dateLbl})`, 140),
     sanitizeParam(`Active: ${sorted.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | Closed (48h): ${closed.length}`, 220),
     sanitizeParam(buildTopHighlight(sorted, closed), 220),
     sanitizeParam("Site Issue Sheet PDF attached above. Tap Call Partner / ED or Select Site below anytime.", 220),

@@ -3,6 +3,7 @@ import type { KeyFetcher, WorkerEnv } from "./auth";
 import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { HttpError } from "./http";
 import { listActiveMemberContacts, type MemberRow } from "./members";
+import { formatShortDate } from "./pdf-card-draw";
 import { calcProgressPct, formatCompactNum } from "./progress-card-svg";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
 import { toOutReport, type ProgressApprovalStatus, type ProgressReportOut, type RawProgressRow } from "./site-progress";
@@ -48,7 +49,7 @@ export async function listProgressReportsByStatus(
 function summarizeReportLine(r: ProgressReportOut, includeApprover: boolean): string {
   const pct = calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr);
   const byTag = includeApprover && r.reviewed_by ? ` _(Approved by ${r.reviewed_by})_` : "";
-  return `• *${r.site_name}* (${r.report_date}): *${pct}%* · ₹${formatCompactNum(r.achieved_till_date_cr)}/${formatCompactNum(r.plan_month_cr)} Cr · Today +₹${formatCompactNum(r.achieved_day_cr)} Cr${byTag}`;
+  return `• *${r.site_name}* (${formatShortDate(r.report_date)}): *${pct}%* · ₹${formatCompactNum(r.achieved_till_date_cr)}/${formatCompactNum(r.plan_month_cr)} Cr · Today +₹${formatCompactNum(r.achieved_day_cr)} Cr${byTag}`;
 }
 
 export async function notifySiteTeamOfProgressFeedback(
@@ -303,8 +304,9 @@ function buildProgressBriefPayload(
   reports: readonly ProgressReportOut[],
   asOn: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
+  const dateLbl = formatShortDate(asOn);
   const lines = [
-    `*Progress Sheet — ${scopeTitle} (${asOn})*`,
+    `*Progress Sheet — ${scopeTitle} (${dateLbl})*`,
     ...reports.map((r) => summarizeReportLine(r, false)),
     "",
     "_Progress Sheet PDF attached above._",
@@ -315,7 +317,7 @@ function buildProgressBriefPayload(
   return {
     messageText: lines.join("\n"),
     templateParams: [
-      sanitizeParam(`Progress Sheet (${scopeTitle} · ${asOn})`, 140),
+      sanitizeParam(`Progress Sheet (${scopeTitle} · ${dateLbl})`, 140),
       sanitizeParam(`${reports.length} site(s) updated`, 220),
       sanitizeParam(siteSummary, 220),
       sanitizeParam("Progress Sheet PDF attached above.", 220),

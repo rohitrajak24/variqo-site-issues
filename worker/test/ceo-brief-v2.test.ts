@@ -96,6 +96,8 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     expect(pdf).toContain("Current Status:");
     expect(pdf).toContain("Responsibility:");
     expect(pdf).toContain("Start Date:");
+    expect(pdf).toContain("07 Dec'26");
+    expect(pdf).not.toContain("2026-12-07");
     expect(pdf).not.toContain("Owner:");
     expect(pdf).not.toContain("Opened:");
     expect(pdf).not.toContain("Target:");

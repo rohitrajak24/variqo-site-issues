@@ -3,6 +3,7 @@ import type { KeyFetcher, WorkerEnv } from "./auth";
 import { formatExecutiveClientBrief } from "./brief-formatter";
 import { readAttachmentBytes } from "./media";
 import type { MemberRow } from "./members";
+import { formatShortDate } from "./pdf-card-draw";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import { renderSummaryCardPng } from "./summary-card-png";
@@ -82,7 +83,7 @@ export async function sendScopedPdfOnWhatsapp(
     document: {
       id: pdfUp.mediaId,
       filename: sheetFile,
-      caption: `*Site Issue Sheet — ${scopeLabel} (${list.as_on})*\nActive: ${openRows.length} | Closed (48h): ${closedRows.length}`,
+      caption: `*Site Issue Sheet — ${scopeLabel} (${formatShortDate(list.as_on)})*\nActive: ${openRows.length} | Closed (48h): ${closedRows.length}`,
     },
   });
   if (!ok) return false;
@@ -110,14 +111,14 @@ export async function sendScopedSiteDetailText(
   const siteLower = siteName.trim().toLowerCase();
   const openRows = sortUrgent(filterByScope(list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), scope.allowedSites).filter((r) => r.site_name.trim().toLowerCase() === siteLower));
   const closedRows = filterByScope(list.rows.filter((r) => isRecentClosed(r, now)), scope.allowedSites).filter((r) => r.site_name.trim().toLowerCase() === siteLower);
-  const lines = [`*${siteName} — Live Site Summary (${list.as_on})*`];
+  const lines = [`*${siteName} — Live Site Summary (${formatShortDate(list.as_on)})*`];
   if (openRows.length === 0 && closedRows.length === 0) {
     lines.push(`✅ All clear — 0 active issues on ${siteName}.`);
   } else {
     openRows.slice(0, 8).forEach((r, i) => {
       const icon = r.criticality === "High" ? "🔴" : r.criticality === "Medium" ? "🟡" : "⚪";
       lines.push(`${i + 1}. ${icon} *${r.criticality || "Open"} (${r.aging_days}d):* ${r.issue}`);
-      const startDate = r.opened_on || r.timeline || "-";
+      const startDate = formatShortDate(r.opened_on || r.timeline || "-");
       lines.push(`   _Impact:_ ${r.impact.trim() || "-"}`);
       lines.push(`   _Current Status:_ ${r.current_status || "Pending"}`);
       lines.push(`   _Responsibility:_ ${r.responsibility || "-"} | _Start Date:_ ${startDate}`);
