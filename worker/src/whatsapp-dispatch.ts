@@ -451,6 +451,7 @@ export interface DirectWhatsappBriefInput {
   readonly templateName?: string;
   readonly mediaAttachment?: WhatsappMediaAttachment;
   readonly otherCeoSites: readonly string[];
+  readonly extraLeakText?: string;
 }
 
 export interface DirectWhatsappOutcome {
@@ -467,7 +468,7 @@ export async function deliverWhatsappDirect(
   now: Date,
 ): Promise<DirectWhatsappOutcome> {
   const transport = normalizeTransport(env.WHATSAPP_TRANSPORT);
-  const leak = input.recipientRole === "ceo" ? findCrossCeoLeak(input.messageText, input.otherCeoSites) : null;
+  const leak = input.recipientRole === "ceo" ? findCrossCeoLeak(`${input.messageText}\n${input.extraLeakText ?? ""}`, input.otherCeoSites) : null;
   if (leak !== null) {
     return { status: "blocked_leak", transport, providerMsgId: "", errorDetail: `Cross-CEO site leak blocked (${leak})` };
   }

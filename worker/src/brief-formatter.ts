@@ -39,52 +39,47 @@ export function formatExecutiveClientBrief(opts: {
   readonly closedRows?: readonly SiteIssueRow[];
   readonly asOn: string;
   readonly pdfUrl: string;
+  readonly boardUrl?: string;
   readonly gmName: string;
   readonly attachments: readonly BriefAttachmentRef[];
+  readonly isWeeklySummary?: boolean;
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const sorted = sortUrgentFirst(opts.rows);
   const closed = opts.closedRows ?? [];
   const highCount = sorted.filter((r) => r.criticality === "High").length;
   const medCount = sorted.filter((r) => r.criticality === "Medium").length;
   const aged14 = sorted.filter((r) => r.aging_days >= ESCALATION_AGING_DAYS).length;
-  const siteCount = new Set(sorted.map((r) => r.site_name)).size;
+  const headingTag = opts.isWeeklySummary ? "Weekly Site Roll-Up" : "Site Update";
 
   const lines: string[] = [
-    `*VARIQO CONSULTING LLP — DAILY SITE ESCALATION BRIEF*`,
-    `*Date:* ${opts.asOn} (11:11 AM IST) | *Scope:* ${opts.scopeTitle}`,
-    `Dear ${opts.recipientName},`,
-    ``,
+    `*${opts.recipientName} — ${headingTag} (${opts.asOn})*`,
     sorted.length === 0
-      ? `All assigned sites are clear today — *0 active escalations*.`
-      : `Please find attached today's mobile-friendly Executive PDF across *${siteCount} site(s)*:`,
-    `*Summary:* 🔴 *${highCount}* High | 🟡 *${medCount}* Med | ⏱️ *${aged14}* Aged 14d+ | 🟢 *${closed.length}* Closed (48h)`,
-    `*Planning GM:* ${opts.gmName}`,
+      ? `✅ *All clear today* — 0 active escalations` + (closed.length > 0 ? ` | 🟢 *${closed.length} Closed*` : ``)
+      : `🔴 *${highCount} High*  |  🟡 *${medCount} Med*  |  ⏱️ *${aged14} Aged 14d+*  |  🟢 *${closed.length} Closed*`,
   ];
+  const top = sorted[0];
+  if (top !== undefined) {
+    lines.push(`*Top Priority:* [${top.site_name}] ${top.issue} _(${top.aging_days}d · ${top.responsibility || "-"})_`);
+  }
+  const latestClosed = closed[0];
+  if (latestClosed !== undefined) {
+    lines.push(`🟢 *Closed:* [${latestClosed.site_name}] ${latestClosed.issue}`);
+  }
+  if (sorted.length > 1) {
+    lines.push(`_${sorted.length - 1} more active item(s) waiting on your Live Board._`);
+  }
+  if ((opts.boardUrl ?? "") !== "") {
+    lines.push(``, `📲 *Live Board (tap photos & reply):* ${opts.boardUrl}`);
+  } else if (opts.pdfUrl !== "") {
+    lines.push(``, `📄 *Executive PDF:* ${opts.pdfUrl}`);
+  }
 
-  if (sorted.length > 0) {
-    lines.push(``, `*Top Priority Highlights:*`);
-    sorted.slice(0, 3).forEach((r, idx) => {
-      const icon = r.criticality === "High" ? "🔴" : r.criticality === "Medium" ? "🟡" : "⚪";
-      lines.push(`${idx + 1}. ${icon} *[${r.site_name}]* ${r.issue} _(${r.aging_days}d · ${r.responsibility || "Unassigned"})_`);
-    });
-    if (sorted.length > 3) {
-      lines.push(`_+ ${sorted.length - 3} more item(s) inside the attached Portrait Variqo PDF._`);
-    }
-  }
-  if (closed.length > 0) {
-    lines.push(``, `🟢 *Closed Recently (48h):* ${closed.slice(0, 2).map((c) => `[${c.site_name}] ${c.issue}`).join(" | ")}`);
-  }
-  if (opts.attachments.length > 0) {
-    lines.push(``, `*Site Attachments (${opts.attachments.length}):* ${opts.attachments.slice(0, 4).map((a) => `${a.siteName}: ${a.filename}`).join(", ")}`);
-  }
-  if (opts.pdfUrl !== "") lines.push(``, `*Variqo Executive PDF:* ${opts.pdfUrl}`);
-  lines.push(``, `_Reply anytime or tap a button below for Variqo Leadership._`);
-
+  const linkTarget = opts.boardUrl || opts.pdfUrl || "Open the attached Variqo brief above.";
   const templateParams = [
-    sanitizeParam(`${opts.recipientName} — ${opts.scopeTitle} (${opts.asOn})`, 140),
+    sanitizeParam(`${opts.recipientName} (${opts.scopeTitle} · ${opts.asOn})`, 140),
     sanitizeParam(`Active: ${sorted.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | Closed (48h): ${closed.length}`, 220),
     sanitizeParam(buildTopHighlight(sorted, closed), 220),
-    sanitizeParam(opts.pdfUrl || "Open the attached mobile-friendly Variqo PDF for full cards & green closed tickets.", 220),
+    sanitizeParam(linkTarget, 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }

@@ -10,6 +10,7 @@ import {
   type WorkerEnv,
 } from "./auth";
 import { getAutomationDashboard, handleScheduledCron, runManualAutomationJob } from "./automation";
+import { handleCeoBoardAction, serveCeoBoardPage, serveCeoBoardPdf } from "./ceo-board";
 import { errorResponse, HttpError, jsonResponse } from "./http";
 import { serveArchivedBriefPdf, serveSiteAttachment, uploadSitePhoto } from "./media";
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
@@ -258,6 +259,19 @@ async function tryOptionalMember(
   }
 }
 
+function routeCeoBoardEndpoints(
+  request: Request,
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  now: Date,
+  url: URL,
+): Promise<Response> | null {
+  if (request.method === "GET" && url.pathname === "/api/v2/ceo/brief") return serveCeoBoardPage(url, env, now);
+  if (request.method === "GET" && url.pathname === "/api/v2/ceo/pdf") return serveCeoBoardPdf(url, env, now);
+  if (request.method === "POST" && url.pathname === "/api/v2/ceo/action") return handleCeoBoardAction(request, url, env, now, fetcher);
+  return null;
+}
+
 async function routeSignedMediaEndpoints(
   request: Request,
   env: WorkerEnv,
@@ -266,6 +280,8 @@ async function routeSignedMediaEndpoints(
   now: Date,
   url: URL,
 ): Promise<Response | null> {
+  const ceoRes = routeCeoBoardEndpoints(request, env, fetcher, now, url);
+  if (ceoRes !== null) return ceoRes;
   if (request.method === "GET" && (url.pathname.startsWith("/api/v2/photos/") || url.pathname.startsWith("/api/v2/attachments/"))) {
     const prefix = url.pathname.startsWith("/api/v2/attachments/") ? "/api/v2/attachments/" : "/api/v2/photos/";
     const photoKey = url.pathname.slice(prefix.length);

@@ -121,6 +121,24 @@ export async function createSignedPhotoUrl(env: WorkerEnv, photoKey: string, now
   return `${apiBase}/attachments/${photoKey}?exp=${exp}&sig=${sig}`;
 }
 
+export async function createSignedCeoBoardUrl(env: WorkerEnv, scopeKey: string, now: Date, ttlDays = 7): Promise<string> {
+  const apiBase = publicApiBase(env);
+  const exp = Math.floor(now.getTime() / 1000) + ttlDays * 86_400;
+  const sig = await hmacSignature(env, `/api/v2/ceo/brief|${scopeKey}|${exp}`);
+  return `${apiBase}/ceo/brief?scope=${encodeURIComponent(scopeKey)}&exp=${exp}&sig=${sig}`;
+}
+
+export async function verifyCeoBoardToken(
+  env: WorkerEnv,
+  scopeKey: string,
+  expParam: string | null,
+  sigParam: string | null,
+  now: Date,
+): Promise<boolean> {
+  if (scopeKey.trim() === "") return false;
+  return verifySignedQuery(env, `/api/v2/ceo/brief|${scopeKey}`, expParam, sigParam, now);
+}
+
 export async function verifySignedQuery(env: WorkerEnv, payload: string, expParam: string | null, sigParam: string | null, now: Date): Promise<boolean> {
   if (expParam === null || sigParam === null || !/^\d{9,12}$/.test(expParam)) {
     return false;
