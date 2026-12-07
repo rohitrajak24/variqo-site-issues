@@ -1,0 +1,4 @@
+SELECT report_id, site_name, report_date, greeting, plan_month_cr, plan_till_date_cr, achieved_till_date_cr, achieved_day_cr, activities_json, remarks, card_r2_key, entered_by, entered_utc, is_current, supersedes
+FROM site_progress_reports
+WHERE report_id = ?1
+LIMIT 1;

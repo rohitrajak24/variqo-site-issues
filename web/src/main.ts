@@ -7,6 +7,7 @@ import {
   type AutomationState,
   type ClientWhatsappMessage,
   type MemberInfo,
+  type ProgressList,
   type SiteIssuesApi,
 } from "./client";
 import { btn, el } from "./dom";
@@ -14,6 +15,7 @@ import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
 import { mobileBottomNav } from "./mobile-nav";
 import { enqueueOfflineIssue, flushOfflineQueue, isOfflineNetworkError, loadOfflineQueue } from "./offline-queue";
+import { dailyProgressSection } from "./progress-view";
 import { registerVariqoPwa } from "./pwa";
 import type { SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
 import { whatsappAdminCard } from "./whatsapp-admin-view";
@@ -237,6 +239,59 @@ function buildDashboardMobileNav(root: HTMLElement, header: HTMLElement, issuesC
   });
 }
 
+function buildModeTabs(activeTab: "issues" | "progress", onSelect: (tab: "issues" | "progress") => void): HTMLElement {
+  return el("div", { class: "mode-tabs", role: "tablist", "aria-label": "Workspace mode" }, [
+    btn(activeTab === "issues" ? "mode-tab is-active" : "mode-tab", ["Site Escalations"], () => { if (activeTab !== "issues") onSelect("issues"); }, { role: "tab", "aria-selected": String(activeTab === "issues"), "data-mode-tab": "issues" }),
+    btn(activeTab === "progress" ? "mode-tab is-active" : "mode-tab", ["Daily Progress"], () => { if (activeTab !== "progress") onSelect("progress"); }, { role: "tab", "aria-selected": String(activeTab === "progress"), "data-mode-tab": "progress" }),
+  ]);
+}
+
+async function renderProgressNodes(
+  nodes: HTMLElement[],
+  api: SiteIssuesApi,
+  member: MemberInfo,
+  canEnter: boolean,
+  asOn: string,
+  state: { readonly setNotice: (n: string | null) => void; readonly rerender: () => Promise<void> },
+): Promise<void> {
+  const progList: ProgressList = await (api.listProgress?.().catch(() => ({ as_on: asOn, rows: [] })) ?? Promise.resolve({ as_on: asOn, rows: [] }));
+  nodes.push(
+    dailyProgressSection(progList, canEnter, member.role === "admin", defaultSitesFor(member), {
+      save: (input) => api.saveProgress!(input),
+      reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
+      ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
+    }),
+  );
+}
+
+function renderIssuesWorkspace(opts: {
+  readonly nodes: HTMLElement[];
+  readonly root: HTMLElement;
+  readonly header: HTMLElement;
+  readonly api: SiteIssuesApi;
+  readonly member: MemberInfo;
+  readonly canEnter: boolean;
+  readonly data: Awaited<ReturnType<typeof fetchDashboardData>>;
+  readonly state: { readonly includeResolved: boolean; readonly setNotice: (n: string | null) => void; readonly setIncludeResolved: (inc: boolean) => void; readonly rerender: () => Promise<void> };
+}): void {
+  const { nodes, root, header, api, member, canEnter, data, state } = opts;
+  const [list, members, whatsappState, auditLogs, automationState, clientMessages] = data;
+  let offlineOverride: string | null = null;
+  const issuesCard = siteIssuesCard(list, canEnter, {
+    save: saveWithOfflineFallback(api, list.as_on, member, (m) => { offlineOverride = m; }),
+    reload: (notice) => { state.setNotice(offlineOverride ?? notice ?? null); offlineOverride = null; void state.rerender(); },
+    includeResolved: state.includeResolved,
+    onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
+    ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
+    ...(member.role === "admin" && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
+  }, member.role === "admin" ? null : member.allowedSites, defaultSitesFor(member));
+  if (member.role === "admin" && clientMessages.length > 0) nodes.push(clientMessagesCard(clientMessages));
+  if (automationState !== null) nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
+  nodes.push(issuesCard);
+  if (member.role === "admin") appendAdminDrawers(nodes, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
+  nodes.push(buildDashboardMobileNav(root, header, issuesCard, member.role === "admin", canEnter));
+}
+
 async function renderDashboardScreen(
   root: HTMLElement,
   api: SiteIssuesApi,
@@ -244,59 +299,30 @@ async function renderDashboardScreen(
   installTrigger: (() => Promise<boolean>) | null,
   onLogout: () => void,
   state: {
+    readonly activeTab: "issues" | "progress";
     readonly pendingNotice: string | null;
     readonly includeResolved: boolean;
+    readonly setTab: (tab: "issues" | "progress") => void;
     readonly setNotice: (notice: string | null) => void;
     readonly setIncludeResolved: (include: boolean) => void;
     readonly rerender: () => Promise<void>;
   },
 ): Promise<void> {
   const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
-  const [list, members, whatsappState, auditLogs, automationState, clientMessages] = await fetchDashboardData(
-    api,
-    member.role === "admin",
-    state.includeResolved,
-  );
-  let offlineOverride: string | null = null;
-  const header = renderHeader(member, list.as_on, onLogout, installTrigger);
-  const issuesCard = siteIssuesCard(
-    list,
-    canEnter,
-    {
-      save: saveWithOfflineFallback(api, list.as_on, member, (m) => {
-        offlineOverride = m;
-      }),
-      reload: (notice) => {
-        state.setNotice(offlineOverride ?? notice ?? null);
-        offlineOverride = null;
-        void state.rerender();
-      },
-      includeResolved: state.includeResolved,
-      onToggleResolved: (next) => {
-        state.setIncludeResolved(next);
-        void state.rerender();
-      },
-      ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
-      ...(member.role === "admin" && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
-    },
-    member.role === "admin" ? null : member.allowedSites,
-    defaultSitesFor(member),
-  );
-  const nodes: HTMLElement[] = [header];
-  const offlineBanner = offlineBannerNode(api, (notice) => {
-    state.setNotice(notice);
-    void state.rerender();
-  });
+  const data = await fetchDashboardData(api, member.role === "admin", state.includeResolved);
+  const header = renderHeader(member, data[0].as_on, onLogout, installTrigger);
+  const nodes: HTMLElement[] = [header, buildModeTabs(state.activeTab, (tab) => { state.setTab(tab); void state.rerender(); })];
+  const offlineBanner = offlineBannerNode(api, (notice) => { state.setNotice(notice); void state.rerender(); });
   if (offlineBanner !== null) nodes.push(offlineBanner);
   if (state.pendingNotice !== null) {
     nodes.push(el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [state.pendingNotice]));
     state.setNotice(null);
   }
-  if (member.role === "admin" && clientMessages.length > 0) nodes.push(clientMessagesCard(clientMessages));
-  if (automationState !== null) nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
-  nodes.push(issuesCard);
-  if (member.role === "admin") appendAdminDrawers(nodes, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
-  nodes.push(buildDashboardMobileNav(root, header, issuesCard, member.role === "admin", canEnter));
+  if (state.activeTab === "progress") {
+    await renderProgressNodes(nodes, api, member, canEnter, data[0].as_on, state);
+  } else {
+    renderIssuesWorkspace({ nodes, root, header, api, member, canEnter, data, state });
+  }
   root.replaceChildren(...nodes);
 }
 
@@ -305,6 +331,7 @@ export async function mountSiteIssuesApp(
   api: SiteIssuesApi = createSiteIssuesApi(),
   onAccessLogout: () => void = () => window.location.assign("/cdn-cgi/access/logout"),
 ): Promise<void> {
+  let activeTab: "issues" | "progress" = "issues";
   let pendingNotice: string | null = null;
   let includeResolved = false;
   let installTrigger: (() => Promise<boolean>) | null = null;
@@ -334,8 +361,10 @@ export async function mountSiteIssuesApp(
         void api.logout().then(() => render());
       };
       await renderDashboardScreen(root, api, member, installTrigger, doLogout, {
+        activeTab,
         pendingNotice,
         includeResolved,
+        setTab: (t) => { activeTab = t; },
         setNotice: (n) => { pendingNotice = n; },
         setIncludeResolved: (inc) => { includeResolved = inc; },
         rerender: render,

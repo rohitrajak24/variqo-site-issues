@@ -15,6 +15,7 @@ import { serveArchivedBriefPdf, serveSiteAttachment, uploadSitePhoto } from "./m
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
+import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressCardPng } from "./site-progress";
 import { ackOutboxDelivery, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
 import { listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
 import { handleIncomingMetaWebhook, listClientMessages, verifyMetaWebhook } from "./whatsapp-webhook";
@@ -179,6 +180,30 @@ async function routeSiteIssuesForm(
   throw new HttpError(405, "method_not_allowed");
 }
 
+async function routeProgressEndpoints(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  fetcher: KeyFetcher,
+  requestId: string,
+  url: URL,
+): Promise<Response | null> {
+  if (url.pathname === "/api/v2/progress") {
+    if (request.method === "GET") return jsonResponse(200, await listSiteProgressForMember(env.DB_ISSUES, member, env, now), requestId);
+    if (request.method === "POST") return jsonResponse(200, await saveSiteProgress(env, member, await request.text(), now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (url.pathname === "/api/v2/progress/card" && request.method === "GET") {
+    return serveProgressCardPng(url.searchParams.get("id") ?? "", env, member);
+  }
+  if (url.pathname === "/api/v2/progress/send") {
+    if (request.method === "POST") return jsonResponse(200, await sendSiteProgressWhatsapp(env, member, await request.text(), now, fetcher), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  return null;
+}
+
 async function routePersonEndpoints(
   request: Request,
   env: WorkerEnv,
@@ -211,6 +236,8 @@ async function routePersonEndpoints(
   }
   const adminRes = await routeAdminEndpoints(request, env, member, now, fetcher, requestId, url.pathname);
   if (adminRes !== null) return adminRes;
+  const progressRes = await routeProgressEndpoints(request, env, member, now, fetcher, requestId, url);
+  if (progressRes !== null) return progressRes;
   if (url.pathname === "/api/v2/forms/site_issues") return routeSiteIssuesForm(request, env, member, now, requestId, url);
   if ((url.pathname === "/api/v2/photos" || url.pathname === "/api/v2/attachments") && request.method === "POST") {
     return jsonResponse(200, await uploadSitePhoto(request, env, member, now), requestId);

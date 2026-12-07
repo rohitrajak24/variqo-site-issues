@@ -1,5 +1,7 @@
 // API client for the standalone Worker endpoints under /api/v2/.
 import { ApiError } from "./forms-common";
+import type { ProgressReportInput, ProgressReportRow } from "./progress-parser";
+import { parseProgressList, parseProgressSaved, parseProgressSendResult } from "./progress-api-parsers";
 import { intReq, list, optText, record, text } from "./schema-kit";
 import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type SiteIssueList, type SiteIssueRow } from "./site-issues-schema";
 
@@ -199,6 +201,21 @@ export interface ClientWhatsappMessage {
   readonly received_at: string;
 }
 
+export type ProgressAudience = "self" | "leadership" | "ceo" | "both";
+
+export interface ProgressList {
+  readonly as_on: string;
+  readonly rows: readonly ProgressReportRow[];
+}
+
+export interface ProgressSendResult {
+  readonly status: string;
+  readonly transport: string;
+  readonly report_id: string;
+  readonly audience: string;
+  readonly results: ReadonlyArray<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }>;
+}
+
 export interface SiteIssuesApi {
   readonly authConfig: () => Promise<AuthConfig>;
   readonly me: () => Promise<MemberInfo>;
@@ -217,6 +234,9 @@ export interface SiteIssuesApi {
   readonly sendWhatsappTest: (channelKey: string) => Promise<WhatsappTestResult>;
   readonly getAutomation?: () => Promise<AutomationState>;
   readonly runAutomationJob?: (job: AutomationJobType) => Promise<{ readonly run: AutomationRunRow }>;
+  readonly listProgress?: () => Promise<ProgressList>;
+  readonly saveProgress?: (input: ProgressReportInput) => Promise<ProgressReportRow>;
+  readonly sendProgressWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
 }
 
 function parseSitesField(raw: unknown): readonly string[] | null {
@@ -559,5 +579,9 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
     getAutomation: () => callApi(fetcher, "/admin/automation", "GET", parseAutomationState),
     runAutomationJob: (job: AutomationJobType) =>
       callApi(fetcher, "/admin/automation/run", "POST", (body) => ({ run: parseAutomationRun(record(body, "auto_run_wrap")["run"]) }), { job }),
+    listProgress: () => callApi(fetcher, "/progress", "GET", parseProgressList),
+    saveProgress: (input: ProgressReportInput) => callApi(fetcher, "/progress", "POST", parseProgressSaved, input),
+    sendProgressWhatsapp: (reportId: string, audience: ProgressAudience) =>
+      callApi(fetcher, "/progress/send", "POST", parseProgressSendResult, { report_id: reportId, audience }),
   };
 }
