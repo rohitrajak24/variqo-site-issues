@@ -4,8 +4,9 @@ import { resolveLeadershipContacts } from "./automation";
 import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedPhotoUrl, storeInboundClientMedia } from "./media";
-import { listActiveMemberContacts } from "./members";
+import { listActiveMemberContacts, type MemberRow } from "./members";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
+import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.sql";
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
 import { deliverWhatsappDirect, sanitizeParam } from "./whatsapp-dispatch";
@@ -32,6 +33,7 @@ export interface ClientWhatsappMessageRow {
 
 interface ParsedInboundMessage {
   readonly waMessageId: string;
+  readonly replyToMsgId: string;
   readonly senderPhone: string;
   readonly profileName: string;
   readonly messageType: string;
@@ -92,10 +94,12 @@ function parseSingleMessage(m: Record<string, unknown>, profileName: string): Pa
   const msgType = strField(m, "type") || "text";
   const textObj = typeof m["text"] === "object" ? (m["text"] as Record<string, unknown> | null) : null;
   const btnObj = typeof m["button"] === "object" ? (m["button"] as Record<string, unknown> | null) : null;
+  const ctxObj = typeof m["context"] === "object" ? (m["context"] as Record<string, unknown> | null) : null;
   const media = extractMediaMeta(m, msgType);
   const bodyTxt = strField(textObj, "body") || strField(btnObj, "text") || media.caption;
   return {
     waMessageId: strField(m, "id") || `wa_${crypto.randomUUID()}`,
+    replyToMsgId: strField(ctxObj, "id"),
     senderPhone: fromPhone,
     profileName,
     messageType: msgType,
@@ -140,16 +144,86 @@ function matchSender(
   profileName: string,
   channels: readonly WhatsappChannel[],
   env: WorkerEnv,
-): { readonly role: "ceo" | "gm" | "unknown"; readonly name: string; readonly channelKey: string; readonly sitesCsv: string } {
+): { readonly role: "ceo" | "gm" | "unknown"; readonly name: string; readonly channelKey: string; readonly sitesCsv: string; readonly allowedSites: readonly string[] } {
   const ceo = channels.find((c) => normalizePhone(c.ceo_target) === phone);
   if (ceo !== undefined) {
-    return { role: "ceo", name: ceo.ceo_name, channelKey: ceo.channel_key, sitesCsv: ceo.allowed_sites.join(", ") };
+    return { role: "ceo", name: ceo.ceo_name, channelKey: ceo.channel_key, sitesCsv: ceo.allowed_sites.join(", "), allowedSites: ceo.allowed_sites };
   }
   const gmTarget = normalizePhone(env.GM_PLANNING_TARGET ?? "");
   if (gmTarget !== "" && gmTarget === phone) {
-    return { role: "gm", name: (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More", channelKey: "gm_planning", sitesCsv: "All Sites" };
+    return { role: "gm", name: (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More", channelKey: "gm_planning", sitesCsv: "All Sites", allowedSites: [] };
   }
-  return { role: "unknown", name: profileName || phone, channelKey: "", sitesCsv: "" };
+  return { role: "unknown", name: profileName || phone, channelKey: "", sitesCsv: "", allowedSites: [] };
+}
+
+function collectAllKnownSites(channels: readonly WhatsappChannel[], members: readonly MemberRow[]): string[] {
+  const byLower = new Map<string, string>();
+  const addSite = (site: string): void => {
+    const clean = site.trim();
+    if (clean !== "" && !byLower.has(clean.toLowerCase())) byLower.set(clean.toLowerCase(), clean);
+  };
+  for (const ch of channels) ch.allowed_sites.forEach(addSite);
+  for (const member of members) member.allowed_sites.forEach(addSite);
+  return [...byLower.values()];
+}
+
+function extractSiteFromScopeLabel(scopeLabel: string): string {
+  const match = /^\[Site:\s*([^\]]+)\]/.exec(scopeLabel);
+  return match?.[1] === undefined ? "" : match[1].trim();
+}
+
+function matchSitesInText(text: string, candidateSites: readonly string[]): string[] {
+  const matched: string[] = [];
+  for (const site of candidateSites) {
+    const clean = site.trim();
+    if (clean === "") continue;
+    const escaped = clean.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(text)) {
+      matched.push(clean);
+    }
+  }
+  return matched;
+}
+
+async function resolveReplySites(opts: {
+  readonly db: D1Database;
+  readonly replyToMsgId: string;
+  readonly messageText: string;
+  readonly senderRole: "ceo" | "gm" | "unknown";
+  readonly candidateSites: readonly string[];
+}): Promise<string[]> {
+  if (opts.senderRole === "unknown" || opts.candidateSites.length === 0) return [];
+  const canonicalByLower = new Map(opts.candidateSites.map((s) => [s.toLowerCase(), s] as const));
+  if (opts.replyToMsgId !== "") {
+    const row = await opts.db.prepare(briefDispatchByProviderMsgSql).bind(opts.replyToMsgId).first<{ scope_label: string }>();
+    const tagged = extractSiteFromScopeLabel(row?.scope_label ?? "");
+    const canonical = canonicalByLower.get(tagged.toLowerCase());
+    if (canonical !== undefined) return [canonical];
+  }
+  const byText = matchSitesInText(opts.messageText, opts.candidateSites);
+  if (byText.length > 0) return byText;
+  return opts.senderRole === "ceo" ? [...opts.candidateSites] : [];
+}
+
+function mergeReplyRecipients(
+  leadership: ReturnType<typeof resolveLeadershipContacts>,
+  members: readonly MemberRow[],
+  matchedSites: readonly string[],
+): { readonly emails: string[]; readonly waTargets: Array<{ name: string; target: string }> } {
+  const emailSet = new Set(leadership.emails.map((e) => e.toLowerCase()));
+  const waMap = new Map(leadership.waTargets.map((t) => [t.target, t.name] as const));
+  if (matchedSites.length > 0) {
+    const siteSet = new Set(matchedSites.map((s) => s.toLowerCase()));
+    for (const member of members) {
+      if (member.role === "admin" || !member.allowed_sites.some((s) => siteSet.has(s.toLowerCase()))) continue;
+      if (member.email.includes("@")) emailSet.add(member.email.toLowerCase());
+      if (member.whatsapp_phone !== "" && !waMap.has(member.whatsapp_phone)) waMap.set(member.whatsapp_phone, member.name);
+    }
+  }
+  return {
+    emails: [...emailSet],
+    waTargets: [...waMap.entries()].map(([target, name]) => ({ name, target })),
+  };
 }
 
 async function downloadMetaMedia(
@@ -175,20 +249,33 @@ async function downloadMetaMedia(
   return { photoKey: saved.photoKey, filename: saved.cleanName, mime: saved.mime, bytes };
 }
 
-async function processSingleInboundMessage(
-  m: ParsedInboundMessage,
-  channels: readonly WhatsappChannel[],
-  leadership: ReturnType<typeof resolveLeadershipContacts>,
-  env: WorkerEnv,
-  now: Date,
-  fetcher: KeyFetcher,
-): Promise<void> {
+interface InboundWebhookContext {
+  readonly channels: readonly WhatsappChannel[];
+  readonly members: readonly MemberRow[];
+  readonly leadership: ReturnType<typeof resolveLeadershipContacts>;
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}
+
+function buildRoleLabel(senderRole: "ceo" | "gm" | "unknown", routedSitesCsv: string, matchedSites: readonly string[]): string {
+  if (senderRole === "ceo") return `CEO (${routedSitesCsv})`;
+  if (senderRole === "gm") return matchedSites.length > 0 ? `Planning GM (${routedSitesCsv})` : "Planning GM (All Sites)";
+  return "Client Contact";
+}
+
+async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
+  const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const urgentTpl = (env.META_WHATSAPP_URGENT_TEMPLATE_NAME ?? "variqo_client_reply_urgent_v1").trim() || "variqo_client_reply_urgent_v1";
   const sender = matchSender(m.senderPhone, m.profileName, channels, env);
+  const candidateSites = sender.role === "ceo" ? sender.allowedSites : sender.role === "gm" ? collectAllKnownSites(channels, members) : [];
+  const matchedSites = await resolveReplySites({ db: env.DB_ISSUES, replyToMsgId: m.replyToMsgId, messageText: m.messageText, senderRole: sender.role, candidateSites });
+  const recipients = mergeReplyRecipients(leadership, members, matchedSites);
+  const routedSitesCsv = matchedSites.length > 0 ? matchedSites.join(", ") : sender.sitesCsv;
   const media = await downloadMetaMedia(env, m, sender.name, now, fetcher);
   const mediaUrl = media.photoKey !== "" ? await createSignedPhotoUrl(env, media.photoKey, now) : "";
-  const roleLabel = sender.role === "ceo" ? `CEO (${sender.sitesCsv})` : sender.role === "gm" ? "Planning GM (All Sites)" : "Client Contact";
+  const roleLabel = buildRoleLabel(sender.role, routedSitesCsv, matchedSites);
   const urgentText = [
     `*[URGENT HIGH-PRIORITY] CLIENT MESSAGE RECEIVED*`,
     `*From:* ${sender.name} — ${roleLabel} (${m.senderPhone})`,
@@ -205,24 +292,24 @@ async function processSingleInboundMessage(
   const attachments: EmailAttachment[] = media.bytes !== undefined ? [{ filename: media.filename, bytes: media.bytes, contentType: media.mime }] : [];
   const emailOutcome = await dispatchEmailMessage(
     env,
-    { to: leadership.emails, subject: `[URGENT CLIENT MESSAGE] ${sender.name} (${roleLabel})`, text: urgentText.replaceAll("*", ""), highPriority: true, attachments },
+    { to: recipients.emails, subject: `[URGENT CLIENT MESSAGE] ${sender.name} (${roleLabel})`, text: urgentText.replaceAll("*", ""), highPriority: true, attachments },
     fetcher,
   );
   const waStatuses: string[] = [];
-  for (const leader of leadership.waTargets) {
+  for (const target of recipients.waTargets) {
     const waOut = await deliverWhatsappDirect(
       env,
-      { refId: `URG_${now.getTime()}`, siteName: sender.sitesCsv || "CLIENT-REPLY", channelKey: sender.channelKey || "urgent_reply", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: urgentText, templateParams: tplParams, templateName: urgentTpl, otherCeoSites: [] },
+      { refId: `URG_${now.getTime()}`, siteName: routedSitesCsv || "CLIENT-REPLY", channelKey: sender.channelKey || "urgent_reply", recipientName: target.name, recipientRole: "internal", target: target.target, messageText: urgentText, templateParams: tplParams, templateName: urgentTpl, otherCeoSites: [] },
       fetcher,
       now,
     );
-    waStatuses.push(`${leader.name}:${waOut.status}`);
+    waStatuses.push(`${target.name}:${waOut.status}`);
   }
   const msgId = `CM${now.toISOString().replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const nowUtc = now.toISOString();
   await env.DB_ISSUES.batch([
-    env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, sender.sitesCsv, m.messageType, m.messageText, media.photoKey, media.filename, media.mime, waStatuses.join(", ") || "no_targets", emailOutcome.status, nowUtc),
-    env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "client_message_received", msgId, JSON.stringify({ sender_name: sender.name, sender_role: sender.role, text: m.messageText })),
+    env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, routedSitesCsv, m.messageType, m.messageText, media.photoKey, media.filename, media.mime, waStatuses.join(", ") || "no_targets", emailOutcome.status, nowUtc),
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "client_message_received", msgId, JSON.stringify({ sender_name: sender.name, sender_role: sender.role, matched_sites: matchedSites, text: m.messageText })),
   ]);
 }
 
@@ -244,7 +331,7 @@ export async function handleIncomingMetaWebhook(
   const [channels, members] = await Promise.all([fetchAllChannels(env.DB_ISSUES), listActiveMemberContacts(env.DB_ISSUES)]);
   const leadership = resolveLeadershipContacts(env, members);
   for (const m of msgs) {
-    await processSingleInboundMessage(m, channels, leadership, env, now, fetcher);
+    await processSingleInboundMessage(m, { channels, members, leadership, env, now, fetcher });
   }
   return new Response(JSON.stringify({ status: "processed", count: msgs.length }), { status: 200, headers: { "content-type": "application/json" } });
 }

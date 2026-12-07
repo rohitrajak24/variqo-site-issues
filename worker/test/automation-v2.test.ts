@@ -72,14 +72,20 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
       LEADERSHIP_EMAILS: "partner@variqo.in,ed@variqo.in,projects@variqo.in,rohit.rajak@variqo.in",
     };
 
-    // Seed Admin (Partner + Rohit) and Site Editor (SLB) with WhatsApp phones directly into D1
+    // Seed Admin (Partner + Rohit), Site Editors under ceo_pawan (SLB + LBG), and Site Editor under ceo_other (DBK)
     await env.DB_ISSUES.batch([
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("partner@variqo.in", "Partner", "admin", "+919811100001", NOW.toISOString()),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("site.slb@variqo.in", "Site SLB", "editor", "+919811100002", NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("site.lbg@variqo.in", "Site LBG", "editor", "+919811100003", NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("site.dbk@variqo.in", "Site DBK", "editor", "+919811100004", NOW.toISOString()),
       env.DB_ISSUES.prepare("INSERT OR IGNORE INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)").bind("site.slb@variqo.in", "SLB", NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR IGNORE INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)").bind("site.lbg@variqo.in", "LBG", NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR IGNORE INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)").bind("site.dbk@variqo.in", "DBK", NOW.toISOString()),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, '[]', 1, ?5, ?6)").bind("ceo_pawan", "Mr. Pawan Saluja", "+919822200001", "pawan@client.example", NOW.toISOString(), "partner@variqo.in"),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, '[]', 1, ?5, ?6)").bind("ceo_other", "Other CEO", "+919822200002", "other@client.example", NOW.toISOString(), "partner@variqo.in"),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES (?1, ?2, ?3)").bind("SLB", "ceo_pawan", NOW.toISOString()),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES (?1, ?2, ?3)").bind("LBG", "ceo_pawan", NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES (?1, ?2, ?3)").bind("DBK", "ceo_other", NOW.toISOString()),
     ]);
 
     const partnerJwt = await signJwt("partner@variqo.in");
@@ -176,7 +182,7 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
 
     // 3) Run 09:30 AM Nudge, 10:00 AM Leadership Review, and 11:11 AM Client Brief with Meta Media API + Resend mocks
     const metaUploads: string[] = [];
-    const metaMsgs: Array<{ to: string; template: string }> = [];
+    const metaMsgs: Array<{ to: string; template: string; wamid: string }> = [];
     const resendEmails: Array<{ to: string[]; subject: string; highPriority: boolean; attachmentCount: number }> = [];
 
     const mockFetcher = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -187,8 +193,9 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
       }
       if (url.endsWith("/99887766/messages")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { to: string; template: { name: string } };
-        metaMsgs.push({ to: body.to, template: body.template.name });
-        return new Response(JSON.stringify({ messages: [{ id: `wamid_${metaMsgs.length}` }] }), { status: 200, headers: { "content-type": "application/json" } });
+        const wamid = `wamid_${metaMsgs.length + 1}`;
+        metaMsgs.push({ to: body.to, template: body.template.name, wamid });
+        return new Response(JSON.stringify({ messages: [{ id: wamid }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (url === "https://api.resend.com/emails") {
         const body = JSON.parse(String(init?.body ?? "{}")) as { to: string[]; subject: string; headers?: Record<string, string>; attachments?: unknown[] };
@@ -283,8 +290,73 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
       { now: () => NOW, keyFetcher: mockFetcher },
     );
     expect(postWebhook.status).toBe(200);
+    // General CEO reply (no swipe, no site named) alerts Leadership + all engineers under that CEO (SLB + LBG), never DBK
     expect(metaMsgs.some((m) => m.to === "919811100001" && m.template === "variqo_client_reply_urgent_v1")).toBe(true);
-    expect(resendEmails.some((e) => e.subject.includes("[URGENT CLIENT MESSAGE] Mr. Pawan Saluja") && e.highPriority && e.attachmentCount === 1)).toBe(true);
+    expect(metaMsgs.some((m) => m.to === "919811100002" && m.template === "variqo_client_reply_urgent_v1")).toBe(true);
+    expect(metaMsgs.some((m) => m.to === "919811100003" && m.template === "variqo_client_reply_urgent_v1")).toBe(true);
+    expect(metaMsgs.some((m) => m.to === "919811100004" && m.template === "variqo_client_reply_urgent_v1")).toBe(false);
+    const firstReplyEmail = resendEmails.find((e) => e.subject.includes("[URGENT CLIENT MESSAGE] Mr. Pawan Saluja"));
+    expect(firstReplyEmail?.highPriority).toBe(true);
+    expect(firstReplyEmail?.attachmentCount).toBe(1);
+    expect(firstReplyEmail?.to).toEqual(expect.arrayContaining(["partner@variqo.in", "site.slb@variqo.in", "site.lbg@variqo.in"]));
+    expect(firstReplyEmail?.to).not.toContain("site.dbk@variqo.in");
+
+    // Helper for remaining 3-step reply routing scenarios
+    const sendSignedWebhookMsg = async (msg: Record<string, unknown>, contactName: string): Promise<{ waTo: string[]; emailTo: string[] }> => {
+      const startWa = metaMsgs.length;
+      const startEm = resendEmails.length;
+      const payload = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: contactName } }], messages: [msg] } }] }] });
+      const res = await handleRequest(
+        new Request("https://issues.example/api/v2/whatsapp/webhook", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${await hmacSha256Hex("meta_app_sec_123", payload)}` },
+          body: payload,
+        }),
+        v2Env,
+        { now: () => NOW, keyFetcher: mockFetcher },
+      );
+      expect(res.status).toBe(200);
+      return {
+        waTo: metaMsgs.slice(startWa).filter((m) => m.template === "variqo_client_reply_urgent_v1").map((m) => m.to),
+        emailTo: resendEmails.slice(startEm).flatMap((e) => e.to),
+      };
+    };
+
+    // Priority 1: CEO swipes to reply on SLB attachment -> Leadership + ONLY SLB engineer
+    const slbAttWamid = metaMsgs.find((m) => m.to === "919822200001" && m.template === "variqo_site_attachment_v1")?.wamid;
+    expect(slbAttWamid).toBeDefined();
+    const swipeOut = await sendSignedWebhookMsg(
+      { id: "wamid.inbound_swipe_slb", from: "919822200001", type: "text", context: { id: slbAttWamid }, text: { body: "Check this photo" } },
+      "Pawan Saluja",
+    );
+    expect(swipeOut.waTo).toEqual(expect.arrayContaining(["919811100001", "919811100002"]));
+    expect(swipeOut.waTo).not.toContain("919811100003");
+    expect(swipeOut.waTo).not.toContain("919811100004");
+    expect(swipeOut.emailTo).toContain("site.slb@variqo.in");
+    expect(swipeOut.emailTo).not.toContain("site.lbg@variqo.in");
+
+    // Priority 2: CEO text explicitly mentions LBG -> Leadership + ONLY LBG engineer
+    const mentionOut = await sendSignedWebhookMsg(
+      { id: "wamid.inbound_mention_lbg", from: "919822200001", type: "text", text: { body: "Share LBG progress before 4 PM" } },
+      "Pawan Saluja",
+    );
+    expect(mentionOut.waTo).toEqual(expect.arrayContaining(["919811100001", "919811100003"]));
+    expect(mentionOut.waTo).not.toContain("919811100002");
+    expect(mentionOut.waTo).not.toContain("919811100004");
+
+    // GM Planning mentions SLB -> Leadership + SLB engineer; general GM message -> Leadership only
+    const gmMentionOut = await sendSignedWebhookMsg(
+      { id: "wamid.inbound_gm_slb", from: "919800000099", type: "text", text: { body: "Expedite SLB slab clearance" } },
+      "Mr. Rakesh More",
+    );
+    expect(gmMentionOut.waTo).toEqual(expect.arrayContaining(["919811100001", "919811100002"]));
+    expect(gmMentionOut.waTo).not.toContain("919811100003");
+
+    const gmGeneralOut = await sendSignedWebhookMsg(
+      { id: "wamid.inbound_gm_general", from: "919800000099", type: "text", text: { body: "Noted, thank you" } },
+      "Mr. Rakesh More",
+    );
+    expect(gmGeneralOut.waTo).toEqual(["919811100001"]);
 
     const clientMsgsRes = await handleRequest(
       new Request("https://issues.example/api/v2/admin/client-messages", { headers: { "Cf-Access-Jwt-Assertion": partnerJwt } }),
@@ -292,9 +364,12 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
       { now: () => NOW, keyFetcher: mockFetcher },
     );
     expect(clientMsgsRes.status).toBe(200);
-    const msgRows = ((await clientMsgsRes.json()) as { rows: Array<{ sender_role: string; message_text: string; media_url?: string }> }).rows;
-    expect(msgRows[0]?.sender_role).toBe("ceo");
-    expect(msgRows[0]?.message_text).toContain("Stop girder casting");
-    expect(msgRows[0]?.media_url).toContain("sig=");
+    const msgRows = ((await clientMsgsRes.json()) as { rows: Array<{ wa_message_id: string; sender_role: string; sites_csv: string; message_text: string; media_url?: string }> }).rows;
+    const imgRow = msgRows.find((r) => r.wa_message_id === "wamid.inbound_1");
+    expect(imgRow?.sender_role).toBe("ceo");
+    expect(imgRow?.message_text).toContain("Stop girder casting");
+    expect(imgRow?.media_url).toContain("sig=");
+    expect(msgRows.find((r) => r.wa_message_id === "wamid.inbound_swipe_slb")?.sites_csv).toBe("SLB");
+    expect(msgRows.find((r) => r.wa_message_id === "wamid.inbound_mention_lbg")?.sites_csv).toBe("LBG");
   });
 });

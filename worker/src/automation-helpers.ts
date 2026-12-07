@@ -198,7 +198,7 @@ export async function sendSiteAttachmentsOnWhatsapp(
     records.push(
       buildDispatchRecord(
         attId,
-        { scopeKey: `${opts.scopeKey}_att`, scopeLabel: `${opts.scopeLabel} [File: ${item.filename}]`, recipientName: opts.recipientName, channel: "whatsapp", target: opts.target, r2Key: opts.r2Key, issueCount: 1, highCount: item.row.criticality === "High" ? 1 : 0 },
+        { scopeKey: `${opts.scopeKey}_att`, scopeLabel: `[Site: ${item.row.site_name}] ${opts.scopeLabel} [File: ${item.filename}]`, recipientName: opts.recipientName, channel: "whatsapp", target: opts.target, r2Key: opts.r2Key, issueCount: 1, highCount: item.row.criticality === "High" ? 1 : 0 },
         res,
       ),
     );
