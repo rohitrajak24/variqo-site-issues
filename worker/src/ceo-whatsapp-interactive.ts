@@ -116,8 +116,10 @@ export async function sendScopedSiteDetailText(
     openRows.slice(0, 8).forEach((r, i) => {
       const icon = r.criticality === "High" ? "🔴" : r.criticality === "Medium" ? "🟡" : "⚪";
       lines.push(`${i + 1}. ${icon} *${r.criticality || "Open"} (${r.aging_days}d):* ${r.issue}`);
-      if (r.impact !== "") lines.push(`   _Impact:_ ${r.impact}`);
-      lines.push(`   _Status:_ ${r.current_status || "Pending"} | _Owner:_ ${r.responsibility || "-"}`);
+      const startDate = r.opened_on || r.timeline || "-";
+      lines.push(`   _Impact:_ ${r.impact.trim() || "-"}`);
+      lines.push(`   _Current Status:_ ${r.current_status || "Pending"}`);
+      lines.push(`   _Responsibility:_ ${r.responsibility || "-"} | _Start Date:_ ${startDate}`);
     });
     if (closedRows.length > 0) {
       lines.push(``, `🟢 *Closed Recently:* ${closedRows.slice(0, 3).map((c) => c.issue).join(" | ")}`);

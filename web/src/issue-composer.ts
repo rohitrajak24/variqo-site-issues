@@ -326,7 +326,7 @@ function assembleComposerForm(parts: {
   readonly cancel: HTMLButtonElement;
 }): HTMLFormElement {
   parts.editAllDetails.append(
-    el("summary", { class: "edit-all-summary" }, ["Edit site, priority, issue, impact, owner & start date"]),
+    el("summary", { class: "edit-all-summary" }, ["Edit site, priority, issue, impact, responsibility & start date"]),
     el("div", { class: "composer-flat-group" }, [
       el("div", { class: "form-field" }, [el("span", {}, ["Site"]), parts.siteNode]),
       parts.critNode,

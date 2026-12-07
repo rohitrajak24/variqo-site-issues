@@ -161,10 +161,10 @@ function buildRows(
       buildIssueCell(row, opts.isAdmin),
       el("td", { "data-label": "Priority" }, [el("span", { class: badge.cls }, [badge.label])]),
       el("td", { "data-label": "Aging" }, [el("span", { class: isResolved ? "age-pill age-ok" : ageClassFor(row.aging_days) }, [isResolved ? "Closed" : `${row.aging_days} days`])]),
-      el("td", { class: "num-cell", "data-label": "Timeline" }, [row.opened_on]),
+      el("td", { class: "num-cell", "data-label": "Start Date" }, [row.opened_on]),
       el("td", { "data-label": "Responsibility" }, [row.responsibility || "-"]),
       el("td", { "data-label": "Impact" }, [row.impact || "-"]),
-      el("td", { "data-label": "Status" }, [statusText]),
+      el("td", { "data-label": "Current Status" }, [statusText]),
       el("td", { "data-label": "CEO" }, [row.ceo_name || "-"]),
       el("td", { "data-label": "GM Planning" }, [row.gm_planning || "-"]),
       el("td", { "data-label": "Updated By" }, [el("span", { class: "user-pill", title: row.entered_by ?? "" }, [shortActor(row.entered_by)])]),
@@ -483,7 +483,7 @@ export function siteIssuesCard(
   const filterOpts: readonly (readonly [string, string])[] =
     allowedSites !== null && sites.length === 1 ? [[sites[0] ?? "", sites[0] ?? ""]] : [["", "All assigned sites"], ...sites.map((s) => [s, s] as const)];
   const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
-  const searchInput = el("input", { name: "issue_search", type: "search", placeholder: "Search issue, owner, status...", "aria-label": "Search issues" });
+  const searchInput = el("input", { name: "issue_search", type: "search", placeholder: "Search issue, responsibility, status...", "aria-label": "Search issues" });
   const kpiHost = el("div", { class: "kpi-strip" });
   const tableHost = el("div", { class: "issues-table-wrap" });
   const editor = createIssuesEditor(list, canEnter, isAdmin, actions, defaultSites, sites);
@@ -510,7 +510,7 @@ export function siteIssuesCard(
     countPill.textContent = `${currentVisible.length} shown`;
     renderKpiStrip(kpiHost, currentVisible, critFilter, handleTapKpi);
     if (currentVisible.length === 0) { tableHost.replaceChildren(noData("No matching site issues.")); return; }
-    const heads = ["Site", "Issue", "Criticality", "Aging", "Timeline", "Responsibility", "Impact", "Current status", "CEOs", "Planning GM", "Updated By", ...(canEnter ? ["Actions"] : [])];
+    const heads = ["Site", "Issue", "Criticality", "Aging", "Start Date", "Responsibility", "Impact", "Current Status", "CEOs", "Planning GM", "Updated By", ...(canEnter ? ["Actions"] : [])];
     tableHost.replaceChildren(entryTable("Daily site escalation issues", `Showing ${currentVisible.length} issue(s) as on ${list.as_on} — tap Update to revise status`, heads, buildRows(currentVisible, { canEnter, isAdmin, canHold: isAdmin && actions.toggleHold !== undefined, onUpdate: (r) => editor?.prefillUpdate(r), onNoChange: handleNoChange, onResolve: handleResolve, onToggleHold: handleHold })));
   };
 

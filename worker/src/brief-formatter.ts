@@ -86,7 +86,7 @@ export function formatSiteNudgeText(
 ): { readonly messageText: string; readonly templateParams: readonly string[]; readonly reason: string } {
   const reasons: string[] = [];
   if (!site.updated_today) reasons.push("No update submitted today");
-  if (site.incomplete_count > 0) reasons.push(`${site.incomplete_count} incomplete issue(s) missing Priority/Owner/Status/Impact`);
+  if (site.incomplete_count > 0) reasons.push(`${site.incomplete_count} incomplete issue(s) missing Priority/Responsibility/Current Status/Impact`);
   if (site.stale_count > 0) reasons.push(`${site.stale_count} stale issue(s) >=3d`);
   const reason = reasons.join("; ") || "Update required";
 

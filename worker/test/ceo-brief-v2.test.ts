@@ -92,6 +92,14 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     expect(pdf).toContain("0.784 0.118 0.118 rg");
     expect(pdf).toContain("/Subtype /Link");
     expect(pdf).toContain("pier_p14_rfi.pdf");
+    expect(pdf).toContain("Impact:");
+    expect(pdf).toContain("Current Status:");
+    expect(pdf).toContain("Responsibility:");
+    expect(pdf).toContain("Start Date:");
+    expect(pdf).not.toContain("Owner:");
+    expect(pdf).not.toContain("Opened:");
+    expect(pdf).not.toContain("Target:");
+    expect(pdf).not.toContain("CEO:");
     // High priority sorts before Medium inside Active section
     expect(pdf.indexOf("Pier P14 reinforcement")).toBeLessThan(pdf.indexOf("Batching plant sensor"));
   });
