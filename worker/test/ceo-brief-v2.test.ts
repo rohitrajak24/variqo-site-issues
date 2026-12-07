@@ -178,10 +178,10 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     }
 
     expect(repliesToCeo).toEqual([
-      "Thank you Mr. Pawan Saluja. Variqo Leadership has been alerted immediately and will reach out to you shortly.",
+      "Thank you Mr. Pawan Saluja. Variqo Partner & ED have been alerted immediately for a call and will connect with you shortly.",
       "Thank you Mr. Pawan Saluja. Noted and recorded. Reply 'PDF' or any site name anytime for an instant update.",
     ]);
-    expect(leaderAlerts[0]).toContain("[URGENT HIGH-PRIORITY]");
+    expect(leaderAlerts[0]).toContain("[URGENT CALL REQUEST — PARTNER / ED]");
     expect(leaderAlerts[1]).toContain("[CEO REVIEWED]");
   });
 });

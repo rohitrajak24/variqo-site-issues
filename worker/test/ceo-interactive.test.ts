@@ -55,6 +55,39 @@ async function hmacHex(secret: string, body: string): Promise<string> {
   return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+interface CapturedWaMsg {
+  readonly to: string;
+  readonly type: string;
+  readonly textBody: string;
+  readonly docName: string;
+  readonly imgCaption: string;
+  readonly listRows: string[];
+  readonly tplParams: string;
+}
+
+function extractListIds(interactive: unknown): string[] {
+  const sec = (interactive as { action?: { sections?: Array<{ rows?: Array<{ id: string }> }> } } | undefined)?.action?.sections?.[0];
+  return sec?.rows?.map((r) => r.id) ?? [];
+}
+
+function extractTplParams(tpl: unknown): string {
+  const comp = (tpl as { components?: Array<{ parameters?: Array<{ text?: string }> }> } | undefined)?.components?.[0];
+  return comp?.parameters?.map((p) => p.text ?? "").join(" | ") ?? "";
+}
+
+function parseCapturedMsg(rawBody: string): CapturedWaMsg {
+  const b = JSON.parse(rawBody || "{}") as { to?: string; type?: string; text?: { body?: string }; document?: { filename?: string }; image?: { caption?: string }; interactive?: unknown; template?: unknown };
+  return {
+    to: b.to ?? "",
+    type: b.type ?? "",
+    textBody: b.text?.body ?? "",
+    docName: b.document?.filename ?? "",
+    imgCaption: b.image?.caption ?? "",
+    listRows: extractListIds(b.interactive),
+    tplParams: extractTplParams(b.template),
+  };
+}
+
 describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
   it("renders Visual PNG Card (>10KB) and concise CEO brief with ZERO web links", async () => {
     const svg = buildSummaryCardSvg({
@@ -116,12 +149,17 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
     const noCeoWeb = await handleRequest(new Request("https://issues.example/api/v2/ceo/brief?scope=ceo_pawan_int"), waEnv, { now: () => TUE_NOW });
     expect(noCeoWeb.status).toBe(401);
 
-    const waSent: Array<{ to: string; type: string; textBody: string; docName: string; imgCaption: string }> = [];
+    // Seed Partner & ED phone numbers alongside Rohit
+    await env.DB_ISSUES.batch([
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("partner@variqo.in", "Partner", "admin", "+919811100101", TUE_NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("ed@variqo.in", "ED", "admin", "+919811100102", TUE_NOW.toISOString()),
+    ]);
+
+    const waSent: CapturedWaMsg[] = [];
     const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
       if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "wa_med_1" }), { status: 200 });
       if (url.endsWith("/messages")) {
-        const b = JSON.parse(String(init?.body ?? "{}")) as { to: string; type: string; text?: { body?: string }; document?: { filename?: string }; image?: { caption?: string } };
-        waSent.push({ to: b.to, type: b.type, textBody: b.text?.body ?? "", docName: b.document?.filename ?? "", imgCaption: b.image?.caption ?? "" });
+        waSent.push(parseCapturedMsg(String(init?.body ?? "{}")));
         return new Response(JSON.stringify({ messages: [{ id: "wamid_1" }] }), { status: 200 });
       }
       return new Response("{}", { status: 200 });
@@ -137,23 +175,33 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
       );
     };
 
-    // 1) CEO taps "View Full PDF" -> receives Portrait PDF document right inside WhatsApp
-    expect((await postHook("919822200021", { type: "button", button: { text: "View Full PDF" } })).status).toBe(200);
-    expect(waSent.some((m) => m.to === "919822200021" && m.type === "document" && m.docName.endsWith(".pdf"))).toBe(true);
+    // 1) CEO taps "Select Site" -> receives native WhatsApp Interactive List with ONLY SLB (never DBK)
+    expect((await postHook("919822200021", { type: "button", button: { text: "Select Site" } })).status).toBe(200);
+    const menuMsg = waSent.find((m) => m.to === "919822200021" && m.type === "interactive");
+    expect(menuMsg?.listRows).toEqual(["site:SLB"]);
+    expect(menuMsg?.listRows).not.toContain("site:DBK");
 
-    // 2) CEO texts their own site "SLB" -> receives live site breakdown right inside WhatsApp (never sees DBK!)
-    expect((await postHook("919822200021", { type: "text", text: { body: "SLB" } })).status).toBe(200);
-    const slbReply = waSent.find((m) => m.to === "919822200021" && m.type === "text");
+    // 2) CEO selects SLB from list_reply -> receives live breakdown right inside WhatsApp
+    expect((await postHook("919822200021", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: "site:SLB", title: "SLB" } } })).status).toBe(200);
+    const slbReply = waSent.find((m) => m.to === "919822200021" && m.type === "text" && m.textBody.includes("SLB"));
     expect(slbReply?.textBody).toContain("Visible Pawan SLB issue");
     expect(slbReply?.textBody).not.toContain("DBK");
 
-    // 3) CEO texting another CEO's site "DBK" NEVER receives DBK details back
+    // 3) CEO taps "Call Partner / ED" -> urgently alerts Partner & ED + replies with Partner & ED call numbers
+    expect((await postHook("919822200021", { type: "button", button: { text: "Call Partner / ED" } })).status).toBe(200);
+    expect(waSent.some((m) => m.to === "919811100101" && m.tplParams.includes("[URGENT CALL REQUEST"))).toBe(true);
+    expect(waSent.some((m) => m.to === "919811100102" && m.tplParams.includes("[URGENT CALL REQUEST"))).toBe(true);
+    const callReply = waSent.find((m) => m.to === "919822200021" && m.type === "text" && m.textBody.includes("Partner & ED"));
+    expect(callReply?.textBody).toContain("+919811100101");
+    expect(callReply?.textBody).toContain("+919811100102");
+
+    // 4) CEO texting another CEO's site "DBK" NEVER receives DBK details back
     const beforeDbkCount = waSent.filter((m) => m.to === "919822200021").length;
     await postHook("919822200021", { type: "text", text: { body: "DBK" } });
     const afterDbkMsgs = waSent.filter((m) => m.to === "919822200021").slice(beforeDbkCount);
     expect(afterDbkMsgs.every((m) => !m.textBody.includes("Isolated DBK Secret Issue"))).toBe(true);
 
-    // 4) Admin texts "preview" -> receives zero-URL Visual PNG Card on WhatsApp
+    // 5) Admin texts "preview" -> receives zero-URL Visual PNG Card on WhatsApp
     expect((await postHook("917903377519", { type: "text", text: { body: "preview" } })).status).toBe(200);
     const adminCard = waSent.find((m) => m.to === "917903377519" && m.type === "image");
     expect(adminCard).toBeDefined();

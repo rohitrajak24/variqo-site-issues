@@ -1,7 +1,14 @@
 // Meta WhatsApp incoming webhook (GET challenge + HMAC-SHA256 POST) & urgent Leadership escalation.
 import { constantTimeEqual, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { resolveLeadershipContacts } from "./automation";
-import { sendAdminLivePreview, sendScopedPdfOnWhatsapp, sendScopedSiteDetailText, type WhatsappScopeTarget } from "./ceo-whatsapp-interactive";
+import {
+  formatPartnerEdAvailability,
+  sendAdminLivePreview,
+  sendScopedPdfOnWhatsapp,
+  sendScopedSiteDetailText,
+  sendScopedSiteListMenu,
+  type WhatsappScopeTarget,
+} from "./ceo-whatsapp-interactive";
 import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedPhotoUrl, storeInboundClientMedia } from "./media";
@@ -94,8 +101,14 @@ function extractButtonTitle(m: Record<string, unknown>): string {
   const direct = strField(btnObj, "text");
   if (direct !== "") return direct;
   const interObj = typeof m["interactive"] === "object" ? (m["interactive"] as Record<string, unknown> | null) : null;
-  const btnReplyObj = interObj !== null && typeof interObj["button_reply"] === "object" ? (interObj["button_reply"] as Record<string, unknown> | null) : null;
-  return strField(btnReplyObj, "title");
+  if (interObj === null) return "";
+  const btnReplyObj = typeof interObj["button_reply"] === "object" ? (interObj["button_reply"] as Record<string, unknown> | null) : null;
+  const btnTitle = strField(btnReplyObj, "title");
+  if (btnTitle !== "") return btnTitle;
+  const listReplyObj = typeof interObj["list_reply"] === "object" ? (interObj["list_reply"] as Record<string, unknown> | null) : null;
+  const listId = strField(listReplyObj, "id");
+  if (listId.startsWith("site:")) return listId.slice(5);
+  return strField(listReplyObj, "title");
 }
 
 function parseSingleMessage(m: Record<string, unknown>, profileName: string): ParsedInboundMessage | null {
@@ -275,25 +288,30 @@ function buildRoleLabel(senderRole: "ceo" | "gm" | "unknown", routedSitesCsv: st
   return "Client Contact";
 }
 
-function classifyReply(m: ParsedInboundMessage): { readonly isButton: boolean; readonly isAck: boolean } {
+function classifyReply(m: ParsedInboundMessage): { readonly isButton: boolean; readonly isAck: boolean; readonly isCallPartnerEd: boolean } {
   const isButton = m.messageType === "button";
-  const isAck = isButton && /^noted\b/i.test(m.messageText.trim());
-  return { isButton, isAck };
+  const txt = m.messageText.trim();
+  const isAck = isButton && /^noted\b/i.test(txt);
+  const isCallPartnerEd = isButton && /call partner|call.*ed|call me/i.test(txt);
+  return { isButton, isAck, isCallPartnerEd };
 }
 
 async function sendButtonConfirmation(
   env: WorkerEnv,
   fetcher: KeyFetcher,
-  opts: { readonly phone: string; readonly senderName: string; readonly isAck: boolean },
+  opts: { readonly phone: string; readonly senderName: string; readonly isAck: boolean; readonly isCallPartnerEd: boolean; readonly partnerEdNote: string },
 ): Promise<void> {
   if (normalizeTransport(env.WHATSAPP_TRANSPORT) !== "meta") return;
   const token = (env.META_WHATSAPP_ACCESS_TOKEN ?? "").trim();
   const phoneId = (env.META_WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
   if (token === "" || phoneId === "") return;
   const version = (env.META_WHATSAPP_API_VERSION ?? "v21.0").trim() || "v21.0";
+  const callTail = opts.partnerEdNote !== "" ? ` ${opts.partnerEdNote}` : "";
   const body = opts.isAck
     ? `Thank you ${opts.senderName}. Noted and recorded. Reply 'PDF' or any site name anytime for an instant update.`
-    : `Thank you ${opts.senderName}. Variqo Leadership has been alerted immediately and will reach out to you shortly.`;
+    : opts.isCallPartnerEd
+      ? `Thank you ${opts.senderName}. Variqo Partner & ED have been alerted immediately for a call and will connect with you shortly.${callTail}`
+      : `Thank you ${opts.senderName}. Variqo Leadership has been alerted immediately and will reach out to you shortly.`;
   try {
     await fetcher(`https://graph.facebook.com/${version}/${phoneId}/messages`, {
       method: "POST",
@@ -314,9 +332,10 @@ function buildReplyAlertPayload(opts: {
   readonly mediaUrl: string;
   readonly portalUrl: string;
   readonly isAck: boolean;
+  readonly isCallPartnerEd: boolean;
 }): { readonly urgentText: string; readonly tplParams: readonly string[]; readonly emailSubject: string } {
-  const alertTag = opts.isAck ? "[CEO REVIEWED]" : "[URGENT HIGH-PRIORITY]";
-  const actionLine = opts.isAck ? "Logged acknowledgement on dashboard." : "Please review & respond promptly.";
+  const alertTag = opts.isAck ? "[CEO REVIEWED]" : opts.isCallPartnerEd ? "[URGENT CALL REQUEST — PARTNER / ED]" : "[URGENT HIGH-PRIORITY]";
+  const actionLine = opts.isAck ? "Logged acknowledgement on dashboard." : opts.isCallPartnerEd ? "CEO requested immediate call with Partner / ED." : "Please review & respond promptly.";
   const urgentText = [
     `*${alertTag} CLIENT MESSAGE RECEIVED*`,
     `*From:* ${opts.senderName} — ${opts.roleLabel} (${opts.senderPhone})`,
@@ -330,7 +349,11 @@ function buildReplyAlertPayload(opts: {
     sanitizeParam(opts.messageText, 240),
     sanitizeParam(opts.mediaUrl || `${opts.portalUrl}/`, 200),
   ];
-  const emailSubject = opts.isAck ? `[CEO REVIEWED] ${opts.senderName} (${opts.roleLabel})` : `[URGENT CLIENT MESSAGE] ${opts.senderName} (${opts.roleLabel})`;
+  const emailSubject = opts.isAck
+    ? `[CEO REVIEWED] ${opts.senderName} (${opts.roleLabel})`
+    : opts.isCallPartnerEd
+      ? `[URGENT CALL REQUEST — PARTNER / ED] ${opts.senderName} (${opts.roleLabel})`
+      : `[URGENT CLIENT MESSAGE] ${opts.senderName} (${opts.roleLabel})`;
   return { urgentText, tplParams, emailSubject };
 }
 
@@ -346,7 +369,8 @@ async function forwardInboundAlerts(opts: {
   readonly senderPhone: string;
   readonly senderName: string;
   readonly senderRole: "ceo" | "gm" | "unknown";
-  readonly replyKind: { readonly isButton: boolean; readonly isAck: boolean };
+  readonly replyKind: { readonly isButton: boolean; readonly isAck: boolean; readonly isCallPartnerEd: boolean };
+  readonly partnerEdNote: string;
 }): Promise<string> {
   const waStatuses: string[] = [];
   for (const target of opts.waTargets) {
@@ -359,7 +383,7 @@ async function forwardInboundAlerts(opts: {
     waStatuses.push(`${target.name}:${waOut.status}`);
   }
   if (opts.replyKind.isButton && (opts.senderRole === "ceo" || opts.senderRole === "gm")) {
-    await sendButtonConfirmation(opts.env, opts.fetcher, { phone: opts.senderPhone, senderName: opts.senderName, isAck: opts.replyKind.isAck });
+    await sendButtonConfirmation(opts.env, opts.fetcher, { phone: opts.senderPhone, senderName: opts.senderName, isAck: opts.replyKind.isAck, isCallPartnerEd: opts.replyKind.isCallPartnerEd, partnerEdNote: opts.partnerEdNote });
   }
   return waStatuses.join(", ") || "no_targets";
 }
@@ -368,11 +392,16 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
   const txt = m.messageText.trim();
   const isCard = /^(preview|brief|status)$/i.test(txt);
   const isPdf = /^(view full pdf|pdf|full pdf)$/i.test(txt);
-  if (!isCard && !isPdf) return false;
+  const isSites = /^(sites|select site)$/i.test(txt);
+  if (!isCard && !isPdf && !isSites) return false;
   const admin = ctx.members.find((mem) => mem.role === "admin" && normalizePhone(mem.whatsapp_phone) === m.senderPhone);
   if (admin === undefined) return false;
+  const scope: WhatsappScopeTarget = { scopeKey: "admin_preview", role: "admin", recipientName: admin.name, allowedSites: null };
   if (isPdf) {
-    await sendScopedPdfOnWhatsapp(ctx.env, { scopeKey: "admin_preview", role: "admin", recipientName: admin.name, allowedSites: null }, m.senderPhone, ctx.now, ctx.fetcher);
+    await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
+  } else if (isSites) {
+    const allSites = collectAllKnownSites(ctx.channels, ctx.members);
+    await sendScopedSiteListMenu(ctx.env, scope, allSites, m.senderPhone, ctx.now, ctx.fetcher);
   } else {
     await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
   }
@@ -396,6 +425,14 @@ async function tryHandleCeoSelfService(
   const nowUtc = ctx.now.toISOString();
   const msgId = `CM${nowUtc.replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
 
+  if (/^(select site|sites)$/i.test(txt)) {
+    await sendScopedSiteListMenu(ctx.env, scope, candidateSites, m.senderPhone, ctx.now, ctx.fetcher);
+    await ctx.env.DB_ISSUES.batch([
+      ctx.env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, sender.sitesCsv, m.messageType, m.messageText, "", "", "", "sent_site_menu", "skipped_unconfigured", nowUtc),
+      ctx.env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "ceo_opened_site_menu", msgId, JSON.stringify({ sender: sender.name, role: sender.role })),
+    ]);
+    return true;
+  }
   if (/^(view full pdf|pdf|full pdf)$/i.test(txt)) {
     await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
     await ctx.env.DB_ISSUES.batch([
@@ -431,10 +468,11 @@ async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: Inbound
   const mediaUrl = media.photoKey !== "" ? await createSignedPhotoUrl(env, media.photoKey, now) : "";
   const roleLabel = buildRoleLabel(sender.role, routedSitesCsv, matchedSites);
   const replyKind = classifyReply(m);
-  const alert = buildReplyAlertPayload({ senderName: sender.name, roleLabel, senderPhone: m.senderPhone, messageText: m.messageText, mediaFilename: media.filename, mediaUrl, portalUrl, isAck: replyKind.isAck });
+  const alert = buildReplyAlertPayload({ senderName: sender.name, roleLabel, senderPhone: m.senderPhone, messageText: m.messageText, mediaFilename: media.filename, mediaUrl, portalUrl, isAck: replyKind.isAck, isCallPartnerEd: replyKind.isCallPartnerEd });
   const attachments: EmailAttachment[] = media.bytes !== undefined ? [{ filename: media.filename, bytes: media.bytes, contentType: media.mime }] : [];
   const emailOutcome = await dispatchEmailMessage(env, { to: recipients.emails, subject: alert.emailSubject, text: alert.urgentText.replaceAll("*", ""), highPriority: !replyKind.isAck, attachments }, fetcher);
-  const waSummary = await forwardInboundAlerts({ env, fetcher, now, waTargets: recipients.waTargets, routedSitesCsv, channelKey: sender.channelKey, urgentTpl, alert, senderPhone: m.senderPhone, senderName: sender.name, senderRole: sender.role, replyKind });
+  const partnerEdNote = replyKind.isCallPartnerEd ? formatPartnerEdAvailability(members) : "";
+  const waSummary = await forwardInboundAlerts({ env, fetcher, now, waTargets: recipients.waTargets, routedSitesCsv, channelKey: sender.channelKey, urgentTpl, alert, senderPhone: m.senderPhone, senderName: sender.name, senderRole: sender.role, replyKind, partnerEdNote });
   const msgId = `CM${now.toISOString().replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const nowUtc = now.toISOString();
   await env.DB_ISSUES.batch([

@@ -65,16 +65,16 @@ export function formatExecutiveClientBrief(opts: {
     lines.push(`🟢 *Closed:* [${latestClosed.site_name}] ${latestClosed.issue}`);
   }
   if (sorted.length > 1) {
-    lines.push(`_${sorted.length - 1} more active item(s) — tap *View Full PDF* or reply with a site name._`);
+    lines.push(`_${sorted.length - 1} more active item(s) in the PDF above. Reply anytime if you have any doubt._`);
   } else {
-    lines.push(`_Tap *View Full PDF* or reply with a site name anytime._`);
+    lines.push(`_Full easy-read PDF attached above. Reply anytime if you have any doubt._`);
   }
 
   const templateParams = [
     sanitizeParam(`${opts.recipientName} (${opts.scopeTitle} · ${opts.asOn})`, 140),
     sanitizeParam(`Active: ${sorted.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | Closed (48h): ${closed.length}`, 220),
     sanitizeParam(buildTopHighlight(sorted, closed), 220),
-    sanitizeParam("Tap View Full PDF below or reply with a site name for full details.", 220),
+    sanitizeParam("Full Portrait PDF attached above. Tap Call Partner / ED or Select Site below anytime.", 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }

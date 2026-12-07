@@ -2,6 +2,7 @@
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { formatExecutiveClientBrief } from "./brief-formatter";
 import { readAttachmentBytes } from "./media";
+import type { MemberRow } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import { renderSummaryCardPng } from "./summary-card-png";
@@ -152,4 +153,45 @@ export async function sendAdminLivePreview(
   const up = await uploadMetaMedia(cfg, { bytes: png, mimeType: "image/png", filename: "Variqo_Live_Brief.png", kind: "image" }, fetcher);
   if (!up.ok) return false;
   return postMetaDirect(env, fetcher, adminPhone, { type: "image", image: { id: up.mediaId, caption: msg.messageText } });
+}
+
+export async function sendScopedSiteListMenu(
+  env: WorkerEnv,
+  scope: WhatsappScopeTarget,
+  candidateSites: readonly string[],
+  targetPhone: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<boolean> {
+  const sites = (scope.allowedSites ?? candidateSites).slice(0, 10);
+  if (sites.length === 0) return false;
+  const list = await listSiteIssues(env.DB_ISSUES, null, true, now);
+  const openRows = filterByScope(list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), scope.allowedSites);
+  const rows = sites.map((site) => {
+    const match = openRows.filter((r) => r.site_name.trim().toLowerCase() === site.trim().toLowerCase());
+    const high = match.filter((r) => r.criticality === "High").length;
+    const desc = match.length === 0 ? "All clear (0 active)" : `${match.length} open (${high} High)`;
+    return { id: `site:${site}`, title: site.slice(0, 24), description: desc.slice(0, 72) };
+  });
+  return postMetaDirect(env, fetcher, targetPhone, {
+    type: "interactive",
+    interactive: {
+      type: "list",
+      header: { type: "text", text: "Select a Site" },
+      body: { text: "Tap any site below to view its live open & recently closed issues:" },
+      action: { button: "Choose Site", sections: [{ title: "Your Sites", rows }] },
+    },
+  });
+}
+
+export function formatPartnerEdAvailability(members: readonly MemberRow[]): string {
+  const parts: string[] = [];
+  for (const m of members) {
+    if (m.role !== "admin" || m.whatsapp_phone === "") continue;
+    const em = m.email.toLowerCase();
+    const nm = m.name.trim().toLowerCase();
+    if (em === "partner@variqo.in" || nm === "partner") parts.push(`Partner (${m.whatsapp_phone})`);
+    if (em === "ed@variqo.in" || nm === "ed") parts.push(`ED (${m.whatsapp_phone})`);
+  }
+  return parts.length > 0 ? `Available direct contacts: ${parts.join(", ")}.` : "";
 }

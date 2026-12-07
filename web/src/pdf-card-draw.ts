@@ -163,18 +163,18 @@ function cardThemeFor(row: SiteIssueRow): CardTheme {
 }
 
 export function measureCardLayout(row: SiteIssueRow, showCeoCol: boolean): CardLayout {
-  const issueLines = wrapText(row.issue, 72);
-  const impactLines = row.impact.trim() !== "" ? wrapText(`Impact: ${row.impact}`, 82) : [];
+  const issueLines = wrapText(row.issue, 62);
+  const impactLines = row.impact.trim() !== "" ? wrapText(`Impact: ${row.impact}`, 74) : [];
   const statusStr = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "Pending update");
-  const statusLines = wrapText(`Status: ${statusStr}`, 82);
+  const statusLines = wrapText(`Status: ${statusStr}`, 74);
   const metaParts = [`Owner: ${row.responsibility || "-"}`, `Opened: ${row.opened_on}`];
   if (row.timeline !== null && row.timeline !== "") metaParts.push(`Target: ${row.timeline}`);
   if (showCeoCol && row.ceo_name !== "") metaParts.push(`CEO: ${row.ceo_name}`);
-  const metaLines = wrapText(metaParts.join("  |  "), 86);
+  const metaLines = wrapText(metaParts.join("  |  "), 80);
   const fileLabel = row.photo_key !== "" ? `Attachment: ${row.attachment_name || "Site File"}` : "";
-  const bodyH = issueLines.length * 15 + impactLines.length * 13.5 + statusLines.length * 13.5 + metaLines.length * 12.5 + (fileLabel !== "" ? 18 : 0);
-  const gaps = (impactLines.length > 0 ? 4 : 0) + 10;
-  return { cardH: Math.round(30 + 14 + bodyH + gaps), issueLines, impactLines, statusLines, metaLines, fileLabel };
+  const bodyH = issueLines.length * 17 + impactLines.length * 14.5 + statusLines.length * 14.5 + metaLines.length * 13 + (fileLabel !== "" ? 20 : 0);
+  const gaps = (impactLines.length > 0 ? 5 : 0) + 12;
+  return { cardH: Math.round(34 + 16 + bodyH + gaps), issueLines, impactLines, statusLines, metaLines, fileLabel };
 }
 
 function drawLines(ops: string[], lines: readonly string[], x: number, y: number, opts: { readonly font: "F1" | "F2"; readonly size: number; readonly lh: number; readonly rgb: string }): number {
@@ -189,25 +189,25 @@ function drawLines(ops: string[], lines: readonly string[], x: number, y: number
 export function drawIssueCard(ops: string[], row: SiteIssueRow, index: number, topY: number, layout: CardLayout): void {
   const theme = cardThemeFor(row);
   fillRect(ops, MARGIN_X, topY, CONTENT_W, layout.cardH, theme.cardBg);
-  fillRect(ops, MARGIN_X, topY, CONTENT_W, 28, theme.headBg);
+  fillRect(ops, MARGIN_X, topY, CONTENT_W, 32, theme.headBg);
   fillRect(ops, MARGIN_X, topY, 6, layout.cardH, theme.stripe);
   strokeRect(ops, MARGIN_X, topY, CONTENT_W, layout.cardH, theme.border, 0.85);
-  hLine(ops, MARGIN_X + 6, MARGIN_X + CONTENT_W, topY + 28, theme.border, 0.6);
+  hLine(ops, MARGIN_X + 6, MARGIN_X + CONTENT_W, topY + 32, theme.border, 0.6);
 
-  textAt(ops, "F2", 11.5, MARGIN_X + 14, topY + 18, theme.siteRgb, `#${index + 1}  ${row.site_name}`);
-  fillRect(ops, MARGIN_X + CONTENT_W - 196, topY + 5, 118, 18, theme.pillBg);
-  textAt(ops, "F2", 8.4, MARGIN_X + CONTENT_W - 189, topY + 17, "1 1 1", theme.pillText);
+  textAt(ops, "F2", 13, MARGIN_X + 14, topY + 21, theme.siteRgb, `#${index + 1}  ${row.site_name}`);
+  fillRect(ops, MARGIN_X + CONTENT_W - 204, topY + 6, 124, 20, theme.pillBg);
+  textAt(ops, "F2", 9, MARGIN_X + CONTENT_W - 196, topY + 19, "1 1 1", theme.pillText);
   const ageTxt = row.resolved === 1 ? "Closed" : `${row.aging_days}d open`;
   const ageRgb = row.resolved === 1 ? "0.082 0.502 0.239" : row.aging_days >= 14 ? "0.784 0.118 0.118" : "0.278 0.333 0.412";
-  textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 68, topY + 18, ageRgb, ageTxt);
+  textAt(ops, "F2", 10, MARGIN_X + CONTENT_W - 70, topY + 20, ageRgb, ageTxt);
 
   const bx = MARGIN_X + 14;
-  let curY = drawLines(ops, layout.issueLines, bx, topY + 46, { font: "F2", size: 11.5, lh: 15, rgb: "0.08 0.08 0.08" });
+  let curY = drawLines(ops, layout.issueLines, bx, topY + 52, { font: "F2", size: 13, lh: 17, rgb: "0.08 0.08 0.08" });
   if (layout.impactLines.length > 0) {
-    curY = drawLines(ops, layout.impactLines, bx, curY + 2, { font: "F1", size: 9.8, lh: 13.5, rgb: "0.22 0.25 0.30" });
+    curY = drawLines(ops, layout.impactLines, bx, curY + 2, { font: "F1", size: 10.8, lh: 14.5, rgb: "0.22 0.25 0.30" });
   }
-  curY = drawLines(ops, layout.statusLines, bx, curY + 2, { font: "F1", size: 9.8, lh: 13.5, rgb: "0.14 0.16 0.20" });
-  curY = drawLines(ops, layout.metaLines, bx, curY + 3, { font: "F1", size: 8.8, lh: 12.5, rgb: "0.35 0.39 0.45" });
+  curY = drawLines(ops, layout.statusLines, bx, curY + 2, { font: "F1", size: 10.8, lh: 14.5, rgb: "0.14 0.16 0.20" });
+  curY = drawLines(ops, layout.metaLines, bx, curY + 3, { font: "F1", size: 9.5, lh: 13, rgb: "0.35 0.39 0.45" });
 
   if (layout.fileLabel !== "") {
     textAt(ops, "F2", 9, bx, curY + 4, VARIQO_DEEP_ORANGE, layout.fileLabel.slice(0, 62));
