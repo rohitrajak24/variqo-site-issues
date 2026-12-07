@@ -1,5 +1,5 @@
-// Executive Daily Site Progress gallery: Scorecard tiles, auto-% bars, PNG preview, Carry Forward & 1-tap WhatsApp send.
-import type { ProgressAudience, ProgressList, ProgressSendResult } from "./client";
+// Executive Daily Site Progress gallery: Zero greeting, approval badges, feedback banners & Admin review actions.
+import type { ProgressAudience, ProgressList, ProgressSendResult, SiteExecEntry } from "./client";
 import { btn, el } from "./dom";
 import { errorText, noData } from "./forms-common";
 import { progressFormBlock } from "./progress-form";
@@ -19,47 +19,52 @@ function pctToneClass(pct: number): string {
   return "is-zero";
 }
 
-function buildProgressCardActions(
+function approvalBadgeFor(row: ProgressReportRow): { readonly label: string; readonly cls: string } {
+  if (row.approval_status === "approved") {
+    const by = row.reviewed_by ? `Approved by ${row.reviewed_by}` : "Approved";
+    if (row.dispatched_to_ceo_at) return { label: `${by} · Sent to CEO`, cls: "badge badge-low" };
+    return { label: `${by} · Queued 11:11 AM`, cls: "badge badge-queued" };
+  }
+  if (row.approval_status === "held") {
+    return { label: `Held${row.reviewed_by ? ` by ${row.reviewed_by}` : ""}`, cls: "badge badge-held" };
+  }
+  if (row.approval_status === "rejected") {
+    return { label: `Rejected${row.reviewed_by ? ` by ${row.reviewed_by}` : ""}`, cls: "badge badge-high" };
+  }
+  return { label: "Pending Partner/ED", cls: "badge badge-med" };
+}
+
+function appendAdminProgressActions(
+  actions: HTMLElement[],
   row: ProgressReportRow,
   statusEl: HTMLElement,
   opts: {
-    readonly isAdmin: boolean;
-    readonly canEnter: boolean;
-    readonly asOn: string;
-    readonly onCarryForward: (input: ProgressReportInput) => void;
     readonly onSendWa?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
-    readonly onToast: (msg: string) => void;
+    readonly onReview?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
+    readonly onReviewed?: (msg: string) => void;
   },
-): HTMLElement[] {
-  const actions: HTMLElement[] = [];
-  const pdfHref = row.pdf_url || (row.card_url.includes("/progress/card") ? row.card_url.replace("/progress/card", "/progress/pdf") : "");
-  if (pdfHref !== "") {
-    actions.push(el("a", { class: "btn btn-pdf", href: pdfHref, target: "_blank", rel: "noopener" }, ["Download PDF"]));
-  }
-  if (row.card_url !== "") {
-    actions.push(el("a", { class: "btn", href: row.card_url, target: "_blank", rel: "noopener" }, ["View PNG Card"]));
-  }
-  actions.push(
-    btn("btn", ["Copy WhatsApp Text"], () => {
-      const txt = row.whatsapp_text || formatProgressWhatsappText(row);
-      if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
-        void navigator.clipboard.writeText(txt).then(() => opts.onToast(`Copied ${row.site_name} WhatsApp progress text`));
+): void {
+  if (opts.onReview !== undefined) {
+    const triggerReview = (decision: "approved" | "held" | "rejected", b: HTMLButtonElement): void => {
+      let fb = "";
+      if (decision !== "approved" && typeof window !== "undefined" && typeof window.prompt === "function") {
+        fb = (window.prompt(`Enter feedback for ${row.site_name} site team (${decision}):`, row.review_feedback ?? "") ?? "").trim();
       }
-    }, { "data-action": "copy-progress-text" }),
-  );
-  if (opts.canEnter) {
-    actions.push(
-      btn("btn", ["Carry Forward"], () => {
-        opts.onCarryForward({
-          site_name: row.site_name, report_date: opts.asOn, greeting: row.greeting,
-          plan_month_cr: row.plan_month_cr, plan_till_date_cr: row.plan_till_date_cr,
-          achieved_till_date_cr: row.achieved_till_date_cr, achieved_day_cr: 0,
-          activities: row.activities.map((a) => ({ ...a, ach_day: 0 })), remarks: "",
-        });
-      }, { "data-action": "carry-forward" }),
-    );
+      b.disabled = true;
+      void opts.onReview!(row.report_id, decision, fb).then(
+        () => opts.onReviewed?.(`${row.site_name} marked ${decision}`),
+        (err: unknown) => { b.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+      );
+    };
+    if (row.approval_status !== "approved") {
+      const appBtn = btn("btn btn-resolve", ["Approve"], () => triggerReview("approved", appBtn), { "data-action": "review-approve" });
+      actions.push(appBtn);
+    }
+    const holdBtn = btn("btn btn-hold", ["Hold"], () => triggerReview("held", holdBtn), { "data-action": "review-hold" });
+    const rejBtn = btn("btn btn-danger-soft", ["Reject"], () => triggerReview("rejected", rejBtn), { "data-action": "review-reject" });
+    actions.push(holdBtn, rejBtn);
   }
-  if (opts.isAdmin && opts.onSendWa !== undefined) {
+  if (opts.onSendWa !== undefined) {
     const triggerSend = (aud: ProgressAudience, label: string, b: HTMLButtonElement): void => {
       b.disabled = true;
       void opts.onSendWa!(row.report_id, aud).then(
@@ -72,11 +77,56 @@ function buildProgressCardActions(
         (err: unknown) => { b.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
       );
     };
-    const selfBtn = btn("btn btn-main", ["Test to My WhatsApp"], () => triggerSend("self", "My WhatsApp", selfBtn), { "data-action": "send-progress-self" });
-    const leadBtn = btn("btn", ["Send to Leadership"], () => triggerSend("leadership", "Leadership", leadBtn), { "data-action": "send-progress-leadership" });
-    const ceoBtn = btn("btn", ["Send to CEO"], () => triggerSend("ceo", "CEO", ceoBtn), { "data-action": "send-progress-ceo" });
-    actions.push(selfBtn, leadBtn, ceoBtn);
+    const selfBtn = btn("btn btn-ghost", ["Test WhatsApp"], () => triggerSend("self", "My WhatsApp", selfBtn), { "data-action": "send-progress-self" });
+    actions.push(selfBtn);
   }
+}
+
+function buildProgressCardActions(
+  row: ProgressReportRow,
+  statusEl: HTMLElement,
+  opts: {
+    readonly isAdmin: boolean;
+    readonly canEnter: boolean;
+    readonly asOn: string;
+    readonly onCarryForward: (input: ProgressReportInput) => void;
+    readonly onSendWa?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
+    readonly onReview?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
+    readonly onReviewed?: (msg: string) => void;
+    readonly onToast: (msg: string) => void;
+  },
+): HTMLElement[] {
+  const actions: HTMLElement[] = [];
+  const pdfHref = row.pdf_url || (row.card_url.includes("/progress/card") ? row.card_url.replace("/progress/card", "/progress/pdf") : "");
+  if (pdfHref !== "") actions.push(el("a", { class: "btn btn-pdf", href: pdfHref, target: "_blank", rel: "noopener" }, ["PDF"]));
+  if (row.card_url !== "") actions.push(el("a", { class: "btn", href: row.card_url, target: "_blank", rel: "noopener" }, ["PNG"]));
+  actions.push(
+    btn("btn", ["Copy Text"], () => {
+      const txt = row.whatsapp_text || formatProgressWhatsappText(row);
+      if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
+        void navigator.clipboard.writeText(txt).then(() => opts.onToast(`Copied ${row.site_name} WhatsApp progress text`));
+      }
+    }, { "data-action": "copy-progress-text" }),
+  );
+  if (opts.canEnter) {
+    const isToday = row.report_date === opts.asOn;
+    actions.push(
+      btn("btn", [isToday ? "Edit Today" : "Carry Forward"], () => {
+        opts.onCarryForward({
+          site_name: row.site_name,
+          report_date: opts.asOn,
+          greeting: "",
+          plan_month_cr: row.plan_month_cr,
+          plan_till_date_cr: row.plan_till_date_cr,
+          achieved_till_date_cr: row.achieved_till_date_cr,
+          achieved_day_cr: isToday ? row.achieved_day_cr : 0,
+          activities: row.activities.map((a) => ({ ...a, ach_day: isToday ? a.ach_day : 0 })),
+          remarks: isToday ? row.remarks : "",
+        });
+      }, { "data-action": "carry-forward" }),
+    );
+  }
+  if (opts.isAdmin) appendAdminProgressActions(actions, row, statusEl, opts);
   return actions;
 }
 
@@ -88,11 +138,14 @@ function renderProgressCardTile(
     readonly asOn: string;
     readonly onCarryForward: (input: ProgressReportInput) => void;
     readonly onSendWa?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
+    readonly onReview?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
+    readonly onReviewed?: (msg: string) => void;
     readonly onToast: (msg: string) => void;
   },
 ): HTMLElement {
   const finPct = calcPct(row.achieved_till_date_cr, row.plan_month_cr);
   const finTone = pctToneClass(finPct);
+  const appBadge = approvalBadgeFor(row);
   const statusEl = el("div", { class: "prog-card-feedback", hidden: "" });
   const actNodes = row.activities.map((a) => {
     const pct = calcPct(a.ach_ftm, a.plan_ftm);
@@ -112,16 +165,21 @@ function renderProgressCardTile(
   });
   const crFill = el("div", { class: `progress-bar-fill ${finTone}` });
   crFill.style.width = `${Math.min(finPct, 100)}%`;
-  const actions = buildProgressCardActions(row, statusEl, opts);
 
-  return el("article", { class: "card progress-card", "data-progress-card": row.report_id, "data-site": row.site_name }, [
+  const cardKids: HTMLElement[] = [
     el("div", { class: "prog-card-header" }, [
-      el("div", {}, [
-        el("div", { class: "prog-card-title-row" }, [el("span", { class: "site-pill" }, [row.site_name]), el("span", { class: "prog-date-pill" }, [fmtDateBadge(row.report_date)])]),
-        el("div", { class: "prog-greeting" }, [`${row.greeting} 🙏`]),
+      el("div", { class: "prog-card-title-row" }, [
+        el("span", { class: "site-pill" }, [row.site_name]),
+        el("span", { class: "prog-date-pill" }, [fmtDateBadge(row.report_date)]),
+        el("span", { class: appBadge.cls, "data-approval-badge": row.approval_status ?? "pending" }, [appBadge.label]),
       ]),
       el("span", { class: `prog-pct-pill prog-pct-lg ${finTone}` }, [`${finPct}%`]),
     ]),
+  ];
+  if (row.review_feedback) {
+    cardKids.push(el("div", { class: "feedback-banner", "data-review-feedback": "true" }, [`Feedback (${row.reviewed_by || "Leadership"}): ${row.review_feedback}`]));
+  }
+  cardKids.push(
     el("div", { class: "prog-hero-cr" }, [
       el("div", { class: "prog-hero-cr-nums" }, [el("strong", {}, [`₹${fmtCompact(row.achieved_till_date_cr)} Cr`]), el("span", {}, [` / ₹${fmtCompact(row.plan_month_cr)} Cr Monthly Plan`])]),
       el("div", { class: "progress-bar-track" }, [crFill]),
@@ -129,8 +187,16 @@ function renderProgressCardTile(
     ]),
     el("div", { class: "prog-acts-summary-grid" }, actNodes),
     statusEl,
-    el("div", { class: "prog-card-actions" }, actions),
-  ]);
+    el("div", { class: "prog-card-actions" }, buildProgressCardActions(row, statusEl, opts)),
+  );
+  return el("article", { class: "card progress-card", "data-progress-card": row.report_id, "data-site": row.site_name }, cardKids);
+}
+
+function resolveCombinedPdfHref(rows: readonly ProgressReportRow[]): string {
+  const first = rows[0];
+  if (first === undefined) return "";
+  const raw = first.pdf_url ?? (first.card_url.includes("/progress/card") ? first.card_url.replace("/progress/card", "/progress/pdf") : "");
+  return raw ? (raw.split("?")[0] ?? "") : "";
 }
 
 export function dailyProgressSection(
@@ -142,23 +208,27 @@ export function dailyProgressSection(
     readonly save: (input: ProgressReportInput) => Promise<ProgressReportRow>;
     readonly reload: (notice?: string) => void;
     readonly sendWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
+    readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
+    readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
+    readonly defaultGm?: string;
   },
 ): HTMLElement {
   const gallery = el("div", { class: "progress-gallery" });
   const knownSites = [...new Set(list.rows.map((r) => r.site_name))];
   const toastEl = el("div", { class: "toast-ok", role: "status", hidden: "" });
-  const showToast = (m: string): void => {
-    toastEl.textContent = m;
-    toastEl.hidden = false;
-  };
-
+  const showToast = (m: string): void => { toastEl.textContent = m; toastEl.hidden = false; };
   const formUi = canEnter
-    ? progressFormBlock(list.as_on, defaultSites, knownSites, actions.save, (saved) => actions.reload(`Saved ${saved.site_name} daily progress (${saved.financial_pct}%)`))
+    ? progressFormBlock(list.as_on, defaultSites, knownSites, actions.save, (saved) => actions.reload(`Saved ${saved.site_name} daily progress (${saved.financial_pct}%) — sent for Partner/ED approval`), {
+        existingRows: list.rows,
+        isAdmin,
+        ...(actions.siteExecMap === undefined ? {} : { siteExecMap: actions.siteExecMap }),
+        ...(actions.defaultGm === undefined ? {} : { defaultGm: actions.defaultGm }),
+      })
     : null;
   if (formUi !== null && list.rows.length === 0) formUi.setOpen(true);
 
   if (list.rows.length === 0) {
-    gallery.replaceChildren(noData("No daily site progress reports logged yet. Paste a WhatsApp report or fill the form above."));
+    gallery.replaceChildren(noData("No daily site progress reports logged yet. Enter today's quantities or paste a WhatsApp report."));
   } else {
     gallery.replaceChildren(
       ...list.rows.map((row) =>
@@ -168,6 +238,8 @@ export function dailyProgressSection(
           asOn: list.as_on,
           onCarryForward: (pref) => formUi?.prefill(pref),
           ...(actions.sendWhatsapp === undefined ? {} : { onSendWa: actions.sendWhatsapp }),
+          ...(actions.reviewProgress === undefined ? {} : { onReview: actions.reviewProgress }),
+          onReviewed: (msg) => actions.reload(msg),
           onToast: showToast,
         }),
       ),
@@ -176,9 +248,8 @@ export function dailyProgressSection(
 
   const parts: HTMLElement[] = [toastEl];
   if (formUi !== null) parts.push(formUi.node);
-  const firstPdf = list.rows[0]?.pdf_url ?? (list.rows[0]?.card_url?.includes("/progress/card") ? list.rows[0].card_url.replace("/progress/card", "/progress/pdf") : "");
-  const combinedPdfHref = firstPdf ? firstPdf.split("?")[0] ?? "" : "";
-  if (combinedPdfHref !== "" && list.rows.length > 0) {
+  const combinedPdfHref = resolveCombinedPdfHref(list.rows);
+  if (combinedPdfHref !== "") {
     parts.push(
       el("div", { class: "issues-title-row", style: "margin-bottom:12px" }, [
         el("h2", { style: "margin:0;font-size:1.05rem" }, [`Daily Site Progress Scorecards (${list.rows.length})`]),

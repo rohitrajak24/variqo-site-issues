@@ -1,7 +1,7 @@
 // API client for the standalone Worker endpoints under /api/v2/.
 import { ApiError } from "./forms-common";
 import type { ProgressReportInput, ProgressReportRow } from "./progress-parser";
-import { parseProgressList, parseProgressSaved, parseProgressSendResult } from "./progress-api-parsers";
+import { parseProgressList, parseProgressReviewed, parseProgressSaved, parseProgressSendResult } from "./progress-api-parsers";
 import { intReq, list, optText, record, text } from "./schema-kit";
 import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type SiteIssueList, type SiteIssueRow } from "./site-issues-schema";
 
@@ -15,6 +15,12 @@ export interface AuthConfig {
   readonly access_enabled: boolean;
 }
 
+export interface SiteExecEntry {
+  readonly site?: string;
+  readonly ceo: string;
+  readonly gm: string;
+}
+
 export interface MemberInfo {
   readonly email: string;
   readonly name: string;
@@ -23,6 +29,8 @@ export interface MemberInfo {
   readonly assignedSites?: readonly string[];
   readonly whatsapp_phone?: string;
   readonly authMode?: AuthMode;
+  readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
+  readonly defaultGmPlanning?: string;
 }
 
 export interface MemberInput {
@@ -236,6 +244,7 @@ export interface SiteIssuesApi {
   readonly runAutomationJob?: (job: AutomationJobType) => Promise<{ readonly run: AutomationRunRow }>;
   readonly listProgress?: () => Promise<ProgressList>;
   readonly saveProgress?: (input: ProgressReportInput) => Promise<ProgressReportRow>;
+  readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback?: string) => Promise<ProgressReportRow>;
   readonly sendProgressWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
 }
 
@@ -261,11 +270,32 @@ function parseMember(raw: unknown): MemberInfo {
   };
 }
 
+function parseSiteExecMap(raw: unknown): Readonly<Record<string, SiteExecEntry>> | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const out: Record<string, SiteExecEntry> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+    const obj = v as Record<string, unknown>;
+    const ceo = typeof obj["ceo"] === "string" ? obj["ceo"] : "";
+    const gm = typeof obj["gm"] === "string" ? obj["gm"] : "";
+    const site = typeof obj["site"] === "string" ? obj["site"] : undefined;
+    if (ceo !== "" || gm !== "") out[k.toLowerCase()] = { ceo, gm, ...(site === undefined ? {} : { site }) };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function parseAuthMember(body: unknown): MemberInfo {
   const root = record(body, "auth");
   const modeRaw = optText(root, "auth_mode", "auth");
   const authMode: AuthMode = modeRaw === "access" ? "access" : modeRaw === "microsoft" ? "microsoft" : "passcode";
-  return { ...parseMember(root["member"]), authMode };
+  const siteExecMap = parseSiteExecMap(root["site_exec_map"]);
+  const defaultGmPlanning = optText(root, "default_gm_planning", "auth") ?? undefined;
+  return {
+    ...parseMember(root["member"]),
+    authMode,
+    ...(siteExecMap === undefined ? {} : { siteExecMap }),
+    ...(defaultGmPlanning === undefined ? {} : { defaultGmPlanning }),
+  };
 }
 
 function parseAuthConfig(body: unknown): AuthConfig {
@@ -581,6 +611,8 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       callApi(fetcher, "/admin/automation/run", "POST", (body) => ({ run: parseAutomationRun(record(body, "auto_run_wrap")["run"]) }), { job }),
     listProgress: () => callApi(fetcher, "/progress", "GET", parseProgressList),
     saveProgress: (input: ProgressReportInput) => callApi(fetcher, "/progress", "POST", parseProgressSaved, input),
+    reviewProgress: (reportId: string, decision: "approved" | "held" | "rejected", feedback = "") =>
+      callApi(fetcher, "/progress/review", "POST", parseProgressReviewed, { report_id: reportId, decision, feedback }),
     sendProgressWhatsapp: (reportId: string, audience: ProgressAudience) =>
       callApi(fetcher, "/progress/send", "POST", parseProgressSendResult, { report_id: reportId, audience }),
   };

@@ -7,7 +7,6 @@ import {
   MARGIN_X,
   PAGE_H,
   PAGE_W,
-  sanitizePdfText,
   strokeRect,
   textAt,
   VARIQO_DEEP_ORANGE,
@@ -44,9 +43,8 @@ function drawProgressBanner(ops: string[], report: ProgressReportData, cont = fa
     textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 84, 42, "1 1 1", dateTxt);
     return 64;
   }
-  const greet = sanitizePdfText(report.greeting || "Jai Suraksha, Jai Gunvatta").slice(0, 56);
   textAt(ops, "F2", 16, MARGIN_X + 14, 47, "1 1 1", `${report.site_name.toUpperCase()} - DAILY SITE PROGRESS`);
-  textAt(ops, "F1", 10, MARGIN_X + 14, 67, "1 0.94 0.88", `Variqo Consulting LLP  |  ${greet}`);
+  textAt(ops, "F1", 10, MARGIN_X + 14, 67, "1 0.94 0.88", "Variqo Consulting LLP  |  Daily Site Progress");
   fillRect(ops, MARGIN_X + CONTENT_W - 102, 34, 88, 24, VARIQO_DEEP_ORANGE);
   textAt(ops, "F2", 10, MARGIN_X + CONTENT_W - 92, 49, "1 1 1", dateTxt);
   return 92;

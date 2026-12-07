@@ -257,6 +257,9 @@ describe("standalone mobile daily site escalation issues UI", () => {
       const siteInput = root.querySelector('input[name="site_name"]') as HTMLInputElement;
       expect(siteInput.value).toBe("DBK");
       expect(root.querySelector('button[data-site-chip="DBK"]')).not.toBeNull();
+      expect(root.querySelector('button[data-action="toggle-site-input"]')).not.toBeNull();
+      expect(root.querySelector("details.more-details")).toBeNull();
+      expect((root.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
       siteInput.value = "SLB";
       siteInput.dispatchEvent(new Event("input"));
       expect(siteInput.value).toBe("SLB");
@@ -671,5 +674,48 @@ function handleMockWaAdmin(
     expect(mountedShell.classList.contains("is-open")).toBe(false);
     (mobileNav.querySelector('button[data-mnav="log"]') as HTMLButtonElement).click();
     expect(mountedShell.classList.contains("is-open")).toBe(true);
+  });
+
+  it("supports default High priority, live site_exec_map auto-fill, client role chips, 5s Quick-Update & 1-tap No Change", async () => {
+    const saved: SiteIssueInput[] = [];
+    const api = createSiteIssuesApi(async (url, init) => {
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            auth_mode: "access",
+            default_gm_planning: "Mr. Rakesh More",
+            site_exec_map: { slb: { site: "SLB", ceo: "Mr. Live CEO", gm: "Mr. Rakesh More" } },
+            member: { email: "slb.eng@variqo.in", name: "SLB Eng", role: "editor", allowed_sites: ["SLB"] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (init?.method === "POST") {
+        saved.push(JSON.parse(String(init.body)) as SiteIssueInput);
+        return new Response(JSON.stringify({ status: "saved", entry: ROW_1 }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ as_on: "2026-12-07", site_filter: null, rows: [{ ...ROW_1, site_name: "SLB" }] }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    await mountSiteIssuesApp(root, api);
+    const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("CEO: Mr. Live CEO");
+    expect(form.querySelector('button[data-resp-chip="CPM"]')).not.toBeNull();
+    (form.querySelector('button[data-resp-chip="CPM"]') as HTMLButtonElement).click();
+    expect((form.querySelector('input[name="responsibility"]') as HTMLInputElement).value).toBe("CPM");
+
+    // 1-tap No Change directly from open row
+    (root.querySelector('button[data-action="confirm-no-change"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(saved[0]).toMatchObject({ site_name: "SLB", supersedes: ROW_1.entry_id, resolved: 0 });
+
+    // Clicking Update enters 5s Quick-Update mode on the live form
+    (root.querySelector('button[data-action="update-issue"]') as HTMLButtonElement).click();
+    const liveForm = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    expect(liveForm.classList.contains("is-quick-update")).toBe(true);
+    expect((liveForm.querySelector("details.edit-all-details") as HTMLDetailsElement).open).toBe(false);
+    expect((liveForm.querySelector('button[data-action="quick-no-change"]') as HTMLButtonElement).hidden).toBe(false);
   });
 });

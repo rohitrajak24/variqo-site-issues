@@ -14,10 +14,12 @@ import { errorResponse, HttpError, jsonResponse } from "./http";
 import { serveArchivedBriefPdf, serveSiteAttachment, uploadSitePhoto } from "./media";
 import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
+import { reviewSiteProgress } from "./progress-workflow";
+import { notifyPartnerEdOfProgressResubmission } from "./progress-workflow-dispatch";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
 import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressCardPng, serveProgressPdf } from "./site-progress";
 import { ackOutboxDelivery, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
-import { listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
+import { fetchAllChannels, listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
 import { handleIncomingMetaWebhook, listClientMessages, verifyMetaWebhook } from "./whatsapp-webhook";
 
 export interface AppDeps {
@@ -191,7 +193,17 @@ async function routeProgressEndpoints(
 ): Promise<Response | null> {
   if (url.pathname === "/api/v2/progress") {
     if (request.method === "GET") return jsonResponse(200, await listSiteProgressForMember(env.DB_ISSUES, member, env, now), requestId);
-    if (request.method === "POST") return jsonResponse(200, await saveSiteProgress(env, member, await request.text(), now), requestId);
+    if (request.method === "POST") {
+      const saved = await saveSiteProgress(env, member, await request.text(), now);
+      if (saved.resubmitted_from !== undefined) {
+        await notifyPartnerEdOfProgressResubmission(env, saved.report, member.name, saved.resubmitted_from, now, fetcher).catch(() => {});
+      }
+      return jsonResponse(200, { status: saved.status, report: saved.report }, requestId);
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (url.pathname === "/api/v2/progress/review") {
+    if (request.method === "POST") return jsonResponse(200, await reviewSiteProgress(env, member, await request.text(), now, fetcher), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
   if (url.pathname === "/api/v2/progress/card" && request.method === "GET") {
@@ -207,6 +219,44 @@ async function routeProgressEndpoints(
   return null;
 }
 
+async function buildAuthMeResponse(
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  teamDomain: string,
+  requestId: string,
+): Promise<Response> {
+  const accessEnabled = teamDomain !== "" && (env.ACCESS_AUD ?? "") !== "";
+  const authMode = accessEnabled ? "access" : isMicrosoftAuthEnabled(env) ? "microsoft" : "passcode";
+  const defaultGm = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
+  const channels = await fetchAllChannels(env.DB_ISSUES);
+  const siteExecMap: Record<string, { readonly site: string; readonly ceo: string; readonly gm: string }> = {};
+  for (const ch of channels) {
+    if (ch.active !== 1) continue;
+    for (const s of ch.allowed_sites) {
+      const clean = s.trim();
+      if (clean !== "") siteExecMap[clean.toLowerCase()] = { site: clean, ceo: ch.ceo_name, gm: defaultGm };
+    }
+  }
+  return jsonResponse(
+    200,
+    {
+      authenticated: true,
+      auth_mode: authMode,
+      default_gm_planning: defaultGm,
+      site_exec_map: siteExecMap,
+      member: {
+        email: member.email,
+        name: member.name,
+        role: member.role,
+        allowed_sites: member.role === "admin" ? null : member.allowedSites,
+        assigned_sites: member.allowedSites,
+        whatsapp_phone: member.whatsappPhone ?? "",
+      },
+    },
+    requestId,
+  );
+}
+
 async function routePersonEndpoints(
   request: Request,
   env: WorkerEnv,
@@ -218,24 +268,7 @@ async function routePersonEndpoints(
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/api/v2/auth/me" && request.method === "GET") {
-    const accessEnabled = teamDomain !== "" && (env.ACCESS_AUD ?? "") !== "";
-    const authMode = accessEnabled ? "access" : isMicrosoftAuthEnabled(env) ? "microsoft" : "passcode";
-    return jsonResponse(
-      200,
-      {
-        authenticated: true,
-        auth_mode: authMode,
-        member: {
-          email: member.email,
-          name: member.name,
-          role: member.role,
-          allowed_sites: member.role === "admin" ? null : member.allowedSites,
-          assigned_sites: member.allowedSites,
-          whatsapp_phone: member.whatsappPhone ?? "",
-        },
-      },
-      requestId,
-    );
+    return buildAuthMeResponse(env, member, teamDomain, requestId);
   }
   const adminRes = await routeAdminEndpoints(request, env, member, now, fetcher, requestId, url.pathname);
   if (adminRes !== null) return adminRes;

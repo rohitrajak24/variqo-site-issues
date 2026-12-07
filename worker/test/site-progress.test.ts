@@ -1,9 +1,10 @@
 // End-to-end Worker + D1 tests for Daily Site Progress, Visual PNG Scorecard & Meta WhatsApp dispatch.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { handleScheduledCron } from "../src/automation";
 import type { WorkerEnv } from "../src/auth";
 import { handleRequest } from "../src/index";
-import { calcProgressPct } from "../src/progress-card-svg";
+import { buildProgressCardSvg, calcProgressPct } from "../src/progress-card-svg";
 
 const TEST_ENV = env as unknown as WorkerEnv;
 const NOW = new Date("2026-12-07T06:00:00Z");
@@ -76,6 +77,8 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(savedBody.status).toBe("saved");
     expect(savedBody.report.financial_pct).toBe(35);
     expect(savedBody.report.whatsapp_text).toContain("*DBM (MT):* 2,087 / 6,754 · Today: 0 · *31%*");
+    expect(savedBody.report.whatsapp_text).not.toContain("Jai Suraksha");
+    expect(buildProgressCardSvg({ ...SAMPLE_PROGRESS, report_id: "PR_SVG", entered_by: "sab.eng@variqo.in", entered_utc: NOW.toISOString() })).not.toContain("Jai Suraksha");
 
     // 2. Saving again for SAB + 2026-12-06 supersedes the previous report cleanly
     const res2 = await handleRequest(
@@ -124,6 +127,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfRaw).toContain("SAB - DAILY SITE PROGRESS");
     expect(pdfRaw).toContain("31%");
+    expect(pdfRaw).not.toContain("Jai Suraksha");
     expect(pdfRaw.trimEnd().endsWith("%%EOF")).toBe(true);
 
     const pdfAllRes = await handleRequest(new Request("http://localhost/api/v2/progress/pdf"), localEnv("lead@variqo.in"), { now: () => NOW });
@@ -163,5 +167,134 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     };
     expect(msgPayload.template.name).toBe("variqo_ceo_card_v4");
     expect(msgPayload.template.components[0]?.type).toBe("header");
+  });
+
+  it("runs batched 10:00 AM Partner/ED WhatsApp approval, free 24h feedback to site team, resubmission & 11:11 AM approved CEO/GM dispatch", async () => {
+    await seedTestMember("partner@variqo.in", "Partner", "admin", "+919800008801", []);
+    await seedTestMember("ed@variqo.in", "ED", "admin", "+919800008802", []);
+    await seedTestMember("sab.eng@variqo.in", "SAB Engineer", "editor", "+919800008803", ["SAB"]);
+    await seedTestMember("slb.eng@variqo.in", "SLB Engineer", "editor", "+919800008804", ["SLB"]);
+    await TEST_ENV.DB_ISSUES.batch([
+      TEST_ENV.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES ('ceo_pawan', 'Mr. Pawan Saluja', '+919800009901', '', '[]', 1, ?1, 'partner@variqo.in')").bind(NOW.toISOString()),
+      TEST_ENV.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('SAB', 'ceo_pawan', ?1)").bind(NOW.toISOString()),
+      TEST_ENV.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('SLB', 'ceo_pawan', ?1)").bind(NOW.toISOString()),
+    ]);
+
+    // 1. Live site_exec_map returned in /api/v2/auth/me
+    const meRes = await handleRequest(new Request("http://localhost/api/v2/auth/me"), localEnv("sab.eng@variqo.in", { GM_PLANNING_NAME: "Mr. Rakesh More" }), { now: () => NOW });
+    const meBody = (await meRes.json()) as { default_gm_planning: string; site_exec_map: Record<string, { ceo: string; gm: string }> };
+    expect(meBody.default_gm_planning).toBe("Mr. Rakesh More");
+    expect(meBody.site_exec_map["sab"]?.ceo).toBe("Mr. Pawan Saluja");
+
+    // 2. Save SAB and SLB progress for 2026-12-07 -> both start pending
+    const saveProgress = async (email: string, site: string) => {
+      const r = await handleRequest(
+        new Request("http://localhost/api/v2/progress", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...SAMPLE_PROGRESS, site_name: site, report_date: "2026-12-07", greeting: "" }),
+        }),
+        localEnv(email),
+        { now: () => NOW },
+      );
+      expect(r.status).toBe(200);
+      return ((await r.json()) as { report: { report_id: string; approval_status: string } }).report;
+    };
+    const sabRep = await saveProgress("sab.eng@variqo.in", "SAB");
+    const slbRep = await saveProgress("slb.eng@variqo.in", "SLB");
+    expect(sabRep.approval_status).toBe("pending");
+    expect(slbRep.approval_status).toBe("pending");
+
+    const sentPayloads: Array<{ to: string; type: string; template?: string; textBody?: string; rawBody: string }> = [];
+    const waFetcher = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "m_batch_1" }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/messages")) {
+        const rawBody = String(init?.body ?? "{}");
+        const b = JSON.parse(rawBody) as { to: string; type: string; template?: { name: string }; text?: { body: string } };
+        sentPayloads.push({ to: b.to, type: b.type, rawBody, ...(b.template?.name === undefined ? {} : { template: b.template.name }), ...(b.text?.body === undefined ? {} : { textBody: b.text.body }) });
+        return new Response(JSON.stringify({ messages: [{ id: `wamid.${sentPayloads.length}` }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 200 });
+    };
+    const metaEnv = localEnv("partner@variqo.in", {
+      WHATSAPP_TRANSPORT: "meta",
+      META_WHATSAPP_ACCESS_TOKEN: "tok",
+      META_WHATSAPP_PHONE_NUMBER_ID: "123456",
+      GM_PLANNING_TARGET: "+919800009999",
+    });
+
+    // 3. 10:00 AM cron sends 1 batched PDF review each to Partner & ED
+    await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
+    expect(sentPayloads.some((p) => p.to === "919800008801" && p.template === "variqo_daily_brief_pdf_v1")).toBe(true);
+    expect(sentPayloads.some((p) => p.to === "919800008802" && p.template === "variqo_daily_brief_pdf_v1")).toBe(true);
+
+    const postWh = async (from: string, text: string, at = NOW) => {
+      const res = await handleRequest(
+        new Request("http://localhost/api/v2/whatsapp/webhook", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: "Reviewer" } }], messages: [{ id: `in_${Math.random()}`, from, type: "text", text: { body: text } }] } }] }] }),
+        }),
+        metaEnv,
+        { now: () => at, keyFetcher: waFetcher },
+      );
+      expect(res.status).toBe(200);
+    };
+
+    // 4. Partner approves SAB -> notifies Partner + ED ("Partner approved"), does NOT send to CEO yet
+    const beforeApprove = sentPayloads.length;
+    await postWh("919800008801", "Approve SAB");
+    const approveMsgs = sentPayloads.slice(beforeApprove);
+    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Approved by Partner"))).toBe(true);
+    expect(approveMsgs.some((m) => m.to === "919800008802")).toBe(true);
+    expect(approveMsgs.some((m) => m.to === "919800009901")).toBe(false);
+
+    // 5. Site engineer had an inbound ping earlier (24h FREE window open), ED rejects SLB & sends follow-up feedback
+    await postWh("919800008804", "hi", NOW);
+    await postWh("919800008802", "Reject SLB");
+    const beforeFb = sentPayloads.length;
+    await postWh("919800008802", "Re-check WMM qty with plant log", new Date(NOW.getTime() + 5000));
+    const fbMsgs = sentPayloads.slice(beforeFb);
+    expect(fbMsgs.some((m) => m.to === "919800008804" && m.type === "text" && m.textBody?.includes("Re-check WMM qty with plant log"))).toBe(true);
+
+    // 6. SLB engineer resubmits -> resets to pending & notifies Partner (FREE 24h window) & ED
+    const beforeResubmit = sentPayloads.length;
+    const resubRes = await handleRequest(
+      new Request("http://localhost/api/v2/progress", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...SAMPLE_PROGRESS, site_name: "SLB", report_date: "2026-12-07", greeting: "" }),
+      }),
+      { ...metaEnv, LOCAL_DEV_EMAIL: "slb.eng@variqo.in" },
+      { now: () => new Date(NOW.getTime() + 10_000), keyFetcher: waFetcher },
+    );
+    expect(resubRes.status).toBe(200);
+    const slbAfter = (await (await handleRequest(new Request("http://localhost/api/v2/progress"), localEnv("slb.eng@variqo.in"), { now: () => NOW })).json()) as { rows: Array<{ report_id: string; approval_status: string }> };
+    expect(slbAfter.rows.find((r) => r.report_id !== slbRep.report_id)?.approval_status).toBe("pending");
+    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "text" && m.textBody?.includes("PROGRESS UPDATED AFTER REJECTED"))).toBe(true);
+
+    // 7. POST /api/v2/progress/review (403 for editor, 200 for admin)
+    const forbidRev = await handleRequest(
+      new Request("http://localhost/api/v2/progress/review", { method: "POST", body: JSON.stringify({ report_id: sabRep.report_id, decision: "approved" }) }),
+      localEnv("sab.eng@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(forbidRev.status).toBe(403);
+
+    // 8. 11:11 AM cron dispatches ONLY approved SAB to CEO + GM, skips pending SLB, and does not double-send on repeat
+    const before1111 = sentPayloads.length;
+    await handleScheduledCron("41 5 * * *", metaEnv, NOW, waFetcher);
+    const msgs1111 = sentPayloads.slice(before1111);
+    expect(msgs1111.some((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB 35% (Approved by Partner)"))).toBe(true);
+    expect(msgs1111.some((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB 35% (Approved by Partner)"))).toBe(true);
+    expect(msgs1111.some((m) => m.rawBody.includes("SLB 35%"))).toBe(false);
+    const sabDb = await TEST_ENV.DB_ISSUES.prepare("SELECT approval_status, reviewed_by, dispatched_to_ceo_at FROM site_progress_reports WHERE report_id = ?1").bind(sabRep.report_id).first<{ approval_status: string; reviewed_by: string; dispatched_to_ceo_at: string }>();
+    expect(sabDb?.approval_status).toBe("approved");
+    expect(sabDb?.reviewed_by).toBe("Partner");
+    expect(sabDb?.dispatched_to_ceo_at).not.toBe("");
+
+    const beforeRepeat = sentPayloads.length;
+    await handleScheduledCron("41 5 * * *", metaEnv, NOW, waFetcher);
+    expect(sentPayloads.slice(beforeRepeat).some((m) => m.rawBody.includes("approved site progress"))).toBe(false);
   });
 });

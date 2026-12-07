@@ -1,6 +1,6 @@
 // JSON response parsers for Daily Site Progress API endpoints.
 import type { ProgressList, ProgressSendResult } from "./client";
-import type { ProgressActivity, ProgressReportRow } from "./progress-parser";
+import type { ProgressApprovalStatus, ProgressActivity, ProgressReportRow } from "./progress-parser";
 import { list, optText, record, text } from "./schema-kit";
 
 function optFloat(obj: Record<string, unknown>, key: string): number {
@@ -25,13 +25,17 @@ function parseProgressActivities(raw: unknown): ProgressActivity[] {
   return out;
 }
 
+function optApprovalStatus(raw: unknown): ProgressApprovalStatus {
+  return raw === "approved" || raw === "held" || raw === "rejected" ? raw : "pending";
+}
+
 function parseProgressRow(raw: unknown): ProgressReportRow {
   const obj = record(raw, "progress_row");
   return {
     report_id: text(obj, "report_id", "progress_row"),
     site_name: text(obj, "site_name", "progress_row"),
     report_date: text(obj, "report_date", "progress_row"),
-    greeting: optText(obj, "greeting", "progress_row") ?? "Jai Suraksha, Jai Gunvatta",
+    greeting: optText(obj, "greeting", "progress_row") ?? "",
     plan_month_cr: optFloat(obj, "plan_month_cr"),
     plan_till_date_cr: optFloat(obj, "plan_till_date_cr"),
     achieved_till_date_cr: optFloat(obj, "achieved_till_date_cr"),
@@ -44,6 +48,11 @@ function parseProgressRow(raw: unknown): ProgressReportRow {
     ...(optText(obj, "pdf_url", "progress_row") ? { pdf_url: optText(obj, "pdf_url", "progress_row") ?? "" } : {}),
     entered_by: optText(obj, "entered_by", "progress_row") ?? "",
     entered_utc: optText(obj, "entered_utc", "progress_row") ?? "",
+    approval_status: optApprovalStatus(obj["approval_status"]),
+    reviewed_by: optText(obj, "reviewed_by", "progress_row") ?? "",
+    reviewed_at: optText(obj, "reviewed_at", "progress_row") ?? "",
+    review_feedback: optText(obj, "review_feedback", "progress_row") ?? "",
+    dispatched_to_ceo_at: optText(obj, "dispatched_to_ceo_at", "progress_row") ?? "",
   };
 }
 
@@ -54,6 +63,10 @@ export function parseProgressList(body: unknown): ProgressList {
 
 export function parseProgressSaved(body: unknown): ProgressReportRow {
   return parseProgressRow(record(body, "progress_saved")["report"]);
+}
+
+export function parseProgressReviewed(body: unknown): ProgressReportRow {
+  return parseProgressRow(record(body, "progress_reviewed")["report"]);
 }
 
 export function parseProgressSendResult(body: unknown): ProgressSendResult {

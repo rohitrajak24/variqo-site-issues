@@ -22,6 +22,7 @@ import { HttpError } from "./http";
 import { createSignedBriefUrl } from "./media";
 import { listActiveMemberContacts } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
+import { dispatchApprovedProgressAt1111, sendBatchedProgressReviewToPartnerEd } from "./progress-workflow-dispatch";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import automationRunInsertSql from "./sql/automation_run_insert.sql";
@@ -368,6 +369,7 @@ export async function runLeadershipDigestJob(
     const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: "LEADERSHIP-PREVIEW", channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] }, fetcher, now);
     dispatches.push(buildDispatchRecord(waId, { scopeKey: "leadership_digest", scopeLabel: "10:00 AM Leadership Pre-Send Review", recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length }, waRes));
   }
+  dispatches.push(...(await sendBatchedProgressReviewToPartnerEd(env, compliance.as_on, now, fetcher)));
 
   const run = await persistRunAndDispatches(env.DB_ISSUES, { runId: newAutoId("AR", now), runType: "leadership_digest", asOn: compliance.as_on, triggerSource, summary: { updated_today: compliance.updated_today_count, total_sites: compliance.total_sites, ready_count: readyRows.length, held_count: heldRows.length }, dispatches, nowUtc: now.toISOString() });
   return { run, dispatches };
@@ -392,6 +394,7 @@ export async function runDailyClientBriefJob(
     dispatches.push(...(await dispatchCeoScope(env, { channel: ch, allChannels: channels, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, triggerSource, now, fetcher })));
   }
   dispatches.push(...(await dispatchGmScope(env, { channels, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, triggerSource, now, fetcher })));
+  dispatches.push(...(await dispatchApprovedProgressAt1111(env, issuesRes.as_on, now, fetcher)));
 
   const run = await persistRunAndDispatches(env.DB_ISSUES, {
     runId: newAutoId("AR", now),

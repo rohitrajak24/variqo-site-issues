@@ -1,13 +1,13 @@
-// Thumb-zone mobile bottom navigation bar with crisp inline stroke SVG icons (100% CSP-safe).
+// Unified thumb-zone mobile bottom navigation across Site Escalations & Daily Progress.
 import { btn, el } from "./dom";
 
 export interface MobileNavOptions {
+  readonly activeTab: "issues" | "progress";
   readonly isAdmin: boolean;
   readonly canEnter: boolean;
-  readonly onOverview: () => void;
   readonly onIssues: () => void;
+  readonly onProgress: () => void;
   readonly onOpenComposer: () => void;
-  readonly onFilters: () => void;
   readonly onAdmin: () => void;
 }
 
@@ -39,39 +39,36 @@ export function svgIcon(pathD: string): SVGElement {
 }
 
 const ICONS = {
-  overview: "M3 13h8V3H3v10zm10 8h8V11h-8v10zM3 21h8v-6H3v6zm10-18v6h8V3h-8z",
   issues: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  progress: "M3 3v18h18M7 14l4-4 4 3 5-6",
   plus: "M12 5v14M5 12h14",
-  filters: "M22 3H2l8 9.46V19l4 2v-8.54L22 3z",
   admin: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-2.5a7.9 7.9 0 0 0 0-1l2-1.6-2-3.4-2.4 1a7.3 7.3 0 0 0-.9-.5L15.7 4h-3.4l-.4 2.5a7.3 7.3 0 0 0-.9.5l-2.4-1-2 3.4 2 1.6a7.9 7.9 0 0 0 0 1l-2 1.6 2 3.4 2.4-1c.3.2.6.4.9.5l.4 2.5h3.4l.4-2.5c.3-.1.6-.3.9-.5l2.4 1 2-3.4-2-1.6z",
 } as const;
 
 function navSpecsFor(opts: MobileNavOptions): NavSpec[] {
-  if (opts.isAdmin) {
-    return [
-      { key: "overview", label: "Overview", iconPath: ICONS.overview, onTap: opts.onOverview },
-      { key: "issues", label: "Issues", iconPath: ICONS.issues, onTap: opts.onIssues },
-      { key: "log", label: "+ Log", iconPath: ICONS.plus, primary: true, onTap: opts.onOpenComposer },
-      { key: "admin", label: "Admin", iconPath: ICONS.admin, onTap: opts.onAdmin },
-    ];
-  }
-  if (opts.canEnter) {
-    return [
-      { key: "issues", label: "Issues", iconPath: ICONS.issues, onTap: opts.onIssues },
-      { key: "log", label: "+ Log Issue", iconPath: ICONS.plus, primary: true, onTap: opts.onOpenComposer },
-      { key: "filters", label: "Filters", iconPath: ICONS.filters, onTap: opts.onFilters },
-    ];
-  }
-  return [
-    { key: "overview", label: "Overview", iconPath: ICONS.overview, onTap: opts.onOverview },
+  const specs: NavSpec[] = [
     { key: "issues", label: "Issues", iconPath: ICONS.issues, onTap: opts.onIssues },
+    { key: "progress", label: "Progress", iconPath: ICONS.progress, onTap: opts.onProgress },
   ];
+  if (opts.canEnter) {
+    specs.push({
+      key: "log",
+      label: opts.activeTab === "progress" ? "+ Progress" : "+ Issue",
+      iconPath: ICONS.plus,
+      primary: true,
+      onTap: opts.onOpenComposer,
+    });
+  }
+  if (opts.isAdmin) {
+    specs.push({ key: "admin", label: "Admin", iconPath: ICONS.admin, onTap: opts.onAdmin });
+  }
+  return specs;
 }
 
 export function mobileBottomNav(opts: MobileNavOptions): HTMLElement {
   const specs = navSpecsFor(opts);
   const buttons: Array<{ readonly key: string; readonly button: HTMLButtonElement }> = [];
-  const defaultActive = opts.isAdmin ? "overview" : "issues";
+  const defaultActive = opts.activeTab;
 
   const setActive = (activeKey: string): void => {
     for (const item of buttons) {
@@ -81,12 +78,9 @@ export function mobileBottomNav(opts: MobileNavOptions): HTMLElement {
 
   for (const spec of specs) {
     const cls = spec.primary ? "mnav-btn mnav-primary" : spec.key === defaultActive ? "mnav-btn is-active" : "mnav-btn";
-    const children = spec.primary
-      ? [svgIcon(spec.iconPath), el("span", { class: "mnav-label" }, [spec.label])]
-      : [svgIcon(spec.iconPath), el("span", { class: "mnav-label" }, [spec.label])];
     const button = btn(
       cls,
-      children,
+      [svgIcon(spec.iconPath), el("span", { class: "mnav-label" }, [spec.label])],
       () => {
         if (!spec.primary) setActive(spec.key);
         spec.onTap();

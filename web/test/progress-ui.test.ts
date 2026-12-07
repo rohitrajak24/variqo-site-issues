@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createSiteIssuesApi, type ProgressList } from "../src/client";
 import { mountSiteIssuesApp } from "../src/main";
-import { calcPct, formatProgressWhatsappText, parseRawProgressText } from "../src/progress-parser";
+import { calcPct, calcProRataPlanTillDate, formatProgressWhatsappText, parseRawProgressText } from "../src/progress-parser";
 import { dailyProgressSection } from "../src/progress-view";
 
 const RAW_SAB_SAMPLE = `SAB site progress 06.12.2026
@@ -31,7 +31,7 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     const res = parseRawProgressText(RAW_SAB_SAMPLE, "2026-12-07");
     expect(res.input.site_name).toBe("SAB");
     expect(res.input.report_date).toBe("2026-12-06");
-    expect(res.input.greeting).toBe("Jai Suraksha, Jai Gunvatta");
+    expect(res.input.greeting).toBe("");
     expect(res.input.plan_month_cr).toBe(52.07);
     expect(res.input.achieved_till_date_cr).toBe(18.39);
     expect(res.input.achieved_day_cr).toBe(0.01);
@@ -43,6 +43,7 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     const formatted = formatProgressWhatsappText(res.input);
     expect(formatted).toContain("*DBM (MT):* 2,087 / 6,754 · Today: 0 · *31%*");
     expect(formatted).toContain("Financial (35%)");
+    expect(formatted).not.toContain("Jai Suraksha");
   });
 
   it("renders Daily Progress workspace tab, imports raw text, saves report & sends WhatsApp card", async () => {
@@ -122,5 +123,86 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(root.querySelector('[data-progress-card="PR_SAB_06"]')).not.toBeNull();
     expect(root.textContent).toContain("31%");
+    expect(root.textContent).not.toContain("Jai Suraksha");
+    expect(root.querySelector('[data-mobile-nav="true"]')).not.toBeNull();
+  });
+
+  it("auto-carries yesterday plan/FTM, calculates pro-rata Plan Till Date, rolls Today live & renders approval/feedback controls", async () => {
+    expect(calcProRataPlanTillDate(31, "2026-12-07")).toBe(7);
+
+    const yesterday = {
+      report_id: "PR_YEST",
+      site_name: "SAB",
+      report_date: "2026-12-06",
+      greeting: "",
+      plan_month_cr: 31,
+      plan_till_date_cr: 6,
+      achieved_till_date_cr: 10,
+      achieved_day_cr: 0.5,
+      activities: [{ name: "WMM", unit: "MT", plan_ftm: 1000, ach_ftm: 400, ach_day: 20 }],
+      remarks: "",
+      financial_pct: 32,
+      whatsapp_text: "",
+      card_url: "/api/issues/progress/card?id=PR_YEST",
+      entered_by: "sab.eng@variqo.in",
+      entered_utc: "2026-12-06T09:00:00Z",
+      approval_status: "approved" as const,
+      reviewed_by: "ED",
+      review_feedback: "",
+    };
+    const todayRejected = {
+      ...yesterday,
+      report_id: "PR_TODAY_REJ",
+      site_name: "SLB",
+      report_date: "2026-12-07",
+      achieved_till_date_cr: 12,
+      achieved_day_cr: 1,
+      activities: [{ name: "EW", unit: "Cum Lacs", plan_ftm: 10, ach_ftm: 5, ach_day: 1 }],
+      approval_status: "rejected" as const,
+      reviewed_by: "Partner",
+      review_feedback: "Re-check EW qty with survey sheet",
+    };
+
+    const reviewedCalls: Array<{ id: string; decision: string; fb: string }> = [];
+    const sec = dailyProgressSection({ as_on: "2026-12-07", rows: [yesterday, todayRejected] }, true, true, ["SAB"], {
+      save: async (input) => ({ ...input, report_id: "PR_NEW", financial_pct: calcPct(input.achieved_till_date_cr, input.plan_month_cr), whatsapp_text: "", card_url: "", entered_by: "sab.eng@variqo.in", entered_utc: "2026-12-07T09:00:00Z" }),
+      reload: () => {},
+      reviewProgress: async (id, decision, fb) => {
+        reviewedCalls.push({ id, decision, fb });
+        return { ...todayRejected, approval_status: decision };
+      },
+    });
+    root.replaceChildren(sec);
+
+    // Pro-rata auto-fill for SAB (2026-12-07 out of 31 days -> 7 Cr) and Yesterday FTM = 10 Cr
+    const form = root.querySelector('form[data-form="site-progress"]') as HTMLFormElement;
+    expect((form.querySelector('input[name="plan_month_cr"]') as HTMLInputElement).value).toBe("31");
+    expect((form.querySelector('input[name="plan_till_date_cr"]') as HTMLInputElement).value).toBe("7");
+    expect((form.querySelector('input[name="achieved_till_date_cr"]') as HTMLInputElement).value).toBe("10");
+
+    // Typing Today auto-adds into Ach FTM
+    const dayInput = form.querySelector(".prog-today-input") as HTMLInputElement;
+    dayInput.value = "100";
+    dayInput.dispatchEvent(new Event("input"));
+    expect(form.textContent).toContain("FTM 400 → 500");
+
+    // Toggle Edit Plans / FTM
+    expect(form.classList.contains("is-plan-editing")).toBe(false);
+    (form.querySelector('button[data-action="toggle-plan-edit"]') as HTMLButtonElement).click();
+    expect(form.classList.contains("is-plan-editing")).toBe(true);
+
+    // Same-day SLB reload derives baseFtm = 5 - 1 = 4 and shows feedback banner
+    const siteInp = form.querySelector('input[name="site_name"]') as HTMLInputElement;
+    siteInp.value = "SLB";
+    siteInp.dispatchEvent(new Event("change"));
+    expect(form.querySelector(".feedback-banner")?.textContent).toContain("Re-check EW qty with survey sheet");
+    expect((form.querySelector('input[name="achieved_till_date_cr"]') as HTMLInputElement).value).toBe("12");
+
+    // Cards display approval badges, feedback banner & Admin Approve button
+    expect(root.querySelector('[data-progress-card="PR_YEST"] [data-approval-badge]')?.textContent).toContain("Approved by ED");
+    expect(root.querySelector('[data-progress-card="PR_TODAY_REJ"] [data-review-feedback="true"]')?.textContent).toContain("Re-check EW qty with survey sheet");
+    (root.querySelector('[data-progress-card="PR_TODAY_REJ"] button[data-action="review-approve"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reviewedCalls).toEqual([{ id: "PR_TODAY_REJ", decision: "approved", fb: "" }]);
   });
 });

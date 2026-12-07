@@ -2,7 +2,7 @@
 // - 11:11 AM CEO & GM Queue Preview Strip (for Partner / ED / Projects / Rohit) + Hold/Release
 // - Auto-growing Issue Composer + Show Resolved toggle + live search & priority chips
 // - Universal file attachments + 1-click Variqo Orange PDF + 11-column Excel export
-import type { PhotoUploadResult } from "./client";
+import type { PhotoUploadResult, SiteExecEntry } from "./client";
 import { btn, el, sel } from "./dom";
 import { entryTable, errorText, field, hideMessage, messageLine, noData, rowButton, showMessage } from "./forms-common";
 import { issueComposerBlock } from "./issue-composer";
@@ -19,6 +19,8 @@ export interface SiteIssuesActions {
   readonly onToggleResolved?: (include: boolean) => void;
   readonly exportXlsx?: (filename: string, sheets: readonly XlsxSheet[]) => void;
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
+  readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
+  readonly defaultGm?: string;
 }
 
 const CRIT_BADGE_CLASS: Readonly<Record<string, string>> = {
@@ -109,12 +111,14 @@ function buildRowActionCells(
   opts: {
     readonly canHold: boolean;
     readonly onUpdate: (row: SiteIssueRow) => void;
+    readonly onNoChange: (row: SiteIssueRow) => void;
     readonly onResolve: (row: SiteIssueRow) => void;
     readonly onToggleHold: (row: SiteIssueRow) => void;
   },
 ): HTMLElement {
   const actionCells = [rowButton("Update", "update-issue", () => opts.onUpdate(row))];
   if (row.resolved === 0) {
+    actionCells.push(btn("btn btn-no-change", ["No Change"], () => opts.onNoChange(row), { "data-action": "confirm-no-change" }));
     if (opts.canHold) {
       const held = row.client_hold === 1;
       actionCells.push(
@@ -143,6 +147,7 @@ function buildRows(
     readonly isAdmin: boolean;
     readonly canHold: boolean;
     readonly onUpdate: (row: SiteIssueRow) => void;
+    readonly onNoChange: (row: SiteIssueRow) => void;
     readonly onResolve: (row: SiteIssueRow) => void;
     readonly onToggleHold: (row: SiteIssueRow) => void;
   },
@@ -177,6 +182,31 @@ function buildRows(
     if (isResolved) trAttrs["class"] = "is-resolved";
     return el("tr", trAttrs, cells);
   });
+}
+
+function makeNoChangeHandler(actions: SiteIssuesActions, actionMsg: HTMLElement): (row: SiteIssueRow) => void {
+  return (row: SiteIssueRow): void => {
+    hideMessage(actionMsg);
+    actions
+      .save({
+        site_name: row.site_name,
+        issue: row.issue,
+        timeline: row.timeline,
+        responsibility: row.responsibility,
+        opened_on: row.opened_on,
+        criticality: row.criticality || "High",
+        impact: row.impact,
+        current_status: row.current_status || "Still open — no change",
+        ceo_name: row.ceo_name,
+        gm_planning: row.gm_planning,
+        resolved: 0,
+        supersedes: row.entry_id,
+      })
+      .then(
+        () => actions.reload(`Confirmed ${row.site_name} still open (today's compliance updated)`),
+        (err: unknown) => showMessage(actionMsg, errorText(err)),
+      );
+  };
 }
 
 function makeResolveHandler(actions: SiteIssuesActions, actionMsg: HTMLElement): (row: SiteIssueRow) => void {
@@ -413,6 +443,34 @@ function buildSectionHeader(
   return el("div", { class: "issues-section-head" }, [el("div", { class: "issues-title-row" }, titleBtns), filterBar, exportBar]);
 }
 
+function createIssuesEditor(
+  list: SiteIssueList,
+  canEnter: boolean,
+  isAdmin: boolean,
+  actions: SiteIssuesActions,
+  defaultSites: readonly string[],
+  sites: readonly string[],
+): ReturnType<typeof issueComposerBlock> | null {
+  if (!canEnter) return null;
+  const owners = list.rows.map((r) => r.responsibility);
+  return issueComposerBlock(
+    list.as_on,
+    {
+      save: actions.save,
+      onSaved: (verb) => actions.reload(verb === "added" ? "Saved — queued for 10:00 AM review & 11:11 AM brief" : "Issue update saved"),
+      ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
+    },
+    defaultSites,
+    sites,
+    owners,
+    {
+      isAdmin,
+      ...(actions.siteExecMap === undefined ? {} : { siteExecMap: actions.siteExecMap }),
+      ...(actions.defaultGm === undefined ? {} : { defaultGm: actions.defaultGm }),
+    },
+  );
+}
+
 export function siteIssuesCard(
   list: SiteIssueList,
   canEnter: boolean,
@@ -428,35 +486,22 @@ export function siteIssuesCard(
   const searchInput = el("input", { name: "issue_search", type: "search", placeholder: "Search issue, owner, status...", "aria-label": "Search issues" });
   const kpiHost = el("div", { class: "kpi-strip" });
   const tableHost = el("div", { class: "issues-table-wrap" });
-  const owners = list.rows.map((r) => r.responsibility);
-  const editor = canEnter
-    ? issueComposerBlock(list.as_on, { save: actions.save, onSaved: (verb) => actions.reload(verb === "added" ? "Saved — scheduled for 11:11 AM IST CEO & GM brief" : "Issue update saved"), ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }) }, defaultSites, sites, owners)
-    : null;
+  const editor = createIssuesEditor(list, canEnter, isAdmin, actions, defaultSites, sites);
 
   let critFilter = "";
   let ceoFilterSites: readonly string[] | null = null;
   let currentVisible: readonly SiteIssueRow[] = list.rows;
   const countPill = el("span", { class: "section-count-pill", "data-issue-count": "true" }, [`${list.rows.length}`]);
   const actionMsg = messageLine();
+  const handleNoChange = makeNoChangeHandler(actions, actionMsg);
   const handleResolve = makeResolveHandler(actions, actionMsg);
   const handleHold = makeHoldHandler(actions, actionMsg);
-  const critGroup = buildCritFilterGroup((c) => {
-    critFilter = c;
-    redraw();
-  });
+  const critGroup = buildCritFilterGroup((c) => { critFilter = c; redraw(); });
   const queueStrip = isAdmin ? buildCeoQueueStrip(list.rows, (key, scopeSites) => { ceoFilterSites = scopeSites; queueStrip?.syncActive(key); redraw(); }) : null;
   const handleTapKpi = (kind: "open" | "high" | "aged" | "sites"): void => {
     if (kind === "high") critFilter = critFilter === "High" ? "" : "High";
-    else if (kind === "open") {
-      critFilter = "";
-      filterSelect.value = "";
-      searchInput.value = "";
-      ceoFilterSites = null;
-      queueStrip?.syncActive("all");
-    } else {
-      tableHost.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-      return;
-    }
+    else if (kind === "open") { critFilter = ""; filterSelect.value = ""; searchInput.value = ""; ceoFilterSites = null; queueStrip?.syncActive("all"); }
+    else { tableHost.scrollIntoView?.({ behavior: "smooth", block: "nearest" }); return; }
     critGroup.syncActive(critFilter);
     redraw();
   };
@@ -464,12 +509,9 @@ export function siteIssuesCard(
     currentVisible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value, ceoFilterSites);
     countPill.textContent = `${currentVisible.length} shown`;
     renderKpiStrip(kpiHost, currentVisible, critFilter, handleTapKpi);
-    if (currentVisible.length === 0) {
-      tableHost.replaceChildren(noData("No matching site issues."));
-      return;
-    }
+    if (currentVisible.length === 0) { tableHost.replaceChildren(noData("No matching site issues.")); return; }
     const heads = ["Site", "Issue", "Criticality", "Aging", "Timeline", "Responsibility", "Impact", "Current status", "CEOs", "Planning GM", "Updated By", ...(canEnter ? ["Actions"] : [])];
-    tableHost.replaceChildren(entryTable("Daily site escalation issues", `Showing ${currentVisible.length} issue(s) as on ${list.as_on} — tap Update to revise status`, heads, buildRows(currentVisible, { canEnter, isAdmin, canHold: isAdmin && actions.toggleHold !== undefined, onUpdate: (r) => editor?.prefillUpdate(r), onResolve: handleResolve, onToggleHold: handleHold })));
+    tableHost.replaceChildren(entryTable("Daily site escalation issues", `Showing ${currentVisible.length} issue(s) as on ${list.as_on} — tap Update to revise status`, heads, buildRows(currentVisible, { canEnter, isAdmin, canHold: isAdmin && actions.toggleHold !== undefined, onUpdate: (r) => editor?.prefillUpdate(r), onNoChange: handleNoChange, onResolve: handleResolve, onToggleHold: handleHold })));
   };
 
   filterSelect.addEventListener("change", redraw);

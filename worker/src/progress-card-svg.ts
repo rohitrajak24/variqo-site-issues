@@ -22,6 +22,11 @@ export interface ProgressReportData {
   readonly remarks: string;
   readonly entered_by: string;
   readonly entered_utc: string;
+  readonly approval_status?: "pending" | "approved" | "held" | "rejected";
+  readonly reviewed_by?: string;
+  readonly reviewed_at?: string;
+  readonly review_feedback?: string;
+  readonly dispatched_to_ceo_at?: string;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -73,7 +78,7 @@ function pctTheme(pct: number): PctTheme {
 
 function renderProgressHeader(report: ProgressReportData): string {
   const siteTitle = svgSafeAscii(`${report.site_name.toUpperCase()} — DAILY SITE PROGRESS`, 46);
-  const subText = svgSafeAscii(report.greeting || "Jai Suraksha, Jai Gunvatta", 60) || "Daily Progress Report";
+  const subText = svgSafeAscii(report.remarks || "Daily Site Progress Scorecard", 64) || "Daily Site Progress Scorecard";
   const dateBadge = formatDisplayDate(report.report_date);
   return [
     `<rect x="0" y="0" width="1080" height="114" fill="#FF5F04"/>`,
@@ -201,7 +206,6 @@ export function formatProgressWhatsappMessage(report: ProgressReportData): {
   });
   const lines = [
     `*${report.site_name} — Daily Site Progress (${dateLabel})*`,
-    report.greeting ? `${report.greeting} 🙏` : "Jai Suraksha, Jai Gunvatta 🙏",
     "",
     `💰 *Financial (${finPct}%):* ₹${formatCompactNum(report.achieved_till_date_cr)} / ₹${formatCompactNum(report.plan_month_cr)} Cr _(Plan Till Date: ₹${formatCompactNum(report.plan_till_date_cr)} Cr · Today: +₹${formatCompactNum(report.achieved_day_cr)} Cr)_`,
     "",
@@ -210,7 +214,7 @@ export function formatProgressWhatsappMessage(report: ProgressReportData): {
     ...(report.remarks.trim() !== "" ? ["", `📝 *Note:* ${report.remarks.trim()}`] : []),
   ];
   const templateParams = [
-    sanitizeParam(`${report.site_name} — Daily Site Progress (${dateLabel}) · ${report.greeting || "Jai Suraksha, Jai Gunvatta"}`, 140),
+    sanitizeParam(`${report.site_name} — Daily Site Progress (${dateLabel})`, 140),
     sanitizeParam(`Financial: Rs.${formatCompactNum(report.achieved_till_date_cr)} / ${formatCompactNum(report.plan_month_cr)} Cr (${finPct}%) | Plan Till Date: ${formatCompactNum(report.plan_till_date_cr)} Cr | Today: +${formatCompactNum(report.achieved_day_cr)} Cr`, 220),
     sanitizeParam(buildHighlightsParam(report.activities), 220),
     sanitizeParam("Full colour-coded Visual Scorecard attached above. Auto-calculated by Variqo.", 220),

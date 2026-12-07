@@ -20,6 +20,8 @@ export interface ProgressReportInput {
   readonly remarks: string;
 }
 
+export type ProgressApprovalStatus = "pending" | "approved" | "held" | "rejected";
+
 export interface ProgressReportRow extends ProgressReportInput {
   readonly report_id: string;
   readonly financial_pct: number;
@@ -28,6 +30,11 @@ export interface ProgressReportRow extends ProgressReportInput {
   readonly pdf_url?: string;
   readonly entered_by: string;
   readonly entered_utc: string;
+  readonly approval_status?: ProgressApprovalStatus;
+  readonly reviewed_by?: string;
+  readonly reviewed_at?: string;
+  readonly review_feedback?: string;
+  readonly dispatched_to_ceo_at?: string;
 }
 
 export interface ParsedRawProgress {
@@ -51,6 +58,19 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export function calcPct(ach: number, plan: number): number {
   if (!Number.isFinite(plan) || !Number.isFinite(ach) || plan <= 0) return 0;
   return Math.max(0, Math.round((ach / plan) * 100));
+}
+
+export function calcProRataPlanTillDate(planMonthCr: number, isoDate: string): number {
+  if (!Number.isFinite(planMonthCr) || planMonthCr <= 0) return 0;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (m === null) return planMonthCr;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (!Number.isFinite(daysInMonth) || daysInMonth <= 0) return planMonthCr;
+  const ratio = Math.min(1, Math.max(0, day / daysInMonth));
+  return Math.round(planMonthCr * ratio * 100) / 100;
 }
 
 export function fmtCompact(n: number): string {
@@ -141,7 +161,6 @@ function isGreetingCandidate(line: string, actCount: number, planMonth: number):
 export function parseRawProgressText(raw: string, fallbackDate: string): ParsedRawProgress {
   let site = "";
   let reportDate = fallbackDate;
-  let greeting = "Jai Suraksha, Jai Gunvatta";
   let planMonth = 0;
   let planDate = 0;
   let achDate = 0;
@@ -158,7 +177,6 @@ export function parseRawProgressText(raw: string, fallbackDate: string): ParsedR
     }
     if (/^(plan for the month|activity\s*\/)/i.test(line)) continue;
     if (isGreetingCandidate(line, activities.length, planMonth)) {
-      greeting = line.replaceAll(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").trim() || greeting;
       continue;
     }
     const colon = line.indexOf(":");
@@ -178,7 +196,7 @@ export function parseRawProgressText(raw: string, fallbackDate: string): ParsedR
     input: {
       site_name: site,
       report_date: reportDate,
-      greeting,
+      greeting: "",
       plan_month_cr: planMonth,
       plan_till_date_cr: planDate,
       achieved_till_date_cr: achDate,
@@ -208,7 +226,6 @@ export function formatProgressWhatsappText(input: ProgressReportInput): string {
   });
   return [
     `*${input.site_name || "Site"} — Daily Site Progress (${fmtDateBadge(input.report_date)})*`,
-    `${input.greeting || "Jai Suraksha, Jai Gunvatta"} 🙏`,
     "",
     `💰 *Financial (${finPct}%):* ₹${fmtCompact(input.achieved_till_date_cr)} / ₹${fmtCompact(input.plan_month_cr)} Cr _(Plan Till Date: ₹${fmtCompact(input.plan_till_date_cr)} Cr · Today: +₹${fmtCompact(input.achieved_day_cr)} Cr)_`,
     "",

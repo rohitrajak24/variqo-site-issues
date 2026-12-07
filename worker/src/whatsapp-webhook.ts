@@ -13,12 +13,14 @@ import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedPhotoUrl, storeInboundClientMedia } from "./media";
 import { listActiveMemberContacts, type MemberRow } from "./members";
+import { tryHandleProgressReviewWebhook } from "./progress-workflow";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.sql";
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
 import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
+import { recordInboundSession } from "./whatsapp-session";
 
 export interface ClientWhatsappMessageRow {
   readonly msg_id: string;
@@ -454,6 +456,8 @@ async function tryHandleCeoSelfService(
 }
 
 async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
+  await recordInboundSession(ctx.env.DB_ISSUES, m.senderPhone, ctx.now);
+  if (await tryHandleProgressReviewWebhook(m, ctx.members, ctx.env, ctx.now, ctx.fetcher)) return;
   if (await tryHandleAdminCommand(m, ctx)) return;
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");

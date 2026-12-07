@@ -224,18 +224,42 @@ function selectSiteFilter(issuesCard: HTMLElement, siteName: string): void {
   issuesCard.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
 }
 
-function buildDashboardMobileNav(root: HTMLElement, header: HTMLElement, issuesCard: HTMLElement, isAdmin: boolean, canEnter: boolean): HTMLElement {
+function buildUnifiedMobileNav(
+  root: HTMLElement,
+  activeTab: "issues" | "progress",
+  isAdmin: boolean,
+  canEnter: boolean,
+  onSwitchTab: (tab: "issues" | "progress") => void,
+): HTMLElement {
   return mobileBottomNav({
+    activeTab,
     isAdmin,
     canEnter,
-    onOverview: () => (root.querySelector('[data-card="site-compliance"]') ?? header).scrollIntoView?.({ behavior: "smooth", block: "start" }),
-    onIssues: () => (issuesCard.querySelector(".issues-section-head") ?? issuesCard).scrollIntoView?.({ behavior: "smooth", block: "start" }),
-    onOpenComposer: () => ((issuesCard.querySelector('button[data-action="new-issue"]') ?? issuesCard.querySelector('button[data-action="open-composer"]')) as HTMLButtonElement | null)?.click(),
-    onFilters: () => {
-      (issuesCard.querySelector(".issues-section-head") ?? issuesCard).scrollIntoView?.({ behavior: "smooth", block: "start" });
-      (issuesCard.querySelector('input[name="issue_search"]') as HTMLElement | null)?.focus?.();
+    onIssues: () => {
+      if (activeTab !== "issues") {
+        onSwitchTab("issues");
+        return;
+      }
+      (root.querySelector(".issues-section-head") ?? root)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
     },
-    onAdmin: () => root.querySelector(".admin-drawer")?.scrollIntoView?.({ behavior: "smooth", block: "start" }),
+    onProgress: () => {
+      if (activeTab !== "progress") {
+        onSwitchTab("progress");
+        return;
+      }
+      (root.querySelector('[data-card="daily-progress"]') ?? root)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    },
+    onOpenComposer: () => {
+      const sel = activeTab === "progress" ? 'button[data-action="open-progress-form"]' : 'button[data-action="open-composer"], button[data-action="new-issue"]';
+      (root.querySelector(sel) as HTMLButtonElement | null)?.click();
+    },
+    onAdmin: () => {
+      if (activeTab !== "issues") {
+        onSwitchTab("issues");
+        return;
+      }
+      root.querySelector(".admin-drawer")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    },
   });
 }
 
@@ -260,21 +284,22 @@ async function renderProgressNodes(
       save: (input) => api.saveProgress!(input),
       reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
       ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
+      ...(api.reviewProgress === undefined ? {} : { reviewProgress: api.reviewProgress }),
+      ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
+      ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
     }),
   );
 }
 
 function renderIssuesWorkspace(opts: {
   readonly nodes: HTMLElement[];
-  readonly root: HTMLElement;
-  readonly header: HTMLElement;
   readonly api: SiteIssuesApi;
   readonly member: MemberInfo;
   readonly canEnter: boolean;
   readonly data: Awaited<ReturnType<typeof fetchDashboardData>>;
   readonly state: { readonly includeResolved: boolean; readonly setNotice: (n: string | null) => void; readonly setIncludeResolved: (inc: boolean) => void; readonly rerender: () => Promise<void> };
 }): void {
-  const { nodes, root, header, api, member, canEnter, data, state } = opts;
+  const { nodes, api, member, canEnter, data, state } = opts;
   const [list, members, whatsappState, auditLogs, automationState, clientMessages] = data;
   let offlineOverride: string | null = null;
   const issuesCard = siteIssuesCard(list, canEnter, {
@@ -284,12 +309,13 @@ function renderIssuesWorkspace(opts: {
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
     ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
     ...(member.role === "admin" && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
+    ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
+    ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
   }, member.role === "admin" ? null : member.allowedSites, defaultSitesFor(member));
   if (member.role === "admin" && clientMessages.length > 0) nodes.push(clientMessagesCard(clientMessages));
   if (automationState !== null) nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
   nodes.push(issuesCard);
   if (member.role === "admin") appendAdminDrawers(nodes, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
-  nodes.push(buildDashboardMobileNav(root, header, issuesCard, member.role === "admin", canEnter));
 }
 
 async function renderDashboardScreen(
@@ -321,8 +347,14 @@ async function renderDashboardScreen(
   if (state.activeTab === "progress") {
     await renderProgressNodes(nodes, api, member, canEnter, data[0].as_on, state);
   } else {
-    renderIssuesWorkspace({ nodes, root, header, api, member, canEnter, data, state });
+    renderIssuesWorkspace({ nodes, api, member, canEnter, data, state });
   }
+  nodes.push(
+    buildUnifiedMobileNav(root, state.activeTab, member.role === "admin", canEnter, (tab) => {
+      state.setTab(tab);
+      void state.rerender();
+    }),
+  );
   root.replaceChildren(...nodes);
 }
 

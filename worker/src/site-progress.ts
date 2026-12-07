@@ -20,15 +20,22 @@ import progressMarkSupersededSql from "./sql/progress_mark_superseded.sql";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels } from "./whatsapp-routes";
 
+export type ProgressApprovalStatus = "pending" | "approved" | "held" | "rejected";
+
 export interface ProgressReportOut extends ProgressReportData {
   readonly financial_pct: number;
   readonly whatsapp_text: string;
   readonly card_url: string;
   readonly pdf_url: string;
   readonly card_r2_key: string;
+  readonly approval_status: ProgressApprovalStatus;
+  readonly reviewed_by: string;
+  readonly reviewed_at: string;
+  readonly review_feedback: string;
+  readonly dispatched_to_ceo_at: string;
 }
 
-interface RawProgressRow {
+export interface RawProgressRow {
   readonly report_id: string;
   readonly site_name: string;
   readonly report_date: string;
@@ -42,6 +49,11 @@ interface RawProgressRow {
   readonly card_r2_key: string;
   readonly entered_by: string;
   readonly entered_utc: string;
+  readonly approval_status?: string;
+  readonly reviewed_by?: string;
+  readonly reviewed_at?: string;
+  readonly review_feedback?: string;
+  readonly dispatched_to_ceo_at?: string;
 }
 
 const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -106,8 +118,18 @@ function apiPathPrefix(env: WorkerEnv): string {
   }
 }
 
-function toOutReport(raw: RawProgressRow, env: WorkerEnv): ProgressReportOut {
+export function normalizeApprovalStatus(raw: string | undefined): ProgressApprovalStatus {
+  if (raw === "approved" || raw === "held" || raw === "rejected") return raw;
+  return "pending";
+}
+
+export function toOutReport(raw: RawProgressRow, env: WorkerEnv): ProgressReportOut {
   const activities = parseSavedActivitiesJson(raw.activities_json);
+  const approvalStatus = normalizeApprovalStatus(raw.approval_status);
+  const reviewedBy = raw.reviewed_by ?? "";
+  const reviewedAt = raw.reviewed_at ?? "";
+  const reviewFeedback = raw.review_feedback ?? "";
+  const dispatchedAt = raw.dispatched_to_ceo_at ?? "";
   const data: ProgressReportData = {
     report_id: raw.report_id,
     site_name: raw.site_name,
@@ -121,6 +143,11 @@ function toOutReport(raw: RawProgressRow, env: WorkerEnv): ProgressReportOut {
     remarks: raw.remarks,
     entered_by: raw.entered_by,
     entered_utc: raw.entered_utc,
+    approval_status: approvalStatus,
+    reviewed_by: reviewedBy,
+    reviewed_at: reviewedAt,
+    review_feedback: reviewFeedback,
+    dispatched_to_ceo_at: dispatchedAt,
   };
   return {
     ...data,
@@ -129,6 +156,11 @@ function toOutReport(raw: RawProgressRow, env: WorkerEnv): ProgressReportOut {
     card_url: `${apiPathPrefix(env)}/progress/card?id=${encodeURIComponent(raw.report_id)}`,
     pdf_url: `${apiPathPrefix(env)}/progress/pdf?id=${encodeURIComponent(raw.report_id)}`,
     card_r2_key: raw.card_r2_key,
+    approval_status: approvalStatus,
+    reviewed_by: reviewedBy,
+    reviewed_at: reviewedAt,
+    review_feedback: reviewFeedback,
+    dispatched_to_ceo_at: dispatchedAt,
   };
 }
 
@@ -164,7 +196,7 @@ function parseProgressPayload(rawBody: string, now: Date): {
   return {
     siteName,
     reportDate,
-    greeting: cleanStr(body["greeting"], 80) || "Jai Suraksha, Jai Gunvatta",
+    greeting: cleanStr(body["greeting"], 80),
     planMonthCr: nonNegNum(body["plan_month_cr"], "plan_month_cr"),
     planTillDateCr: nonNegNum(body["plan_till_date_cr"], "plan_till_date_cr"),
     achievedTillDateCr: nonNegNum(body["achieved_till_date_cr"], "achieved_till_date_cr"),
@@ -190,12 +222,15 @@ export async function saveSiteProgress(
   member: TeamMember,
   rawBody: string,
   now: Date,
-): Promise<{ readonly status: "saved"; readonly report: ProgressReportOut }> {
+): Promise<{ readonly status: "saved"; readonly report: ProgressReportOut; readonly resubmitted_from?: ProgressApprovalStatus }> {
   if (member.role === "viewer") throw new HttpError(403, "forbidden", "Read-only members cannot submit progress");
   const parsed = parseProgressPayload(rawBody, now);
   if (!canAccessSite(member, parsed.siteName)) throw new HttpError(403, "forbidden", "Site outside your assigned scope");
 
-  const existing = await env.DB_ISSUES.prepare(progressFindCurrentSql).bind(parsed.siteName, parsed.reportDate).first<{ report_id: string }>();
+  const existing = await env.DB_ISSUES.prepare(progressFindCurrentSql)
+    .bind(parsed.siteName, parsed.reportDate)
+    .first<{ report_id: string; approval_status?: string; reviewed_by?: string }>();
+  const prevStatus = normalizeApprovalStatus(existing?.approval_status);
   const reportId = newProgressId(now);
   const enteredUtc = now.toISOString();
   const reportData: ProgressReportData = {
@@ -233,9 +268,13 @@ export async function saveSiteProgress(
     report_id: reportId, site_name: parsed.siteName, report_date: parsed.reportDate, greeting: parsed.greeting,
     plan_month_cr: parsed.planMonthCr, plan_till_date_cr: parsed.planTillDateCr, achieved_till_date_cr: parsed.achievedTillDateCr,
     achieved_day_cr: parsed.achievedDayCr, activities_json: actsJson, remarks: parsed.remarks, card_r2_key: cardR2Key,
-    entered_by: member.email, entered_utc: enteredUtc,
+    entered_by: member.email, entered_utc: enteredUtc, approval_status: "pending", reviewed_by: "", reviewed_at: "", review_feedback: "", dispatched_to_ceo_at: "",
   };
-  return { status: "saved", report: toOutReport(rawRow, env) };
+  const out: { readonly status: "saved"; readonly report: ProgressReportOut; readonly resubmitted_from?: ProgressApprovalStatus } =
+    existing !== null && (prevStatus === "held" || prevStatus === "rejected")
+      ? { status: "saved", report: toOutReport(rawRow, env), resubmitted_from: prevStatus }
+      : { status: "saved", report: toOutReport(rawRow, env) };
+  return out;
 }
 
 export async function serveProgressCardPng(reportId: string, env: WorkerEnv, member: TeamMember): Promise<Response> {
