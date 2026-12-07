@@ -19,7 +19,7 @@ import {
 import { computeSiteCompliance, type SiteComplianceSummary } from "./compliance";
 import { dispatchEmailMessage, normalizeEmailTransport } from "./email-dispatch";
 import { HttpError } from "./http";
-import { createSignedBriefUrl, createSignedCeoBoardUrl } from "./media";
+import { createSignedBriefUrl } from "./media";
 import { listActiveMemberContacts } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
@@ -190,12 +190,8 @@ async function dispatchCeoScope(
   const pdfFilename = `Variqo_Escalation_Brief_${channel.channel_key}_${asOn}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: scopedRows, closedRows: scopedClosed, showCeoCol: false, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/${channel.channel_key}.pdf`, pdfBytes, scopeLabel, asOn);
-  const [pdfUrl, boardUrl] = await Promise.all([
-    r2Key !== "" ? createSignedBriefUrl(env, r2Key, now) : Promise.resolve(""),
-    createSignedCeoBoardUrl(env, channel.channel_key, now),
-  ]);
   const { refs, loaded } = await loadScopeAttachments(env, scopedRows, signedUrls);
-  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: scopeLabel, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl, boardUrl, gmName, attachments: refs, isWeeklySummary: delta.isMonday });
+  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: scopeLabel, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
   const otherSites = otherChannelSites(allChannels, channel.channel_key);
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const mediaAtt = await selectBriefHeaderMedia(briefTpl, pdfFilename, pdfBytes, { recipientName: channel.ceo_name, scopeLabel, asOn, rows: scopedRows, closedRows: scopedClosed, isWeeklySummary: delta.isMonday });
@@ -264,12 +260,8 @@ async function dispatchGmScope(
   const pdfFilename = `Variqo_All_Sites_Brief_${asOn}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/gm_planning.pdf`, pdfBytes, scopeLabel, asOn);
-  const [pdfUrl, boardUrl] = await Promise.all([
-    r2Key !== "" ? createSignedBriefUrl(env, r2Key, now) : Promise.resolve(""),
-    createSignedCeoBoardUrl(env, "gm_planning", now),
-  ]);
   const { refs, loaded } = await loadScopeAttachments(env, readyRows, signedUrls);
-  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites Roll-Up", rows: readyRows, closedRows, asOn, pdfUrl, boardUrl, gmName, attachments: refs, isWeeklySummary: delta.isMonday });
+  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites Roll-Up", rows: readyRows, closedRows, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const mediaAtt = await selectBriefHeaderMedia(briefTpl, pdfFilename, pdfBytes, { recipientName: gmName, scopeLabel: "All Sites Roll-Up", asOn, rows: readyRows, closedRows, isWeeklySummary: delta.isMonday });
 
@@ -360,13 +352,10 @@ export async function runLeadershipDigestJob(
   const pdfFilename = `Variqo_10AM_Leadership_Review_${compliance.as_on}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: "10:00 AM Leadership Review (Queued for 11:11 AM)", asOn: compliance.as_on, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${compliance.as_on}/leadership_preview.pdf`, pdfBytes, "10:00 AM Leadership Review", compliance.as_on);
-  const [pdfUrl, boardUrl] = await Promise.all([
-    r2Key !== "" ? createSignedBriefUrl(env, r2Key, now) : Promise.resolve(""),
-    createSignedCeoBoardUrl(env, "leadership_preview", now),
-  ]);
+  const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
   const ceoCounts = channels.filter((c) => c.active === 1).map((c) => `${c.ceo_name}: ${filterChannelRows(readyRows, c).length}`);
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  const fmt = formatLeadershipPreviewText({ asOn: compliance.as_on, compliance, readyRows, heldRows, ceoCounts, pdfUrl, boardUrl, portalUrl });
+  const fmt = formatLeadershipPreviewText({ asOn: compliance.as_on, compliance, readyRows, heldRows, ceoCounts, pdfUrl, portalUrl });
   const leadership = resolveLeadershipContacts(env, members);
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 

@@ -1,10 +1,11 @@
-// Tests for Visual PNG Summary Card (@cf-wasm/resvg), 1-Tap CEO Live Board, Cross-CEO Isolation & Changes-Only Cron.
+// Tests for 100% WhatsApp-Native CEO experience (Zero Web URLs): Visual PNG Card, View Full PDF, Site-Name Lookup & Changes-Only Cron.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { handleScheduledCron } from "../src/automation";
+import { formatExecutiveClientBrief } from "../src/brief-formatter";
 import { handleRequest } from "../src/index";
-import { createSignedCeoBoardUrl } from "../src/media";
 import { renderSummaryCardPng } from "../src/summary-card-png";
+import { buildSummaryCardSvg } from "../src/summary-card-svg";
 import type { SiteIssueRow } from "../src/site-issues";
 import type { WorkerEnv } from "../src/auth";
 
@@ -54,8 +55,19 @@ async function hmacHex(secret: string, body: string): Promise<string> {
   return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-describe("Interactive CEO Board, Visual PNG Card & Changes-Only Sending", () => {
-  it("renders a crisp 1080x920 PNG Summary Card via @cf-wasm/resvg + Poppins TTF", async () => {
+describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
+  it("renders Visual PNG Card (>10KB) and concise CEO brief with ZERO web links", async () => {
+    const svg = buildSummaryCardSvg({
+      recipientName: "Mr. Pawan Saluja",
+      scopeLabel: "SLB, LBG",
+      asOn: "2026-12-08",
+      rows: [HIGH_ROW],
+      closedRows: [CLOSED_ROW],
+    });
+    expect(svg).not.toContain("tools.variqo.in");
+    expect(svg).not.toContain("/ceo/");
+    expect(svg).not.toContain("/api/");
+
     const png = await renderSummaryCardPng({
       recipientName: "Mr. Pawan Saluja",
       scopeLabel: "SLB, LBG",
@@ -64,22 +76,34 @@ describe("Interactive CEO Board, Visual PNG Card & Changes-Only Sending", () => 
       closedRows: [CLOSED_ROW],
     });
     expect(png.byteLength).toBeGreaterThan(10_000);
-    // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
     expect(Array.from(png.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const fmt = formatExecutiveClientBrief({
+      recipientName: "Mr. Pawan Saluja",
+      scopeTitle: "SLB, LBG",
+      rows: [HIGH_ROW],
+      closedRows: [CLOSED_ROW],
+      asOn: "2026-12-08",
+      pdfUrl: "",
+      gmName: "Mr. Rakesh More",
+      attachments: [],
+    });
+    expect(fmt.messageText).not.toMatch(/https?:\/\//i);
+    expect(fmt.templateParams.join(" ")).not.toMatch(/https?:\/\//i);
   });
 
-  it("serves 1-tap isolated CEO Live Board + Portrait PDF and logs Call Me / Noted / Quick Note actions", async () => {
-    const v2Env: WorkerEnv = {
+  it("removes public CEO web route and serves scoped PDF & site lookup directly inside WhatsApp", async () => {
+    const waEnv: WorkerEnv = {
       ...TEST_ENV,
-      SESSION_SECRET: "ceo_board_test_secret",
       WHATSAPP_TRANSPORT: "meta",
       EMAIL_TRANSPORT: "queue",
+      META_APP_SECRET: "meta_app_sec_wa",
       META_WHATSAPP_ACCESS_TOKEN: "meta_tok",
       META_WHATSAPP_PHONE_NUMBER_ID: "1480332428497806",
       LEADERSHIP_EMAILS: "rohit@variqo.in",
     };
     await env.DB_ISSUES.batch([
-      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("rohit@variqo.in", "Rohit", "admin", "+919811199999", TUE_NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("rohit@variqo.in", "Rohit", "admin", "+917903377519", TUE_NOW.toISOString()),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, '[]', 1, ?5, ?6)").bind("ceo_pawan_int", "Mr. Pawan Saluja", "+919822200021", "pawan@client.invalid", TUE_NOW.toISOString(), "rohit@variqo.in"),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, '[]', 1, ?5, ?6)").bind("ceo_other_int", "Other CEO", "+919822200022", "other@client.invalid", TUE_NOW.toISOString(), "rohit@variqo.in"),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES (?1, ?2, ?3)").bind("SLB", "ceo_pawan_int", TUE_NOW.toISOString()),
@@ -88,66 +112,62 @@ describe("Interactive CEO Board, Visual PNG Card & Changes-Only Sending", () => 
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO site_issue_updates (entry_id, issue_key, site_name, issue, timeline, responsibility, opened_on, criticality, impact, current_status, ceo_name, gm_planning, resolved, supersedes, entered_by, entered_utc, photo_key, client_hold, attachment_name, attachment_mime) VALUES (?1, ?2, ?3, ?4, NULL, 'A. Singh', '2026-12-03', 'High', 'Secret delay', 'Secret', 'Other CEO', 'Mr. Rakesh More', 0, NULL, 'site@variqo.in', '2026-12-03T04:00:00Z', '', 0, '', '')").bind("SI_BOARD_2", "IK_BOARD_2", "DBK", "Isolated DBK Secret Issue"),
     ]);
 
-    const badRes = await handleRequest(new Request("https://issues.example/api/v2/ceo/brief?scope=ceo_pawan_int&exp=9999999999&sig=bad"), v2Env, { now: () => TUE_NOW });
-    expect(badRes.status).toBe(401);
+    // Web /api/v2/ceo/brief route no longer bypasses auth
+    const noCeoWeb = await handleRequest(new Request("https://issues.example/api/v2/ceo/brief?scope=ceo_pawan_int"), waEnv, { now: () => TUE_NOW });
+    expect(noCeoWeb.status).toBe(401);
 
-    const signedUrl = await createSignedCeoBoardUrl(v2Env, "ceo_pawan_int", TUE_NOW);
-    const parsed = new URL(signedUrl);
-    const briefRes = await handleRequest(new Request(`https://issues.example/api/v2/ceo/brief${parsed.search}`), v2Env, { now: () => TUE_NOW });
-    expect(briefRes.status).toBe(200);
-    const html = await briefRes.text();
-    expect(html).toContain("Visible Pawan SLB issue");
-    expect(html).not.toContain("Isolated DBK Secret Issue");
-
-    const pdfRes = await handleRequest(new Request(`https://issues.example/api/v2/ceo/pdf${parsed.search}`), v2Env, { now: () => TUE_NOW });
-    expect(pdfRes.status).toBe(200);
-    expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
-    const pdfTxt = new TextDecoder("latin1").decode(await pdfRes.arrayBuffer());
-    expect(pdfTxt.startsWith("%PDF-1.4")).toBe(true);
-    expect(pdfTxt).toContain("Visible Pawan SLB issue");
-    expect(pdfTxt).not.toContain("Isolated DBK Secret Issue");
-
-    // Cross-CEO action tampering fails with 403
-    const crossRes = await handleRequest(
-      new Request(`https://issues.example/api/v2/ceo/action${parsed.search}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "call_me", site_name: "DBK", issue: "Isolated DBK Secret Issue" }),
-      }),
-      v2Env,
-      { now: () => TUE_NOW },
-    );
-    expect(crossRes.status).toBe(403);
-
-    // Valid Call Me triggers urgent alert + saves to client_whatsapp_messages
-    const waCalls: string[] = [];
-    const mockFetch = async (_u: string, init?: RequestInit): Promise<Response> => {
-      waCalls.push(String(init?.body ?? ""));
-      return new Response(JSON.stringify({ messages: [{ id: "wamid_act_1" }] }), { status: 200 });
+    const waSent: Array<{ to: string; type: string; textBody: string; docName: string; imgCaption: string }> = [];
+    const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "wa_med_1" }), { status: 200 });
+      if (url.endsWith("/messages")) {
+        const b = JSON.parse(String(init?.body ?? "{}")) as { to: string; type: string; text?: { body?: string }; document?: { filename?: string }; image?: { caption?: string } };
+        waSent.push({ to: b.to, type: b.type, textBody: b.text?.body ?? "", docName: b.document?.filename ?? "", imgCaption: b.image?.caption ?? "" });
+        return new Response(JSON.stringify({ messages: [{ id: "wamid_1" }] }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
     };
-    const okAct = await handleRequest(
-      new Request(`https://issues.example/api/v2/ceo/action${parsed.search}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "call_me", site_name: "SLB", issue: "Visible Pawan SLB issue" }),
-      }),
-      v2Env,
-      { now: () => TUE_NOW, keyFetcher: mockFetch },
-    );
-    expect(okAct.status).toBe(200);
-    expect(waCalls.length).toBeGreaterThanOrEqual(1);
-    expect(waCalls[0]).toContain("[URGENT HIGH-PRIORITY]");
+
+    const postHook = async (from: string, msg: Record<string, unknown>): Promise<Response> => {
+      const raw = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: "User" } }], messages: [{ id: `w_${from}_${waSent.length}`, from, ...msg }] } }] }] });
+      const sig = await hmacHex("meta_app_sec_wa", raw);
+      return handleRequest(
+        new Request("https://issues.example/api/v2/whatsapp/webhook", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${sig}` }, body: raw }),
+        waEnv,
+        { now: () => TUE_NOW, keyFetcher: mockFetch },
+      );
+    };
+
+    // 1) CEO taps "View Full PDF" -> receives Portrait PDF document right inside WhatsApp
+    expect((await postHook("919822200021", { type: "button", button: { text: "View Full PDF" } })).status).toBe(200);
+    expect(waSent.some((m) => m.to === "919822200021" && m.type === "document" && m.docName.endsWith(".pdf"))).toBe(true);
+
+    // 2) CEO texts their own site "SLB" -> receives live site breakdown right inside WhatsApp (never sees DBK!)
+    expect((await postHook("919822200021", { type: "text", text: { body: "SLB" } })).status).toBe(200);
+    const slbReply = waSent.find((m) => m.to === "919822200021" && m.type === "text");
+    expect(slbReply?.textBody).toContain("Visible Pawan SLB issue");
+    expect(slbReply?.textBody).not.toContain("DBK");
+
+    // 3) CEO texting another CEO's site "DBK" NEVER receives DBK details back
+    const beforeDbkCount = waSent.filter((m) => m.to === "919822200021").length;
+    await postHook("919822200021", { type: "text", text: { body: "DBK" } });
+    const afterDbkMsgs = waSent.filter((m) => m.to === "919822200021").slice(beforeDbkCount);
+    expect(afterDbkMsgs.every((m) => !m.textBody.includes("Isolated DBK Secret Issue"))).toBe(true);
+
+    // 4) Admin texts "preview" -> receives zero-URL Visual PNG Card on WhatsApp
+    expect((await postHook("917903377519", { type: "text", text: { body: "preview" } })).status).toBe(200);
+    const adminCard = waSent.find((m) => m.to === "917903377519" && m.type === "image");
+    expect(adminCard).toBeDefined();
+    expect(adminCard?.imgCaption).not.toMatch(/https?:\/\//i);
   });
 
   it("enforces Smart Changes-Only cron rule on Tuesday vs Monday Weekly Roll-Up + Image Card template", async () => {
     const cardEnv: WorkerEnv = {
       ...TEST_ENV,
-      SESSION_SECRET: "ceo_board_test_secret",
       WHATSAPP_TRANSPORT: "meta",
       EMAIL_TRANSPORT: "queue",
       META_WHATSAPP_ACCESS_TOKEN: "meta_tok",
       META_WHATSAPP_PHONE_NUMBER_ID: "1480332428497806",
-      META_WHATSAPP_BRIEF_TEMPLATE_NAME: "variqo_ceo_card_v3",
+      META_WHATSAPP_BRIEF_TEMPLATE_NAME: "variqo_ceo_card_v4",
     };
 
     const tueWa: string[] = [];
@@ -155,74 +175,22 @@ describe("Interactive CEO Board, Visual PNG Card & Changes-Only Sending", () => 
       if (url.endsWith("/messages")) tueWa.push(url);
       return new Response(JSON.stringify({ id: "m_ok", messages: [{ id: "w_ok" }] }), { status: 200 });
     };
-    // Tuesday cron with issues from 2026-12-03 (unchanged in last 24h) -> skipped_no_change, 0 WA sends
     await handleScheduledCron("41 5 * * *", cardEnv, TUE_NOW, tueFetcher);
     expect(tueWa.length).toBe(0);
 
-    // Monday cron always sends Weekly Roll-Up with PNG IMAGE header when template includes _card_
-    const monHeaders: string[] = [];
+    const monBodies: string[] = [];
     const monFetcher = async (url: string, init?: RequestInit): Promise<Response> => {
       if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "img_media_1" }), { status: 200 });
       if (url.endsWith("/messages")) {
-        monHeaders.push(String(init?.body ?? ""));
+        monBodies.push(String(init?.body ?? ""));
         return new Response(JSON.stringify({ messages: [{ id: "wamid_mon_1" }] }), { status: 200 });
       }
       return new Response("{}", { status: 200 });
     };
     await handleScheduledCron("41 5 * * *", cardEnv, MON_NOW, monFetcher);
-    expect(monHeaders.length).toBeGreaterThanOrEqual(1);
-    expect(monHeaders[0]).toContain('"type":"image"');
-    expect(monHeaders[0]).toContain("variqo_ceo_card_v3");
-  });
-
-  it("replies with Visual PNG Card + live signed leadership_preview Board URL when admin texts 'preview'", async () => {
-    const preEnv: WorkerEnv = {
-      ...TEST_ENV,
-      SESSION_SECRET: "ceo_board_test_secret",
-      WHATSAPP_TRANSPORT: "meta",
-      EMAIL_TRANSPORT: "queue",
-      META_APP_SECRET: "meta_app_sec_pre",
-      META_WHATSAPP_ACCESS_TOKEN: "meta_tok",
-      META_WHATSAPP_PHONE_NUMBER_ID: "1480332428497806",
-    };
-    await env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("rohit@variqo.in", "Rohit", "admin", "+917903377519", MON_NOW.toISOString()).run();
-
-    const adminReplies: Array<{ to: string; type: string; caption: string }> = [];
-    const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
-      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "img_pre_1" }), { status: 200 });
-      if (url.endsWith("/messages")) {
-        const b = JSON.parse(String(init?.body ?? "{}")) as { to: string; type: string; image?: { caption?: string } };
-        adminReplies.push({ to: b.to, type: b.type, caption: b.image?.caption ?? "" });
-        return new Response(JSON.stringify({ messages: [{ id: "wamid_pre_1" }] }), { status: 200 });
-      }
-      return new Response("{}", { status: 200 });
-    };
-
-    const sendHook = async (from: string, text: string): Promise<Response> => {
-      const raw = JSON.stringify({
-        entry: [{ changes: [{ value: { contacts: [{ profile: { name: "User" } }], messages: [{ id: `m_${from}`, from, type: "text", text: { body: text } }] } }] }],
-      });
-      const sig = await hmacHex("meta_app_sec_pre", raw);
-      return handleRequest(
-        new Request("https://issues.example/api/v2/whatsapp/webhook", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${sig}` }, body: raw }),
-        preEnv,
-        { now: () => MON_NOW, keyFetcher: mockFetch },
-      );
-    };
-
-    const r1 = await sendHook("917903377519", "preview");
-    expect(r1.status).toBe(200);
-    expect(adminReplies.length).toBe(1);
-    expect(adminReplies[0]?.type).toBe("image");
-    const match = /https?:\/\/[^\s]+\/ceo\/brief\?[^\s]+/.exec(adminReplies[0]?.caption ?? "");
-    expect(match).not.toBeNull();
-    const q = new URL(match?.[0] ?? "");
-    const liveBoardRes = await handleRequest(new Request(`https://issues.example/api/v2/ceo/brief${q.search}`), preEnv, { now: () => MON_NOW });
-    expect(liveBoardRes.status).toBe(200);
-
-    // Non-admin number texting 'preview' does NOT get the admin preview image
-    await sendHook("919999988888", "preview");
-    expect(adminReplies.filter((r) => r.type === "image").length).toBe(1);
-    expect(adminReplies.some((r) => r.to === "919999988888")).toBe(false);
+    expect(monBodies.length).toBeGreaterThanOrEqual(1);
+    expect(monBodies[0]).toContain('"type":"image"');
+    expect(monBodies[0]).toContain("variqo_ceo_card_v4");
+    expect(monBodies[0]).not.toMatch(/https?:\/\//i);
   });
 });

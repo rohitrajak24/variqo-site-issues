@@ -115,7 +115,7 @@ function renderClosedBanner(closed: readonly SiteIssueRow[], openCount: number, 
     ].join("");
   }
   if (closed.length === 0) {
-    const more = openCount > 3 ? `+ ${openCount - 3} more active item(s) waiting on the Live Board below` : "All active items summarized above";
+    const more = openCount > 3 ? `+ ${openCount - 3} more active item(s) — tap 'View Full PDF' below` : "All active items summarized above";
     return [
       `<rect x="36" y="${y}" width="1008" height="72" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="2"/>`,
       `<text x="540" y="${y + 44}" text-anchor="middle" font-family="Poppins" font-size="19" font-weight="700" fill="#C2410C">${escXml(more)}</text>`,
@@ -144,7 +144,7 @@ export function buildSummaryCardSvg(opts: SummaryCardOptions): string {
   const closedSvg = renderClosedBanner(closedRows, openRows.length, closedY);
   const footer = [
     `<rect x="0" y="852" width="1080" height="68" fill="#0F172A"/>`,
-    `<text x="540" y="894" text-anchor="middle" font-family="Poppins" font-size="19" font-weight="700" fill="#FFFFFF">Tap Live Board link below to zoom photos, tap Call Me / Noted, or download PDF</text>`,
+    `<text x="540" y="894" text-anchor="middle" font-family="Poppins" font-size="19" font-weight="700" fill="#FFFFFF">Tap &#39;View Full PDF&#39; below or reply with a site name (e.g. SLB) for details</text>`,
   ].join("");
 
   return [

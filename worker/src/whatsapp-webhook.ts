@@ -1,7 +1,7 @@
 // Meta WhatsApp incoming webhook (GET challenge + HMAC-SHA256 POST) & urgent Leadership escalation.
 import { constantTimeEqual, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { resolveLeadershipContacts } from "./automation";
-import { sendAdminLivePreview } from "./ceo-board";
+import { sendAdminLivePreview, sendScopedPdfOnWhatsapp, sendScopedSiteDetailText, type WhatsappScopeTarget } from "./ceo-whatsapp-interactive";
 import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedPhotoUrl, storeInboundClientMedia } from "./media";
@@ -292,7 +292,7 @@ async function sendButtonConfirmation(
   if (token === "" || phoneId === "") return;
   const version = (env.META_WHATSAPP_API_VERSION ?? "v21.0").trim() || "v21.0";
   const body = opts.isAck
-    ? `Thank you ${opts.senderName}. Noted and recorded on your Variqo dashboard.`
+    ? `Thank you ${opts.senderName}. Noted and recorded. Reply 'PDF' or any site name anytime for an instant update.`
     : `Thank you ${opts.senderName}. Variqo Leadership has been alerted immediately and will reach out to you shortly.`;
   try {
     await fetcher(`https://graph.facebook.com/${version}/${phoneId}/messages`, {
@@ -364,21 +364,66 @@ async function forwardInboundAlerts(opts: {
   return waStatuses.join(", ") || "no_targets";
 }
 
-async function tryHandleAdminPreview(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
-  if (!/^(preview|brief|status)$/i.test(m.messageText.trim())) return false;
+async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
+  const txt = m.messageText.trim();
+  const isCard = /^(preview|brief|status)$/i.test(txt);
+  const isPdf = /^(view full pdf|pdf|full pdf)$/i.test(txt);
+  if (!isCard && !isPdf) return false;
   const admin = ctx.members.find((mem) => mem.role === "admin" && normalizePhone(mem.whatsapp_phone) === m.senderPhone);
   if (admin === undefined) return false;
-  await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
+  if (isPdf) {
+    await sendScopedPdfOnWhatsapp(ctx.env, { scopeKey: "admin_preview", role: "admin", recipientName: admin.name, allowedSites: null }, m.senderPhone, ctx.now, ctx.fetcher);
+  } else {
+    await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
+  }
   return true;
 }
 
+async function tryHandleCeoSelfService(
+  m: ParsedInboundMessage,
+  sender: ReturnType<typeof matchSender>,
+  candidateSites: readonly string[],
+  ctx: InboundWebhookContext,
+): Promise<boolean> {
+  if (sender.role !== "ceo" && sender.role !== "gm") return false;
+  const txt = m.messageText.trim();
+  const scope: WhatsappScopeTarget = {
+    scopeKey: sender.channelKey || "gm_planning",
+    role: sender.role,
+    recipientName: sender.name,
+    allowedSites: sender.role === "ceo" ? sender.allowedSites : null,
+  };
+  const nowUtc = ctx.now.toISOString();
+  const msgId = `CM${nowUtc.replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
+
+  if (/^(view full pdf|pdf|full pdf)$/i.test(txt)) {
+    await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
+    await ctx.env.DB_ISSUES.batch([
+      ctx.env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, sender.sitesCsv, m.messageType, m.messageText, "", "", "", "sent_pdf", "skipped_unconfigured", nowUtc),
+      ctx.env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "ceo_requested_pdf", msgId, JSON.stringify({ sender: sender.name, role: sender.role })),
+    ]);
+    return true;
+  }
+  const siteMatch = candidateSites.find((s) => s.trim().toLowerCase() === txt.toLowerCase());
+  if (siteMatch !== undefined) {
+    await sendScopedSiteDetailText(ctx.env, scope, siteMatch, m.senderPhone, ctx.now, ctx.fetcher);
+    await ctx.env.DB_ISSUES.batch([
+      ctx.env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, siteMatch, m.messageType, m.messageText, "", "", "", "sent_site_detail", "skipped_unconfigured", nowUtc),
+      ctx.env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "ceo_requested_site", msgId, JSON.stringify({ sender: sender.name, site: siteMatch })),
+    ]);
+    return true;
+  }
+  return false;
+}
+
 async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
-  if (await tryHandleAdminPreview(m, ctx)) return;
+  if (await tryHandleAdminCommand(m, ctx)) return;
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const urgentTpl = (env.META_WHATSAPP_URGENT_TEMPLATE_NAME ?? "variqo_client_reply_urgent_v1").trim() || "variqo_client_reply_urgent_v1";
   const sender = matchSender(m.senderPhone, m.profileName, channels, env);
   const candidateSites = sender.role === "ceo" ? sender.allowedSites : sender.role === "gm" ? collectAllKnownSites(channels, members) : [];
+  if (await tryHandleCeoSelfService(m, sender, candidateSites, ctx)) return;
   const matchedSites = await resolveReplySites({ db: env.DB_ISSUES, replyToMsgId: m.replyToMsgId, messageText: m.messageText, senderRole: sender.role, candidateSites });
   const recipients = mergeReplyRecipients(leadership, members, matchedSites);
   const routedSitesCsv = matchedSites.length > 0 ? matchedSites.join(", ") : sender.sitesCsv;

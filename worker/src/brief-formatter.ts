@@ -39,7 +39,6 @@ export function formatExecutiveClientBrief(opts: {
   readonly closedRows?: readonly SiteIssueRow[];
   readonly asOn: string;
   readonly pdfUrl: string;
-  readonly boardUrl?: string;
   readonly gmName: string;
   readonly attachments: readonly BriefAttachmentRef[];
   readonly isWeeklySummary?: boolean;
@@ -66,20 +65,16 @@ export function formatExecutiveClientBrief(opts: {
     lines.push(`🟢 *Closed:* [${latestClosed.site_name}] ${latestClosed.issue}`);
   }
   if (sorted.length > 1) {
-    lines.push(`_${sorted.length - 1} more active item(s) waiting on your Live Board._`);
-  }
-  if ((opts.boardUrl ?? "") !== "") {
-    lines.push(``, `📲 *Live Board (tap photos & reply):* ${opts.boardUrl}`);
-  } else if (opts.pdfUrl !== "") {
-    lines.push(``, `📄 *Executive PDF:* ${opts.pdfUrl}`);
+    lines.push(`_${sorted.length - 1} more active item(s) — tap *View Full PDF* or reply with a site name._`);
+  } else {
+    lines.push(`_Tap *View Full PDF* or reply with a site name anytime._`);
   }
 
-  const linkTarget = opts.boardUrl || opts.pdfUrl || "Open the attached Variqo brief above.";
   const templateParams = [
     sanitizeParam(`${opts.recipientName} (${opts.scopeTitle} · ${opts.asOn})`, 140),
     sanitizeParam(`Active: ${sorted.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | Closed (48h): ${closed.length}`, 220),
     sanitizeParam(buildTopHighlight(sorted, closed), 220),
-    sanitizeParam(linkTarget, 220),
+    sanitizeParam("Tap View Full PDF below or reply with a site name for full details.", 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }
@@ -139,7 +134,6 @@ export function formatLeadershipPreviewText(opts: {
   readonly heldRows: readonly SiteIssueRow[];
   readonly ceoCounts: readonly string[];
   readonly pdfUrl: string;
-  readonly boardUrl?: string;
   readonly portalUrl: string;
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const missing = opts.compliance.sites.filter((s) => !s.updated_today).map((s) => s.site_name);
@@ -152,14 +146,13 @@ export function formatLeadershipPreviewText(opts: {
     `Not updated today: ${missing.join(", ") || "None"}`,
     `Incomplete fields: ${incomplete.join(", ") || "None"}`,
     `Review, edit, or tap *Hold* before 11:11 AM IST: ${opts.portalUrl}/`,
-    ...(opts.boardUrl ? [`Live Board: ${opts.boardUrl}`] : []),
     ...(opts.pdfUrl !== "" ? [`Preview PDF: ${opts.pdfUrl}`] : []),
   ];
   const templateParams = [
     sanitizeParam(`10:00 AM Review Queue (${opts.asOn})`, 140),
     sanitizeParam(`Ready 11:11 AM: ${opts.readyRows.length} | Held: ${opts.heldRows.length} | Updated: ${opts.compliance.updated_today_count}/${opts.compliance.total_sites}`, 220),
     sanitizeParam(`Missing: ${missing.join(", ") || "None"} | CEOs: ${opts.ceoCounts.join(" | ")}`, 220),
-    sanitizeParam(opts.boardUrl || opts.pdfUrl || `${opts.portalUrl}/`, 220),
+    sanitizeParam(opts.pdfUrl || `${opts.portalUrl}/`, 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }
