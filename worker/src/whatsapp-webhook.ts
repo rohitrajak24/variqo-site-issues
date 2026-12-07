@@ -1,6 +1,7 @@
 // Meta WhatsApp incoming webhook (GET challenge + HMAC-SHA256 POST) & urgent Leadership escalation.
 import { constantTimeEqual, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { resolveLeadershipContacts } from "./automation";
+import { sendAdminLivePreview } from "./ceo-board";
 import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedPhotoUrl, storeInboundClientMedia } from "./media";
@@ -363,7 +364,16 @@ async function forwardInboundAlerts(opts: {
   return waStatuses.join(", ") || "no_targets";
 }
 
+async function tryHandleAdminPreview(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
+  if (!/^(preview|brief|status)$/i.test(m.messageText.trim())) return false;
+  const admin = ctx.members.find((mem) => mem.role === "admin" && normalizePhone(mem.whatsapp_phone) === m.senderPhone);
+  if (admin === undefined) return false;
+  await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
+  return true;
+}
+
 async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
+  if (await tryHandleAdminPreview(m, ctx)) return;
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const urgentTpl = (env.META_WHATSAPP_URGENT_TEMPLATE_NAME ?? "variqo_client_reply_urgent_v1").trim() || "variqo_client_reply_urgent_v1";

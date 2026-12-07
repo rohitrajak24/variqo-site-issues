@@ -2,15 +2,18 @@
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { loadSignedAttachmentMap, resolveLeadershipContacts } from "./automation-helpers";
 import { renderCeoBoardHtml } from "./ceo-board-html";
+import { formatExecutiveClientBrief } from "./brief-formatter";
 import { dispatchEmailMessage } from "./email-dispatch";
 import { HttpError, jsonResponse } from "./http";
-import { verifyCeoBoardToken } from "./media";
+import { createSignedCeoBoardUrl, verifyCeoBoardToken } from "./media";
 import { listActiveMemberContacts } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
+import { renderSummaryCardPng } from "./summary-card-png";
 import { deliverWhatsappDirect, sanitizeParam } from "./whatsapp-dispatch";
+import { resolveMetaConfig, uploadMetaMedia } from "./whatsapp-meta";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 
 const CLOSED_LOOKBACK_MS = 48 * 3600 * 1000;
@@ -179,4 +182,46 @@ export async function handleCeoBoardAction(
     env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), scope.scopeKey, "ceo_board_action", msgId, JSON.stringify({ action: body.action, site: body.siteName, note: body.note })),
   ]);
   return jsonResponse(200, { ok: true, message: alert.isAck ? "Noted on Variqo dashboard" : "Variqo Leadership alerted immediately" }, msgId);
+}
+
+export async function sendAdminLivePreview(
+  env: WorkerEnv,
+  adminName: string,
+  adminPhone: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<boolean> {
+  const cfg = resolveMetaConfig(env);
+  if (cfg === null) return false;
+  const list = await listSiteIssues(env.DB_ISSUES, null, true, now);
+  const openRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
+  const closedRows = list.rows.filter((r) => isRecentClosed(r, now));
+  const [boardUrl, png] = await Promise.all([
+    createSignedCeoBoardUrl(env, "leadership_preview", now),
+    renderSummaryCardPng({ recipientName: adminName, scopeLabel: "All Sites Live Preview", asOn: list.as_on, rows: openRows, closedRows }),
+  ]);
+  const msg = formatExecutiveClientBrief({
+    recipientName: adminName,
+    scopeTitle: "All Sites Live Preview",
+    rows: openRows,
+    closedRows,
+    asOn: list.as_on,
+    pdfUrl: "",
+    boardUrl,
+    gmName: (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More",
+    attachments: [],
+  });
+  const up = await uploadMetaMedia(cfg, { bytes: png, mimeType: "image/png", filename: "Variqo_Live_Brief.png", kind: "image" }, fetcher);
+  if (!up.ok) return false;
+  const res = await fetcher(`https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: adminPhone.replace(/^\+/, ""),
+      type: "image",
+      image: { id: up.mediaId, caption: msg.messageText },
+    }),
+  });
+  return res.ok;
 }

@@ -48,6 +48,12 @@ const CLOSED_ROW: SiteIssueRow = {
   aging_days: 3,
 };
 
+async function hmacHex(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
+  return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 describe("Interactive CEO Board, Visual PNG Card & Changes-Only Sending", () => {
   it("renders a crisp 1080x920 PNG Summary Card via @cf-wasm/resvg + Poppins TTF", async () => {
     const png = await renderSummaryCardPng({
@@ -167,5 +173,56 @@ describe("Interactive CEO Board, Visual PNG Card & Changes-Only Sending", () => 
     expect(monHeaders.length).toBeGreaterThanOrEqual(1);
     expect(monHeaders[0]).toContain('"type":"image"');
     expect(monHeaders[0]).toContain("variqo_ceo_card_v3");
+  });
+
+  it("replies with Visual PNG Card + live signed leadership_preview Board URL when admin texts 'preview'", async () => {
+    const preEnv: WorkerEnv = {
+      ...TEST_ENV,
+      SESSION_SECRET: "ceo_board_test_secret",
+      WHATSAPP_TRANSPORT: "meta",
+      EMAIL_TRANSPORT: "queue",
+      META_APP_SECRET: "meta_app_sec_pre",
+      META_WHATSAPP_ACCESS_TOKEN: "meta_tok",
+      META_WHATSAPP_PHONE_NUMBER_ID: "1480332428497806",
+    };
+    await env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("rohit@variqo.in", "Rohit", "admin", "+917903377519", MON_NOW.toISOString()).run();
+
+    const adminReplies: Array<{ to: string; type: string; caption: string }> = [];
+    const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "img_pre_1" }), { status: 200 });
+      if (url.endsWith("/messages")) {
+        const b = JSON.parse(String(init?.body ?? "{}")) as { to: string; type: string; image?: { caption?: string } };
+        adminReplies.push({ to: b.to, type: b.type, caption: b.image?.caption ?? "" });
+        return new Response(JSON.stringify({ messages: [{ id: "wamid_pre_1" }] }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    };
+
+    const sendHook = async (from: string, text: string): Promise<Response> => {
+      const raw = JSON.stringify({
+        entry: [{ changes: [{ value: { contacts: [{ profile: { name: "User" } }], messages: [{ id: `m_${from}`, from, type: "text", text: { body: text } }] } }] }],
+      });
+      const sig = await hmacHex("meta_app_sec_pre", raw);
+      return handleRequest(
+        new Request("https://issues.example/api/v2/whatsapp/webhook", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${sig}` }, body: raw }),
+        preEnv,
+        { now: () => MON_NOW, keyFetcher: mockFetch },
+      );
+    };
+
+    const r1 = await sendHook("917903377519", "preview");
+    expect(r1.status).toBe(200);
+    expect(adminReplies.length).toBe(1);
+    expect(adminReplies[0]?.type).toBe("image");
+    const match = /https?:\/\/[^\s]+\/ceo\/brief\?[^\s]+/.exec(adminReplies[0]?.caption ?? "");
+    expect(match).not.toBeNull();
+    const q = new URL(match?.[0] ?? "");
+    const liveBoardRes = await handleRequest(new Request(`https://issues.example/api/v2/ceo/brief${q.search}`), preEnv, { now: () => MON_NOW });
+    expect(liveBoardRes.status).toBe(200);
+
+    // Non-admin number texting 'preview' does NOT get the admin preview image
+    await sendHook("919999988888", "preview");
+    expect(adminReplies.filter((r) => r.type === "image").length).toBe(1);
+    expect(adminReplies.some((r) => r.to === "919999988888")).toBe(false);
   });
 });

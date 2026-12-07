@@ -360,10 +360,13 @@ export async function runLeadershipDigestJob(
   const pdfFilename = `Variqo_10AM_Leadership_Review_${compliance.as_on}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: "10:00 AM Leadership Review (Queued for 11:11 AM)", asOn: compliance.as_on, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${compliance.as_on}/leadership_preview.pdf`, pdfBytes, "10:00 AM Leadership Review", compliance.as_on);
-  const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
+  const [pdfUrl, boardUrl] = await Promise.all([
+    r2Key !== "" ? createSignedBriefUrl(env, r2Key, now) : Promise.resolve(""),
+    createSignedCeoBoardUrl(env, "leadership_preview", now),
+  ]);
   const ceoCounts = channels.filter((c) => c.active === 1).map((c) => `${c.ceo_name}: ${filterChannelRows(readyRows, c).length}`);
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  const fmt = formatLeadershipPreviewText({ asOn: compliance.as_on, compliance, readyRows, heldRows, ceoCounts, pdfUrl, portalUrl });
+  const fmt = formatLeadershipPreviewText({ asOn: compliance.as_on, compliance, readyRows, heldRows, ceoCounts, pdfUrl, boardUrl, portalUrl });
   const leadership = resolveLeadershipContacts(env, members);
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 

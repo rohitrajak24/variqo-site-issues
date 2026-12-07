@@ -139,6 +139,7 @@ export function formatLeadershipPreviewText(opts: {
   readonly heldRows: readonly SiteIssueRow[];
   readonly ceoCounts: readonly string[];
   readonly pdfUrl: string;
+  readonly boardUrl?: string;
   readonly portalUrl: string;
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const missing = opts.compliance.sites.filter((s) => !s.updated_today).map((s) => s.site_name);
@@ -151,13 +152,14 @@ export function formatLeadershipPreviewText(opts: {
     `Not updated today: ${missing.join(", ") || "None"}`,
     `Incomplete fields: ${incomplete.join(", ") || "None"}`,
     `Review, edit, or tap *Hold* before 11:11 AM IST: ${opts.portalUrl}/`,
+    ...(opts.boardUrl ? [`Live Board: ${opts.boardUrl}`] : []),
     ...(opts.pdfUrl !== "" ? [`Preview PDF: ${opts.pdfUrl}`] : []),
   ];
   const templateParams = [
     sanitizeParam(`10:00 AM Review Queue (${opts.asOn})`, 140),
     sanitizeParam(`Ready 11:11 AM: ${opts.readyRows.length} | Held: ${opts.heldRows.length} | Updated: ${opts.compliance.updated_today_count}/${opts.compliance.total_sites}`, 220),
     sanitizeParam(`Missing: ${missing.join(", ") || "None"} | CEOs: ${opts.ceoCounts.join(" | ")}`, 220),
-    sanitizeParam(opts.pdfUrl || `${opts.portalUrl}/`, 220),
+    sanitizeParam(opts.boardUrl || opts.pdfUrl || `${opts.portalUrl}/`, 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }
