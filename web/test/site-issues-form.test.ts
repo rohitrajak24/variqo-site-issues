@@ -209,8 +209,10 @@ describe("standalone mobile daily site escalation issues UI", () => {
     });
     const raw = new TextDecoder("latin1").decode(bytes);
     expect(raw.startsWith("%PDF-1.4")).toBe(true);
-    expect(raw).toContain("Page 1 of 2");
-    expect(raw).toContain("Page 2 of 2");
+    expect(raw).toContain("/MediaBox [0 0 595.28 841.89]");
+    expect(raw).toContain("Page 1 of ");
+    expect(raw).toContain("Page 2 of ");
+    expect(raw).toContain("HIGH PRIORITY");
     expect(raw).toContain("Rs.1.8L");
     expect(raw).toContain("1 0.373 0.016 rg");
     expect(raw).not.toContain("0.059 0.090 0.165 rg");

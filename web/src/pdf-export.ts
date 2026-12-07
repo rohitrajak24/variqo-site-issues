@@ -1,4 +1,22 @@
-// Pure TypeScript A4 Landscape Variqo-Format Executive PDF 1.4 generator (zero external deps, CSP-safe).
+// Pure TypeScript A4 Portrait Mobile-First Variqo-Format Executive Cards PDF 1.4 generator (zero external deps, CSP-safe).
+import {
+  BOTTOM_LIMIT,
+  CONTENT_W,
+  drawContHeader,
+  drawIssueCard,
+  drawKpiStrip,
+  drawSectionHeader,
+  drawTopBanner,
+  hLine,
+  MARGIN_X,
+  measureCardLayout,
+  PAGE_H,
+  PAGE_W,
+  sanitizePdfText,
+  textAt,
+  VARIQO_DEEP_ORANGE,
+  VARIQO_ORANGE,
+} from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues-schema";
 
 export interface VariqoPdfOptions {
@@ -6,207 +24,39 @@ export interface VariqoPdfOptions {
   readonly scopeLabel: string;
   readonly asOn: string;
   readonly rows: readonly SiteIssueRow[];
+  readonly closedRows?: readonly SiteIssueRow[];
   readonly showCeoCol: boolean;
 }
 
-interface PdfCol {
-  readonly label: string;
-  readonly w: number;
-}
+export { sanitizePdfText };
 
-const PAGE_W = 841.89;
-const PAGE_H = 595.28;
-const MARGIN_X = 28;
-const TABLE_W = 785;
-const BOTTOM_LIMIT = 548;
-const LINE_H = 11.5;
+const CRIT_RANK: Readonly<Record<string, number>> = { High: 0, Medium: 1, Low: 2, "": 3 };
 
-const COLS: readonly PdfCol[] = [
-  { label: "#", w: 24 },
-  { label: "Site", w: 72 },
-  { label: "Issue & Impact", w: 195 },
-  { label: "Priority", w: 56 },
-  { label: "Aging", w: 50 },
-  { label: "Timeline", w: 64 },
-  { label: "Responsibility", w: 86 },
-  { label: "Current Status", w: 148 },
-  { label: "CEO / GM", w: 90 },
-];
-
-const CHAR_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
-  ["₹", "Rs."],
-  ["—", "-"],
-  ["–", "-"],
-  ["•", "-"],
-  ["·", "|"],
-  ["“", '"'],
-  ["”", '"'],
-  ["‘", "'"],
-  ["’", "'"],
-  ["…", "..."],
-  ["→", "->"],
-];
-
-export function sanitizePdfText(raw: string): string {
-  let s = raw;
-  for (const [src, dst] of CHAR_REPLACEMENTS) {
-    s = s.replaceAll(src, dst);
-  }
-  s = s.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/\s{2,}/g, " ").trim();
-  let ascii = "";
-  for (let i = 0; i < s.length; i += 1) {
-    const code = s.charCodeAt(i);
-    if (code >= 32 && code <= 126) {
-      ascii += s[i];
-    }
-  }
-  return ascii.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
-}
-
-function wrapText(raw: string, maxChars: number): string[] {
-  const clean = raw.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/\s{2,}/g, " ").trim();
-  if (clean === "") return ["-"];
-  const words = clean.split(" ");
-  const lines: string[] = [];
-  let cur = "";
-  for (const word of words) {
-    if (word.length > maxChars) {
-      if (cur !== "") {
-        lines.push(cur);
-        cur = "";
-      }
-      for (let i = 0; i < word.length; i += maxChars) {
-        lines.push(word.slice(i, i + maxChars));
-      }
-      continue;
-    }
-    const candidate = cur === "" ? word : `${cur} ${word}`;
-    if (candidate.length <= maxChars) {
-      cur = candidate;
-    } else {
-      lines.push(cur);
-      cur = word;
-    }
-  }
-  if (cur !== "") lines.push(cur);
-  return lines.length > 0 ? lines : ["-"];
-}
-
-function fillRect(ops: string[], x: number, topY: number, w: number, h: number, rgb: string): void {
-  const y = PAGE_H - topY - h;
-  ops.push(`${rgb} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
-}
-
-function hLine(ops: string[], x1: number, x2: number, topY: number, rgb: string, lw = 0.6): void {
-  const y = PAGE_H - topY;
-  ops.push(`${rgb} RG ${lw.toFixed(2)} w ${x1.toFixed(2)} ${y.toFixed(2)} m ${x2.toFixed(2)} ${y.toFixed(2)} l S`);
-}
-
-function textAt(ops: string[], font: "F1" | "F2", size: number, x: number, topBaseline: number, rgb: string, txt: string): void {
-  const y = PAGE_H - topBaseline;
-  ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x.toFixed(2)} ${y.toFixed(2)} Td (${sanitizePdfText(txt)}) Tj ET`);
-}
-
-const VARIQO_ORANGE = "1 0.373 0.016";
-const VARIQO_DEEP_ORANGE = "0.761 0.255 0.047";
-const VARIQO_ZEBRA = "1 0.976 0.961";
-const VARIQO_BORDER = "0.851 0.851 0.851";
-const TABLE_TOP = 28;
-
-function drawTableHeader(ops: string[], topY: number, showCeoCol: boolean): number {
-  fillRect(ops, MARGIN_X, topY, TABLE_W, 22, VARIQO_ORANGE);
-  let x = MARGIN_X;
-  COLS.forEach((col, idx) => {
-    const title = idx === 8 && !showCeoCol ? "Planning GM" : col.label;
-    textAt(ops, "F2", 8, x + 5, topY + 14, "1 1 1", title);
-    x += col.w;
-  });
-  return topY + 22;
-}
-
-function drawPriorityPill(ops: string[], x: number, topY: number, crit: string): void {
-  const isHigh = crit === "High";
-  const isMed = crit === "Medium";
-  const bg = isHigh ? "0.996 0.886 0.886" : isMed ? "0.996 0.953 0.780" : "0.945 0.961 0.976";
-  const fg = isHigh ? "0.600 0.106 0.106" : isMed ? "0.573 0.251 0.055" : "0.278 0.333 0.412";
-  const txt = (crit || "OPEN").toUpperCase();
-  fillRect(ops, x + 4, topY + 5, 48, 13, bg);
-  textAt(ops, "F2", 7.5, x + 9, topY + 14, fg, txt);
-}
-
-function drawCellLines(
-  ops: string[],
-  lines: readonly string[],
-  x: number,
-  topY: number,
-  font: "F1" | "F2",
-  rgb: string,
-): void {
-  lines.forEach((ln, idx) => {
-    textAt(ops, font, 8.2, x + 5, topY + 14 + idx * LINE_H, rgb, ln);
+function sortOpenByUrgency(rows: readonly SiteIssueRow[]): SiteIssueRow[] {
+  return [...rows].sort((a, b) => {
+    const ra = CRIT_RANK[a.criticality] ?? 3;
+    const rb = CRIT_RANK[b.criticality] ?? 3;
+    if (ra !== rb) return ra - rb;
+    return b.aging_days - a.aging_days;
   });
 }
 
-function measureRowLayout(row: SiteIssueRow, showCeoCol: boolean): {
-  readonly rowH: number;
-  readonly siteLines: string[];
-  readonly issueLines: string[];
-  readonly respLines: string[];
-  readonly statusLines: string[];
-  readonly execLines: string[];
-} {
-  const siteLines = wrapText(row.site_name, 14);
-  const issueBase = row.impact !== "" ? `${row.issue} (Impact: ${row.impact})` : row.issue;
-  const attLabel = row.photo_key ? (row.attachment_name ? `[File: ${row.attachment_name}]` : "[Attachment]") : "";
-  const issueText = attLabel ? `${issueBase} ${attLabel}` : issueBase;
-  const issueLines = wrapText(issueText, 40);
-  const respLines = wrapText(row.responsibility || "-", 17);
-  const statusStr = row.resolved === 1 ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending update";
-  const statusLines = wrapText(statusStr, 30);
-  const execText = showCeoCol ? `${row.ceo_name || "-"} / ${row.gm_planning || "-"}` : row.gm_planning || "Mr. Rakesh More";
-  const execLines = wrapText(execText, 18);
-  const maxLines = Math.max(siteLines.length, issueLines.length, respLines.length, statusLines.length, execLines.length, 1);
-  return { rowH: Math.max(24, 12 + maxLines * LINE_H), siteLines, issueLines, respLines, statusLines, execLines };
-}
-
-const COL_X: readonly number[] = COLS.reduce<number[]>((acc, _, idx) => {
-  acc.push(idx === 0 ? MARGIN_X : (acc[idx - 1] ?? MARGIN_X) + (COLS[idx - 1]?.w ?? 0));
-  return acc;
-}, []);
-
-function colX(idx: number): number {
-  return COL_X[idx] ?? MARGIN_X;
-}
-
-function drawTableRow(
-  ops: string[],
-  row: SiteIssueRow,
-  index: number,
-  topY: number,
-  layout: ReturnType<typeof measureRowLayout>,
-  zebra: boolean,
-): void {
-  if (zebra) fillRect(ops, MARGIN_X, topY, TABLE_W, layout.rowH, VARIQO_ZEBRA);
-  const ink = "0 0 0";
-  const muted = "0.28 0.28 0.28";
-  textAt(ops, "F2", 8.2, colX(0) + 5, topY + 14, muted, String(index + 1));
-  drawCellLines(ops, layout.siteLines, colX(1), topY, "F2", VARIQO_DEEP_ORANGE);
-  drawCellLines(ops, layout.issueLines, colX(2), topY, "F1", ink);
-  drawPriorityPill(ops, colX(3), topY, row.criticality);
-  const ageRgb = row.aging_days >= 30 ? "0.725 0.110 0.110" : row.aging_days >= 14 ? "0.706 0.325 0.035" : muted;
-  textAt(ops, row.aging_days >= 14 ? "F2" : "F1", 8.2, colX(4) + 5, topY + 14, ageRgb, `${row.aging_days}d`);
-  textAt(ops, "F1", 8.2, colX(5) + 5, topY + 14, muted, row.opened_on);
-  drawCellLines(ops, layout.respLines, colX(6), topY, "F1", ink);
-  drawCellLines(ops, layout.statusLines, colX(7), topY, "F1", ink);
-  drawCellLines(ops, layout.execLines, colX(8), topY, "F1", muted);
-  hLine(ops, MARGIN_X, MARGIN_X + TABLE_W, topY + layout.rowH, VARIQO_BORDER);
+function mergeClosedRows(primary: readonly SiteIssueRow[], extra?: readonly SiteIssueRow[]): SiteIssueRow[] {
+  const byId = new Map<string, SiteIssueRow>();
+  for (const r of primary) {
+    if (r.resolved === 1) byId.set(r.entry_id, r);
+  }
+  for (const r of extra ?? []) {
+    if (!byId.has(r.entry_id)) byId.set(r.entry_id, { ...r, resolved: 1 });
+  }
+  return [...byId.values()];
 }
 
 function drawPageFooter(ops: string[], pageNum: number, totalPages: number, opts: VariqoPdfOptions): void {
-  hLine(ops, MARGIN_X, MARGIN_X + TABLE_W, 562, VARIQO_ORANGE, 0.8);
-  textAt(ops, "F2", 8, MARGIN_X, 575, VARIQO_ORANGE, "Variqo Consulting LLP");
-  textAt(ops, "F1", 8, MARGIN_X + 94, 575, "0.35 0.35 0.35", `- Daily Site Escalation Brief  |  ${opts.scopeLabel}`);
-  textAt(ops, "F2", 8, MARGIN_X + TABLE_W - 125, 575, VARIQO_DEEP_ORANGE, `Page ${pageNum} of ${totalPages}  |  ${opts.asOn}`);
+  hLine(ops, MARGIN_X, MARGIN_X + CONTENT_W, 804, VARIQO_ORANGE, 0.85);
+  textAt(ops, "F2", 8.5, MARGIN_X, 819, VARIQO_ORANGE, "Variqo Consulting LLP");
+  textAt(ops, "F1", 8.5, MARGIN_X + 104, 819, "0.35 0.35 0.35", `- Daily Site Escalation Brief  |  ${opts.scopeLabel}`);
+  textAt(ops, "F2", 8.5, MARGIN_X + CONTENT_W - 118, 819, VARIQO_DEEP_ORANGE, `Page ${pageNum} of ${totalPages}  |  ${opts.asOn}`);
 }
 
 function assemblePdfBytes(pageStreams: readonly string[]): Uint8Array {
@@ -226,17 +76,17 @@ function assemblePdfBytes(pageStreams: readonly string[]): Uint8Array {
   };
 
   pushStr("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  const pageIds = pageStreams.map((_, idx) => 6 + idx * 2);
   pushObj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  const pageIds = pageStreams.map((_, idx) => 5 + idx * 2 + 1);
   pushObj(2, `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`);
   pushObj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   pushObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
 
-  pageStreams.forEach((streamStr, idx) => {
+  pageStreams.forEach((stream, idx) => {
     const streamId = 5 + idx * 2;
-    const pageId = 6 + idx * 2;
-    const streamLen = enc.encode(streamStr).length;
-    pushObj(streamId, `<< /Length ${streamLen} >>\nstream\n${streamStr}\nendstream`);
+    const pageId = streamId + 1;
+    const streamLen = enc.encode(stream).length;
+    pushObj(streamId, `<< /Length ${streamLen} >>\nstream\n${stream}\nendstream`);
     pushObj(
       pageId,
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${streamId} 0 R >>`,
@@ -260,26 +110,55 @@ function assemblePdfBytes(pageStreams: readonly string[]): Uint8Array {
   return out;
 }
 
-export function buildVariqoIssuesPdfBytes(opts: VariqoPdfOptions): Uint8Array {
-  const pages: string[][] = [];
-  let ops: string[] = [];
-  let y = drawTableHeader(ops, TABLE_TOP, opts.showCeoCol);
-
-  if (opts.rows.length === 0) {
-    textAt(ops, "F1", 10, MARGIN_X + 10, y + 20, "0.392 0.455 0.545", "No open site escalation issues in this view.");
-  } else {
-    opts.rows.forEach((row, idx) => {
-      const layout = measureRowLayout(row, opts.showCeoCol);
-      if (y + layout.rowH > BOTTOM_LIMIT) {
-        pages.push(ops);
-        ops = [];
-        y = drawTableHeader(ops, TABLE_TOP, opts.showCeoCol);
-      }
-      drawTableRow(ops, row, idx, y, layout, idx % 2 === 1);
-      y += layout.rowH;
-    });
+function renderCardSection(
+  pages: string[][],
+  state: { ops: string[]; y: number },
+  rows: readonly SiteIssueRow[],
+  ctx: { readonly title: string; readonly isGreen: boolean; readonly opts: VariqoPdfOptions },
+): void {
+  if (rows.length === 0) return;
+  if (state.y + 84 > BOTTOM_LIMIT) {
+    pages.push(state.ops);
+    state.ops = [];
+    state.y = drawContHeader(state.ops, ctx.opts.scopeLabel, ctx.opts.asOn);
   }
-  pages.push(ops);
+  state.y = drawSectionHeader(state.ops, state.y, ctx.title, ctx.isGreen);
+  rows.forEach((row, idx) => {
+    const layout = measureCardLayout(row, ctx.opts.showCeoCol);
+    if (state.y + layout.cardH > BOTTOM_LIMIT) {
+      pages.push(state.ops);
+      state.ops = [];
+      state.y = drawContHeader(state.ops, ctx.opts.scopeLabel, ctx.opts.asOn);
+    }
+    drawIssueCard(state.ops, row, idx, state.y, layout);
+    state.y += layout.cardH + 10;
+  });
+}
+
+export function buildVariqoIssuesPdfBytes(opts: VariqoPdfOptions): Uint8Array {
+  const openRows = sortOpenByUrgency(opts.rows.filter((r) => r.resolved === 0));
+  const closedRows = mergeClosedRows(opts.rows, opts.closedRows);
+  const highCount = openRows.filter((r) => r.criticality === "High").length;
+  const agedCount = openRows.filter((r) => r.aging_days >= 14).length;
+
+  const pages: string[][] = [];
+  const state: { ops: string[]; y: number } = { ops: [], y: 0 };
+  state.y = drawTopBanner(state.ops, opts.scopeLabel, opts.asOn);
+  state.y = drawKpiStrip(state.ops, state.y, {
+    active: openRows.length,
+    high: highCount,
+    aged: agedCount,
+    closed: closedRows.length,
+  });
+
+  if (openRows.length === 0 && closedRows.length === 0) {
+    textAt(state.ops, "F2", 11.5, MARGIN_X + 8, state.y + 18, "0.082 0.502 0.239", "All clear - 0 active escalations in this scope.");
+  } else {
+    renderCardSection(pages, state, openRows, { title: `ACTIVE ESCALATIONS (${openRows.length})`, isGreen: false, opts });
+    renderCardSection(pages, state, closedRows, { title: `CLOSED / RESOLVED - COMPLETED (${closedRows.length})`, isGreen: true, opts });
+  }
+  pages.push(state.ops);
+
   const totalPages = pages.length;
   const streams = pages.map((pageOps, idx) => {
     drawPageFooter(pageOps, idx + 1, totalPages, opts);

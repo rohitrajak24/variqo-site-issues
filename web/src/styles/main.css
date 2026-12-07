@@ -684,18 +684,44 @@ th {
   font-variant-numeric: tabular-nums;
 }
 
-.badge-high,
+.badge-high {
+  background: #c81e1e;
+  color: #ffffff;
+  border: 1px solid #c81e1e;
+}
+
 .age-urgent {
   background: var(--danger-bg);
   color: var(--danger);
   border: 1px solid var(--danger-border);
 }
 
-.badge-med,
+.badge-med {
+  background: #d97706;
+  color: #ffffff;
+  border: 1px solid #d97706;
+}
+
 .age-warn {
   background: var(--warn-bg);
   color: var(--warn);
   border: 1px solid var(--warn-border);
+}
+
+.badge-closed {
+  background: #15803d;
+  color: #ffffff;
+  border: 1px solid #15803d;
+}
+
+tr.is-resolved,
+tr.is-resolved:hover {
+  background: #f0fdf4 !important;
+  border-left: 4px solid #15803d !important;
+}
+
+tr.is-resolved td {
+  background: transparent;
 }
 
 .badge-low,

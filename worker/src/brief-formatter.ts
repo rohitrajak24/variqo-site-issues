@@ -10,69 +10,81 @@ export interface BriefAttachmentRef {
   readonly signedUrl: string;
 }
 
+const CRIT_RANK: Readonly<Record<string, number>> = { High: 0, Medium: 1, Low: 2, "": 3 };
+
+function sortUrgentFirst(rows: readonly SiteIssueRow[]): SiteIssueRow[] {
+  return [...rows].sort((a, b) => {
+    const ra = CRIT_RANK[a.criticality] ?? 3;
+    const rb = CRIT_RANK[b.criticality] ?? 3;
+    if (ra !== rb) return ra - rb;
+    return b.aging_days - a.aging_days;
+  });
+}
+
+function buildTopHighlight(openRows: readonly SiteIssueRow[], closedRows: readonly SiteIssueRow[]): string {
+  const top = openRows[0];
+  if (top !== undefined) {
+    const crit = top.criticality ? `${top.criticality.toUpperCase()} PRIORITY` : "OPEN";
+    return `[${top.site_name}] ${top.issue} (${crit}, ${top.aging_days}d)`;
+  }
+  const closed = closedRows[0];
+  if (closed !== undefined) return `All clear! Closed recently: [${closed.site_name}] ${closed.issue}`;
+  return "All clear - 0 active escalations today.";
+}
+
 export function formatExecutiveClientBrief(opts: {
   readonly recipientName: string;
   readonly scopeTitle: string;
   readonly rows: readonly SiteIssueRow[];
+  readonly closedRows?: readonly SiteIssueRow[];
   readonly asOn: string;
   readonly pdfUrl: string;
   readonly gmName: string;
   readonly attachments: readonly BriefAttachmentRef[];
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
-  const highCount = opts.rows.filter((r) => r.criticality === "High").length;
-  const medCount = opts.rows.filter((r) => r.criticality === "Medium").length;
-  const aged14 = opts.rows.filter((r) => r.aging_days >= ESCALATION_AGING_DAYS).length;
-  const siteCount = new Set(opts.rows.map((r) => r.site_name)).size;
+  const sorted = sortUrgentFirst(opts.rows);
+  const closed = opts.closedRows ?? [];
+  const highCount = sorted.filter((r) => r.criticality === "High").length;
+  const medCount = sorted.filter((r) => r.criticality === "Medium").length;
+  const aged14 = sorted.filter((r) => r.aging_days >= ESCALATION_AGING_DAYS).length;
+  const siteCount = new Set(sorted.map((r) => r.site_name)).size;
 
   const lines: string[] = [
     `*VARIQO CONSULTING LLP — DAILY SITE ESCALATION BRIEF*`,
     `*Date:* ${opts.asOn} (11:11 AM IST) | *Scope:* ${opts.scopeTitle}`,
     `Dear ${opts.recipientName},`,
     ``,
-    opts.rows.length === 0
-      ? `All assigned sites are clear today — *0 open escalations*.`
-      : `Please find below today's consolidated site escalation summary across *${siteCount} site(s)*:`,
-    `*Summary:* *${opts.rows.length}* Open | *${highCount}* High | *${medCount}* Medium | *${aged14}* Aged 14d+`,
+    sorted.length === 0
+      ? `All assigned sites are clear today — *0 active escalations*.`
+      : `Please find attached today's mobile-friendly Executive PDF across *${siteCount} site(s)*:`,
+    `*Summary:* 🔴 *${highCount}* High | 🟡 *${medCount}* Med | ⏱️ *${aged14}* Aged 14d+ | 🟢 *${closed.length}* Closed (48h)`,
     `*Planning GM:* ${opts.gmName}`,
   ];
 
-  if (opts.rows.length > 0) {
-    lines.push(``, `*Key Active Escalations:*`);
-    opts.rows.slice(0, 8).forEach((r, idx) => {
-      const crit = r.criticality || "Open";
-      const status = r.current_status || "Pending update";
-      const owner = r.responsibility || "Unassigned";
-      const fileTag = r.photo_key !== "" ? ` | Attachment: ${r.attachment_name || "File attached"}` : "";
-      lines.push(
-        `${idx + 1}. *[${r.site_name}]* (${crit} · ${r.aging_days}d since ${r.opened_on}) — ${r.issue}`,
-        `   _Status:_ ${status} | _Resp:_ ${owner}${fileTag}`,
-      );
+  if (sorted.length > 0) {
+    lines.push(``, `*Top Priority Highlights:*`);
+    sorted.slice(0, 3).forEach((r, idx) => {
+      const icon = r.criticality === "High" ? "🔴" : r.criticality === "Medium" ? "🟡" : "⚪";
+      lines.push(`${idx + 1}. ${icon} *[${r.site_name}]* ${r.issue} _(${r.aging_days}d · ${r.responsibility || "Unassigned"})_`);
     });
-    if (opts.rows.length > 8) {
-      lines.push(`_+ ${opts.rows.length - 8} more issue(s) included in the attached Variqo Executive PDF._`);
+    if (sorted.length > 3) {
+      lines.push(`_+ ${sorted.length - 3} more item(s) inside the attached Portrait Variqo PDF._`);
     }
   }
-
+  if (closed.length > 0) {
+    lines.push(``, `🟢 *Closed Recently (48h):* ${closed.slice(0, 2).map((c) => `[${c.site_name}] ${c.issue}`).join(" | ")}`);
+  }
   if (opts.attachments.length > 0) {
-    lines.push(``, `*Site Attachments (${opts.attachments.length}):*`);
-    for (const att of opts.attachments.slice(0, 6)) {
-      lines.push(`• ${att.siteName}: ${att.filename}${att.signedUrl !== "" ? ` (${att.signedUrl})` : ""}`);
-    }
+    lines.push(``, `*Site Attachments (${opts.attachments.length}):* ${opts.attachments.slice(0, 4).map((a) => `${a.siteName}: ${a.filename}`).join(", ")}`);
   }
-  if (opts.pdfUrl !== "") {
-    lines.push(``, `*Variqo Executive PDF:* ${opts.pdfUrl}`);
-  }
-  lines.push(``, `_Reply to this message anytime for urgent attention by Variqo Leadership._`);
+  if (opts.pdfUrl !== "") lines.push(``, `*Variqo Executive PDF:* ${opts.pdfUrl}`);
+  lines.push(``, `_Reply anytime or tap a button below for Variqo Leadership._`);
 
-  const topSummary =
-    opts.rows[0] !== undefined
-      ? `[${opts.rows[0].site_name}] ${opts.rows[0].issue} (${opts.rows[0].criticality || "Open"}, ${opts.rows[0].aging_days}d)`
-      : "All clear — 0 open escalations today.";
   const templateParams = [
-    sanitizeParam(`${opts.scopeTitle} (${opts.asOn} · 11:11 AM IST)`, 140),
-    sanitizeParam(`Open: ${opts.rows.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | GM: ${opts.gmName}`, 220),
-    sanitizeParam(topSummary, 220),
-    sanitizeParam(opts.pdfUrl || "Full formatted Variqo PDF & site attachments attached.", 220),
+    sanitizeParam(`${opts.recipientName} — ${opts.scopeTitle} (${opts.asOn})`, 140),
+    sanitizeParam(`Active: ${sorted.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | Closed (48h): ${closed.length}`, 220),
+    sanitizeParam(buildTopHighlight(sorted, closed), 220),
+    sanitizeParam(opts.pdfUrl || "Open the attached mobile-friendly Variqo PDF for full cards & green closed tickets.", 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }

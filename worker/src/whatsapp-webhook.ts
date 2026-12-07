@@ -9,7 +9,7 @@ import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.sql";
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
-import { deliverWhatsappDirect, sanitizeParam } from "./whatsapp-dispatch";
+import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 
 export interface ClientWhatsappMessageRow {
@@ -88,22 +88,32 @@ function strField(obj: Record<string, unknown> | null, key: string): string {
   return obj !== null && typeof obj[key] === "string" ? obj[key] : "";
 }
 
+function extractButtonTitle(m: Record<string, unknown>): string {
+  const btnObj = typeof m["button"] === "object" ? (m["button"] as Record<string, unknown> | null) : null;
+  const direct = strField(btnObj, "text");
+  if (direct !== "") return direct;
+  const interObj = typeof m["interactive"] === "object" ? (m["interactive"] as Record<string, unknown> | null) : null;
+  const btnReplyObj = interObj !== null && typeof interObj["button_reply"] === "object" ? (interObj["button_reply"] as Record<string, unknown> | null) : null;
+  return strField(btnReplyObj, "title");
+}
+
 function parseSingleMessage(m: Record<string, unknown>, profileName: string): ParsedInboundMessage | null {
   const fromPhone = normalizePhone(strField(m, "from"));
   if (fromPhone === "") return null;
-  const msgType = strField(m, "type") || "text";
+  const rawType = strField(m, "type") || "text";
   const textObj = typeof m["text"] === "object" ? (m["text"] as Record<string, unknown> | null) : null;
-  const btnObj = typeof m["button"] === "object" ? (m["button"] as Record<string, unknown> | null) : null;
   const ctxObj = typeof m["context"] === "object" ? (m["context"] as Record<string, unknown> | null) : null;
-  const media = extractMediaMeta(m, msgType);
-  const bodyTxt = strField(textObj, "body") || strField(btnObj, "text") || media.caption;
+  const media = extractMediaMeta(m, rawType);
+  const buttonTitle = extractButtonTitle(m);
+  const isButton = rawType === "button" || buttonTitle !== "";
+  const bodyTxt = strField(textObj, "body") || buttonTitle || media.caption;
   return {
     waMessageId: strField(m, "id") || `wa_${crypto.randomUUID()}`,
     replyToMsgId: strField(ctxObj, "id"),
     senderPhone: fromPhone,
     profileName,
-    messageType: msgType,
-    messageText: bodyTxt.trim() || `[${msgType} message]`,
+    messageType: isButton ? "button" : rawType,
+    messageText: bodyTxt.trim() || `[${rawType} message]`,
     mediaId: media.mediaId,
     mediaFilename: media.mediaFilename,
     mediaMime: media.mediaMime,
@@ -264,6 +274,95 @@ function buildRoleLabel(senderRole: "ceo" | "gm" | "unknown", routedSitesCsv: st
   return "Client Contact";
 }
 
+function classifyReply(m: ParsedInboundMessage): { readonly isButton: boolean; readonly isAck: boolean } {
+  const isButton = m.messageType === "button";
+  const isAck = isButton && /^noted\b/i.test(m.messageText.trim());
+  return { isButton, isAck };
+}
+
+async function sendButtonConfirmation(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  opts: { readonly phone: string; readonly senderName: string; readonly isAck: boolean },
+): Promise<void> {
+  if (normalizeTransport(env.WHATSAPP_TRANSPORT) !== "meta") return;
+  const token = (env.META_WHATSAPP_ACCESS_TOKEN ?? "").trim();
+  const phoneId = (env.META_WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
+  if (token === "" || phoneId === "") return;
+  const version = (env.META_WHATSAPP_API_VERSION ?? "v21.0").trim() || "v21.0";
+  const body = opts.isAck
+    ? `Thank you ${opts.senderName}. Noted and recorded on your Variqo dashboard.`
+    : `Thank you ${opts.senderName}. Variqo Leadership has been alerted immediately and will reach out to you shortly.`;
+  try {
+    await fetcher(`https://graph.facebook.com/${version}/${phoneId}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", to: opts.phone.replace(/^\+/, ""), type: "text", text: { body } }),
+    });
+  } catch {
+    // Non-fatal: webhook persistence & Leadership escalation already succeeded.
+  }
+}
+
+function buildReplyAlertPayload(opts: {
+  readonly senderName: string;
+  readonly roleLabel: string;
+  readonly senderPhone: string;
+  readonly messageText: string;
+  readonly mediaFilename: string;
+  readonly mediaUrl: string;
+  readonly portalUrl: string;
+  readonly isAck: boolean;
+}): { readonly urgentText: string; readonly tplParams: readonly string[]; readonly emailSubject: string } {
+  const alertTag = opts.isAck ? "[CEO REVIEWED]" : "[URGENT HIGH-PRIORITY]";
+  const actionLine = opts.isAck ? "Logged acknowledgement on dashboard." : "Please review & respond promptly.";
+  const urgentText = [
+    `*${alertTag} CLIENT MESSAGE RECEIVED*`,
+    `*From:* ${opts.senderName} — ${opts.roleLabel} (${opts.senderPhone})`,
+    `*Message:* ${opts.messageText}`,
+    ...(opts.mediaUrl !== "" ? [`*Attachment (${opts.mediaFilename}):* ${opts.mediaUrl}`] : []),
+    `*Action:* ${actionLine} Dashboard: ${opts.portalUrl}/`,
+  ].join("\n");
+  const tplParams = [
+    sanitizeParam(`${alertTag} ${opts.senderName} (${opts.roleLabel})`, 140),
+    sanitizeParam(opts.senderPhone, 40),
+    sanitizeParam(opts.messageText, 240),
+    sanitizeParam(opts.mediaUrl || `${opts.portalUrl}/`, 200),
+  ];
+  const emailSubject = opts.isAck ? `[CEO REVIEWED] ${opts.senderName} (${opts.roleLabel})` : `[URGENT CLIENT MESSAGE] ${opts.senderName} (${opts.roleLabel})`;
+  return { urgentText, tplParams, emailSubject };
+}
+
+async function forwardInboundAlerts(opts: {
+  readonly env: WorkerEnv;
+  readonly fetcher: KeyFetcher;
+  readonly now: Date;
+  readonly waTargets: ReadonlyArray<{ readonly name: string; readonly target: string }>;
+  readonly routedSitesCsv: string;
+  readonly channelKey: string;
+  readonly urgentTpl: string;
+  readonly alert: { readonly urgentText: string; readonly tplParams: readonly string[] };
+  readonly senderPhone: string;
+  readonly senderName: string;
+  readonly senderRole: "ceo" | "gm" | "unknown";
+  readonly replyKind: { readonly isButton: boolean; readonly isAck: boolean };
+}): Promise<string> {
+  const waStatuses: string[] = [];
+  for (const target of opts.waTargets) {
+    const waOut = await deliverWhatsappDirect(
+      opts.env,
+      { refId: `URG_${opts.now.getTime()}`, siteName: opts.routedSitesCsv || "CLIENT-REPLY", channelKey: opts.channelKey || "urgent_reply", recipientName: target.name, recipientRole: "internal", target: target.target, messageText: opts.alert.urgentText, templateParams: opts.alert.tplParams, templateName: opts.urgentTpl, otherCeoSites: [] },
+      opts.fetcher,
+      opts.now,
+    );
+    waStatuses.push(`${target.name}:${waOut.status}`);
+  }
+  if (opts.replyKind.isButton && (opts.senderRole === "ceo" || opts.senderRole === "gm")) {
+    await sendButtonConfirmation(opts.env, opts.fetcher, { phone: opts.senderPhone, senderName: opts.senderName, isAck: opts.replyKind.isAck });
+  }
+  return waStatuses.join(", ") || "no_targets";
+}
+
 async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
@@ -276,39 +375,15 @@ async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: Inbound
   const media = await downloadMetaMedia(env, m, sender.name, now, fetcher);
   const mediaUrl = media.photoKey !== "" ? await createSignedPhotoUrl(env, media.photoKey, now) : "";
   const roleLabel = buildRoleLabel(sender.role, routedSitesCsv, matchedSites);
-  const urgentText = [
-    `*[URGENT HIGH-PRIORITY] CLIENT MESSAGE RECEIVED*`,
-    `*From:* ${sender.name} — ${roleLabel} (${m.senderPhone})`,
-    `*Message:* ${m.messageText}`,
-    ...(mediaUrl !== "" ? [`*Attachment (${media.filename}):* ${mediaUrl}`] : []),
-    `*Action:* Please review & respond promptly. Dashboard: ${portalUrl}/`,
-  ].join("\n");
-  const tplParams = [
-    sanitizeParam(`${sender.name} (${roleLabel})`, 140),
-    sanitizeParam(m.senderPhone, 40),
-    sanitizeParam(m.messageText, 240),
-    sanitizeParam(mediaUrl || `${portalUrl}/`, 200),
-  ];
+  const replyKind = classifyReply(m);
+  const alert = buildReplyAlertPayload({ senderName: sender.name, roleLabel, senderPhone: m.senderPhone, messageText: m.messageText, mediaFilename: media.filename, mediaUrl, portalUrl, isAck: replyKind.isAck });
   const attachments: EmailAttachment[] = media.bytes !== undefined ? [{ filename: media.filename, bytes: media.bytes, contentType: media.mime }] : [];
-  const emailOutcome = await dispatchEmailMessage(
-    env,
-    { to: recipients.emails, subject: `[URGENT CLIENT MESSAGE] ${sender.name} (${roleLabel})`, text: urgentText.replaceAll("*", ""), highPriority: true, attachments },
-    fetcher,
-  );
-  const waStatuses: string[] = [];
-  for (const target of recipients.waTargets) {
-    const waOut = await deliverWhatsappDirect(
-      env,
-      { refId: `URG_${now.getTime()}`, siteName: routedSitesCsv || "CLIENT-REPLY", channelKey: sender.channelKey || "urgent_reply", recipientName: target.name, recipientRole: "internal", target: target.target, messageText: urgentText, templateParams: tplParams, templateName: urgentTpl, otherCeoSites: [] },
-      fetcher,
-      now,
-    );
-    waStatuses.push(`${target.name}:${waOut.status}`);
-  }
+  const emailOutcome = await dispatchEmailMessage(env, { to: recipients.emails, subject: alert.emailSubject, text: alert.urgentText.replaceAll("*", ""), highPriority: !replyKind.isAck, attachments }, fetcher);
+  const waSummary = await forwardInboundAlerts({ env, fetcher, now, waTargets: recipients.waTargets, routedSitesCsv, channelKey: sender.channelKey, urgentTpl, alert, senderPhone: m.senderPhone, senderName: sender.name, senderRole: sender.role, replyKind });
   const msgId = `CM${now.toISOString().replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const nowUtc = now.toISOString();
   await env.DB_ISSUES.batch([
-    env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, routedSitesCsv, m.messageType, m.messageText, media.photoKey, media.filename, media.mime, waStatuses.join(", ") || "no_targets", emailOutcome.status, nowUtc),
+    env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, routedSitesCsv, m.messageType, m.messageText, media.photoKey, media.filename, media.mime, waSummary, emailOutcome.status, nowUtc),
     env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "client_message_received", msgId, JSON.stringify({ sender_name: sender.name, sender_role: sender.role, matched_sites: matchedSites, text: m.messageText })),
   ]);
 }

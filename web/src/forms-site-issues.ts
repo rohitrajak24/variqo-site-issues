@@ -129,6 +129,13 @@ function buildRowActionCells(
   return el("td", { class: "issue-actions", "data-label": "Actions" }, actionCells);
 }
 
+function priorityBadgeFor(row: SiteIssueRow): { readonly label: string; readonly cls: string } {
+  if (row.resolved === 1) return { label: "CLOSED", cls: "badge badge-closed" };
+  if (row.criticality === "High") return { label: "HIGH PRIORITY", cls: "badge badge-high" };
+  if (row.criticality === "Medium") return { label: "MEDIUM PRIORITY", cls: "badge badge-med" };
+  return { label: row.criticality || "Open", cls: CRIT_BADGE_CLASS[row.criticality] ?? "badge badge-open" };
+}
+
 function buildRows(
   rows: readonly SiteIssueRow[],
   opts: {
@@ -141,14 +148,14 @@ function buildRows(
   },
 ): HTMLElement[] {
   return rows.map((row) => {
-    const critLabel = row.criticality === "" ? "Open" : row.criticality;
-    const critClass = CRIT_BADGE_CLASS[row.criticality] ?? "badge badge-open";
-    const statusText = row.resolved === 1 ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending";
+    const isResolved = row.resolved === 1;
+    const badge = priorityBadgeFor(row);
+    const statusText = isResolved ? `[Resolved] ${row.current_status}`.trim() : row.current_status || "Pending";
     const cells = [
       el("td", { "data-label": "Site" }, [el("span", { class: "site-pill" }, [row.site_name])]),
       buildIssueCell(row, opts.isAdmin),
-      el("td", { "data-label": "Priority" }, [el("span", { class: critClass }, [critLabel])]),
-      el("td", { "data-label": "Aging" }, [el("span", { class: ageClassFor(row.aging_days) }, [`${row.aging_days} days`])]),
+      el("td", { "data-label": "Priority" }, [el("span", { class: badge.cls }, [badge.label])]),
+      el("td", { "data-label": "Aging" }, [el("span", { class: isResolved ? "age-pill age-ok" : ageClassFor(row.aging_days) }, [isResolved ? "Closed" : `${row.aging_days} days`])]),
       el("td", { class: "num-cell", "data-label": "Timeline" }, [row.opened_on]),
       el("td", { "data-label": "Responsibility" }, [row.responsibility || "-"]),
       el("td", { "data-label": "Impact" }, [row.impact || "-"]),
@@ -160,7 +167,9 @@ function buildRows(
     if (opts.canEnter) {
       cells.push(buildRowActionCells(row, opts));
     }
-    return el("tr", { "data-entry": row.entry_id, "data-site": row.site_name }, cells);
+    const trAttrs: Record<string, string> = { "data-entry": row.entry_id, "data-site": row.site_name, "data-resolved": String(row.resolved) };
+    if (isResolved) trAttrs["class"] = "is-resolved";
+    return el("tr", trAttrs, cells);
   });
 }
 

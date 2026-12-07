@@ -67,6 +67,13 @@ export interface DailyBriefDispatchRow {
 const CRON_SITE_NUDGE = "0 4 * * *";
 const CRON_LEADERSHIP_DIGEST = "30 4 * * *";
 const CRON_DAILY_CLIENT_BRIEF = "41 5 * * *";
+const CLOSED_LOOKBACK_MS = 48 * 3600 * 1000;
+
+function isRecentlyClosed(row: SiteIssueRow, now: Date): boolean {
+  if (row.resolved !== 1 || row.client_hold !== 0) return false;
+  const ts = Date.parse(row.entered_utc);
+  return Number.isFinite(ts) && now.getTime() - ts <= CLOSED_LOOKBACK_MS;
+}
 
 function deriveRunStatus(dispatches: readonly PendingDispatchRecord[]): "completed" | "partial" | "failed" {
   if (dispatches.length === 0) return "completed";
@@ -131,6 +138,7 @@ async function dispatchCeoScope(
     readonly channel: WhatsappChannel;
     readonly allChannels: readonly WhatsappChannel[];
     readonly readyRows: readonly SiteIssueRow[];
+    readonly closedRows: readonly SiteIssueRow[];
     readonly signedUrls: ReadonlyMap<string, string>;
     readonly asOn: string;
     readonly gmName: string;
@@ -138,16 +146,17 @@ async function dispatchCeoScope(
     readonly fetcher: KeyFetcher;
   },
 ): Promise<PendingDispatchRecord[]> {
-  const { channel, allChannels, readyRows, signedUrls, asOn, gmName, now, fetcher } = ctx;
+  const { channel, allChannels, readyRows, closedRows, signedUrls, asOn, gmName, now, fetcher } = ctx;
   const scopedRows = filterChannelRows(readyRows, channel);
+  const scopedClosed = filterChannelRows(closedRows, channel);
   const scopeLabel = `${channel.ceo_name} (${channel.allowed_sites.join(", ") || "No sites"})`;
   const pdfFilename = `Variqo_Escalation_Brief_${channel.channel_key}_${asOn}.pdf`;
-  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: scopedRows, showCeoCol: false, attachmentUrls: signedUrls });
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: scopedRows, closedRows: scopedClosed, showCeoCol: false, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/${channel.channel_key}.pdf`, pdfBytes, scopeLabel, asOn);
   const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
   const highCount = scopedRows.filter((r) => r.criticality === "High").length;
   const { refs, loaded } = await loadScopeAttachments(env, scopedRows, signedUrls);
-  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: scopeLabel, rows: scopedRows, asOn, pdfUrl, gmName, attachments: refs });
+  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: scopeLabel, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl, gmName, attachments: refs });
   const otherSites = otherChannelSites(allChannels, channel.channel_key);
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 
@@ -195,6 +204,7 @@ async function dispatchGmScope(
   ctx: {
     readonly channels: readonly WhatsappChannel[];
     readonly readyRows: readonly SiteIssueRow[];
+    readonly closedRows: readonly SiteIssueRow[];
     readonly signedUrls: ReadonlyMap<string, string>;
     readonly asOn: string;
     readonly gmName: string;
@@ -202,15 +212,15 @@ async function dispatchGmScope(
     readonly fetcher: KeyFetcher;
   },
 ): Promise<PendingDispatchRecord[]> {
-  const { channels, readyRows, signedUrls, asOn, gmName, now, fetcher } = ctx;
+  const { channels, readyRows, closedRows, signedUrls, asOn, gmName, now, fetcher } = ctx;
   const scopeLabel = `All Sites - ${gmName}`;
   const pdfFilename = `Variqo_All_Sites_Brief_${asOn}.pdf`;
-  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: readyRows, showCeoCol: true, attachmentUrls: signedUrls });
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/gm_planning.pdf`, pdfBytes, scopeLabel, asOn);
   const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
   const highCount = readyRows.filter((r) => r.criticality === "High").length;
   const { refs, loaded } = await loadScopeAttachments(env, readyRows, signedUrls);
-  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites Roll-Up", rows: readyRows, asOn, pdfUrl, gmName, attachments: refs });
+  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites Roll-Up", rows: readyRows, closedRows, asOn, pdfUrl, gmName, attachments: refs });
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
 
   const records: PendingDispatchRecord[] = [];
@@ -289,15 +299,16 @@ export async function runLeadershipDigestJob(
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
   const [compliance, issuesRes, channels, members] = await Promise.all([
     computeSiteCompliance(env.DB_ISSUES, now),
-    listSiteIssues(env.DB_ISSUES, null, false, now),
+    listSiteIssues(env.DB_ISSUES, null, true, now),
     fetchAllChannels(env.DB_ISSUES),
     listActiveMemberContacts(env.DB_ISSUES),
   ]);
-  const readyRows = issuesRes.rows.filter((r) => r.client_hold === 0);
-  const heldRows = issuesRes.rows.filter((r) => r.client_hold === 1);
-  const signedUrls = await loadSignedAttachmentMap(env, readyRows, now);
+  const readyRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
+  const heldRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 1);
+  const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
+  const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
   const pdfFilename = `Variqo_10AM_Leadership_Review_${compliance.as_on}.pdf`;
-  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: "10:00 AM Leadership Review (Queued for 11:11 AM)", asOn: compliance.as_on, rows: readyRows, showCeoCol: true, attachmentUrls: signedUrls });
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: "10:00 AM Leadership Review (Queued for 11:11 AM)", asOn: compliance.as_on, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${compliance.as_on}/leadership_preview.pdf`, pdfBytes, "10:00 AM Leadership Review", compliance.as_on);
   const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
   const ceoCounts = channels.filter((c) => c.active === 1).map((c) => `${c.ceo_name}: ${filterChannelRows(readyRows, c).length}`);
@@ -326,25 +337,26 @@ export async function runDailyClientBriefJob(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
-  const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, false, now), fetchAllChannels(env.DB_ISSUES)]);
-  const readyRows = issuesRes.rows.filter((r) => r.client_hold === 0);
-  const heldCount = issuesRes.rows.length - readyRows.length;
-  const signedUrls = await loadSignedAttachmentMap(env, readyRows, now);
+  const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), fetchAllChannels(env.DB_ISSUES)]);
+  const readyRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
+  const heldCount = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 1).length;
+  const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
+  const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
   const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
   const dispatches: PendingDispatchRecord[] = [];
 
   for (const ch of channels) {
     if (ch.active !== 1) continue;
-    dispatches.push(...(await dispatchCeoScope(env, { channel: ch, allChannels: channels, readyRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher })));
+    dispatches.push(...(await dispatchCeoScope(env, { channel: ch, allChannels: channels, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher })));
   }
-  dispatches.push(...(await dispatchGmScope(env, { channels, readyRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher })));
+  dispatches.push(...(await dispatchGmScope(env, { channels, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher })));
 
   const run = await persistRunAndDispatches(env.DB_ISSUES, {
     runId: newAutoId("AR", now),
     runType: "daily_client_brief",
     asOn: issuesRes.as_on,
     triggerSource,
-    summary: { ceo_channels: channels.filter((c) => c.active === 1).length, ready_issues: readyRows.length, held_skipped: heldCount, dispatch_count: dispatches.length },
+    summary: { ceo_channels: channels.filter((c) => c.active === 1).length, ready_issues: readyRows.length, closed_48h: closedRows.length, held_skipped: heldCount, dispatch_count: dispatches.length },
     dispatches,
     nowUtc: now.toISOString(),
   });
