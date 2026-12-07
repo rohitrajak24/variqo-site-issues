@@ -68,20 +68,21 @@ export async function sendScopedPdfOnWhatsapp(
   const closedRows = filterByScope(list.rows.filter((r) => isRecentClosed(r, now)), scope.allowedSites);
   const scopeLabel = scope.allowedSites === null ? "All Sites" : scope.allowedSites.join(", ");
   const pdfBytes = buildVariqoIssuesPdfBytes({
-    scopeLabel: `${scope.recipientName} (${scopeLabel})`,
+    scopeLabel,
     asOn: list.as_on,
     rows: openRows,
     closedRows,
-    showCeoCol: scope.role !== "ceo",
+    showCeoCol: false,
   });
-  const pdfUp = await uploadMetaMedia(cfg, { bytes: pdfBytes, mimeType: "application/pdf", filename: `Variqo_Brief_${list.as_on}.pdf`, kind: "document" }, fetcher);
+  const sheetFile = `Site_Issue_Sheet_${list.as_on}.pdf`;
+  const pdfUp = await uploadMetaMedia(cfg, { bytes: pdfBytes, mimeType: "application/pdf", filename: sheetFile, kind: "document" }, fetcher);
   if (!pdfUp.ok) return false;
   const ok = await postMetaDirect(env, fetcher, targetPhone, {
     type: "document",
     document: {
       id: pdfUp.mediaId,
-      filename: `Variqo_Brief_${list.as_on}.pdf`,
-      caption: `*${scope.recipientName} — Full Executive PDF (${list.as_on})*\nActive: ${openRows.length} | Closed (48h): ${closedRows.length}`,
+      filename: sheetFile,
+      caption: `*Site Issue Sheet — ${scopeLabel} (${list.as_on})*\nActive: ${openRows.length} | Closed (48h): ${closedRows.length}`,
     },
   });
   if (!ok) return false;

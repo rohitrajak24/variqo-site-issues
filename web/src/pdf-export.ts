@@ -56,7 +56,7 @@ function mergeClosedRows(primary: readonly SiteIssueRow[], extra?: readonly Site
 function drawPageFooter(ops: string[], pageNum: number, totalPages: number, opts: VariqoPdfOptions): void {
   hLine(ops, MARGIN_X, MARGIN_X + CONTENT_W, 804, VARIQO_ORANGE, 0.85);
   textAt(ops, "F2", 8.5, MARGIN_X, 819, VARIQO_ORANGE, "Variqo Consulting LLP");
-  textAt(ops, "F1", 8.5, MARGIN_X + 104, 819, "0.35 0.35 0.35", `- Daily Site Escalation Brief  |  ${opts.scopeLabel}`);
+  textAt(ops, "F1", 8.5, MARGIN_X + 104, 819, "0.35 0.35 0.35", `- Site Issue Sheet  |  ${opts.scopeLabel}`);
   textAt(ops, "F2", 8.5, MARGIN_X + CONTENT_W - 118, 819, VARIQO_DEEP_ORANGE, `Page ${pageNum} of ${totalPages}  |  ${opts.asOn}`);
 }
 

@@ -53,13 +53,13 @@ function sortUrgent(rows: readonly SiteIssueRow[]): SiteIssueRow[] {
 }
 
 function renderHeader(opts: SummaryCardOptions): string {
-  const tag = opts.isWeeklySummary ? "WEEKLY SUMMARY" : "DAILY BRIEF";
+  const tag = opts.isWeeklySummary ? "WEEKLY SITE ISSUE SHEET" : "SITE ISSUE SHEET";
   return [
     `<rect x="0" y="0" width="1080" height="114" fill="#FF5F04"/>`,
     `<rect x="28" y="18" width="198" height="78" rx="12" fill="#FFFFFF"/>`,
     `<image x="38" y="24" width="178" height="66" preserveAspectRatio="xMidYMid meet" href="data:image/jpeg;base64,${VARIQO_LOGO_JPG_B64}"/>`,
     `<text x="246" y="46" font-family="Poppins" font-size="23" font-weight="700" fill="#FFFFFF">VARIQO CONSULTING LLP  |  ${tag}</text>`,
-    `<text x="246" y="84" font-family="Poppins" font-size="19" font-weight="400" fill="#FFF7ED">${escXml(`For ${opts.recipientName}  •  ${opts.scopeLabel}`.slice(0, 46))}</text>`,
+    `<text x="246" y="84" font-family="Poppins" font-size="19" font-weight="400" fill="#FFF7ED">${escXml(`Sites: ${opts.scopeLabel}`.slice(0, 50))}</text>`,
     `<rect x="876" y="34" width="168" height="44" rx="10" fill="#C2410C"/>`,
     `<text x="960" y="63" text-anchor="middle" font-family="Poppins" font-size="20" font-weight="700" fill="#FFFFFF">${escXml(opts.asOn)}</text>`,
   ].join("");

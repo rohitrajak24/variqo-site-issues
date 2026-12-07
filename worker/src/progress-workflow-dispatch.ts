@@ -45,9 +45,9 @@ export async function listProgressReportsByStatus(
   return res.results.map((r) => toOutReport(r, env));
 }
 
-function summarizeReportLine(r: ProgressReportOut): string {
+function summarizeReportLine(r: ProgressReportOut, includeApprover: boolean): string {
   const pct = calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr);
-  const byTag = r.reviewed_by ? ` _(Approved by ${r.reviewed_by})_` : "";
+  const byTag = includeApprover && r.reviewed_by ? ` _(Approved by ${r.reviewed_by})_` : "";
   return `• *${r.site_name}* (${r.report_date}): *${pct}%* · ₹${formatCompactNum(r.achieved_till_date_cr)}/${formatCompactNum(r.plan_month_cr)} Cr · Today +₹${formatCompactNum(r.achieved_day_cr)} Cr${byTag}`;
 }
 
@@ -189,7 +189,7 @@ function buildReviewPromptPayload(
   const messageText = [
     `*VARIQO 10:00 AM — DAILY PROGRESS APPROVAL* (${asOn})`,
     `*${pending.length} site(s)* awaiting Partner/ED approval for 11:11 AM CEO send:`,
-    ...pending.slice(0, 10).map(summarizeReportLine),
+    ...pending.slice(0, 10).map((r) => summarizeReportLine(r, true)),
     "",
     "Reply in WhatsApp:",
     "• *Approve All* (or *Approve <Site>*)",
@@ -217,7 +217,7 @@ export async function sendBatchedProgressReviewToPartnerEd(
   if (reviewers.length === 0) return [];
 
   const pdfBytes = buildProgressPdfBytes(pending, asOn);
-  const pdfFilename = `Variqo_Progress_Review_${asOn}.pdf`;
+  const pdfFilename = `Progress_Sheet_Review_${asOn}.pdf`;
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const prompt = buildReviewPromptPayload(pending, asOn, portalUrl);
@@ -299,27 +299,26 @@ function otherCeoSitesFor(channels: readonly WhatsappChannel[], currentKey: stri
 }
 
 function buildProgressBriefPayload(
-  recipientName: string,
   scopeTitle: string,
   reports: readonly ProgressReportOut[],
   asOn: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const lines = [
-    `*${recipientName} — Daily Site Progress (${asOn})*`,
-    ...reports.map(summarizeReportLine),
+    `*Progress Sheet — ${scopeTitle} (${asOn})*`,
+    ...reports.map((r) => summarizeReportLine(r, false)),
     "",
-    "_Combined Daily Progress PDF attached above._",
+    "_Progress Sheet PDF attached above._",
   ];
   const siteSummary = reports
-    .map((r) => `${r.site_name} ${calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr)}% (${r.reviewed_by ? `Approved by ${r.reviewed_by}` : "Approved"})`)
+    .map((r) => `${r.site_name} ${calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr)}%`)
     .join(" | ");
   return {
     messageText: lines.join("\n"),
     templateParams: [
-      sanitizeParam(`${recipientName} (${scopeTitle} · ${asOn})`, 140),
-      sanitizeParam(`${reports.length} approved site progress report(s)`, 220),
+      sanitizeParam(`Progress Sheet (${scopeTitle} · ${asOn})`, 140),
+      sanitizeParam(`${reports.length} site(s) updated`, 220),
       sanitizeParam(siteSummary, 220),
-      sanitizeParam("Combined Daily Site Progress PDF attached above.", 220),
+      sanitizeParam("Progress Sheet PDF attached above.", 220),
     ],
   };
 }
@@ -340,8 +339,9 @@ async function dispatchCeoApprovedBatch(opts: {
   const siteSet = new Set(ch.allowed_sites.map((s) => s.trim().toLowerCase()));
   const scoped = unsent.filter((r) => siteSet.has(r.site_name.trim().toLowerCase()));
   if (scoped.length === 0) return null;
+  const sitesLabel = ch.allowed_sites.join(", ") || scoped.map((r) => r.site_name).join(", ");
   const pdfBytes = buildProgressPdfBytes(scoped, asOn);
-  const payload = buildProgressBriefPayload(ch.ceo_name, ch.allowed_sites.join(", "), scoped, asOn);
+  const payload = buildProgressBriefPayload(sitesLabel, scoped, asOn);
   const id = newAutoId("BDP", now);
   const res = await deliverWhatsappDirect(
     env,
@@ -355,7 +355,7 @@ async function dispatchCeoApprovedBatch(opts: {
       messageText: payload.messageText,
       templateParams: payload.templateParams,
       templateName: briefTpl,
-      mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Variqo_Progress_${ch.channel_key}_${asOn}.pdf`, kind: "document" },
+      mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Progress_Sheet_${asOn}.pdf`, kind: "document" },
       otherCeoSites: otherCeoSitesFor(allChannels, ch.channel_key),
       extraLeakText: scoped.map((r) => `${r.site_name} ${r.remarks}`).join(" "),
     },
@@ -392,8 +392,7 @@ async function dispatchGmApprovedBatch(
   const gmTargets = collectGmTargets(env, channels);
   if (gmTargets.length === 0) return [];
   const gmPdf = buildProgressPdfBytes(unsent, asOn);
-  const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
-  const gmPayload = buildProgressBriefPayload(gmName, "All Sites Progress", unsent, asOn);
+  const gmPayload = buildProgressBriefPayload("All Sites", unsent, asOn);
   const records: PendingDispatchRecord[] = [];
   for (const gm of gmTargets) {
     const id = newAutoId("BDP", now);
@@ -409,7 +408,7 @@ async function dispatchGmApprovedBatch(
         messageText: gmPayload.messageText,
         templateParams: gmPayload.templateParams,
         templateName: briefTpl,
-        mediaAttachment: { bytes: gmPdf, mimeType: "application/pdf", filename: `Variqo_Progress_AllSites_${asOn}.pdf`, kind: "document" },
+        mediaAttachment: { bytes: gmPdf, mimeType: "application/pdf", filename: `Progress_Sheet_${asOn}.pdf`, kind: "document" },
         otherCeoSites: [],
       },
       fetcher,

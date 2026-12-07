@@ -374,16 +374,16 @@ function resolvePdfExport(
     const siteSet = new Set(ceoScope.sites.map((s) => s.toLowerCase()));
     const scopedRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1 && siteSet.has(r.site_name.trim().toLowerCase()));
     return {
-      filename: `Variqo_Escalation_Brief_${ceoScope.slug}_${list.as_on}.pdf`,
-      bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - DAILY SITE ESCALATION BRIEF", scopeLabel: `${ceoScope.label} (${ceoScope.sites.join(", ")})`, asOn: list.as_on, rows: scopedRows, showCeoCol: false }),
+      filename: `Site_Issue_Sheet_${list.as_on}.pdf`,
+      bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - SITE ISSUE SHEET", scopeLabel: ceoScope.sites.join(", "), asOn: list.as_on, rows: scopedRows, showCeoCol: false }),
     };
   }
   const isAllGm = scope === "gm_all";
   const rows = isAllGm ? list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1) : visibleRows;
-  const scopeLabel = isAllGm ? "All Sites - Planning GM Roll-Up" : siteFilterValue ? `Site: ${siteFilterValue}` : "Filtered View";
+  const scopeLabel = isAllGm ? "All Sites" : siteFilterValue || "All Sites";
   return {
-    filename: `Variqo_Escalation_Brief_${list.as_on}.pdf`,
-    bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - DAILY SITE ESCALATION BRIEF", scopeLabel, asOn: list.as_on, rows, showCeoCol: true }),
+    filename: `Site_Issue_Sheet_${list.as_on}.pdf`,
+    bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - SITE ISSUE SHEET", scopeLabel, asOn: list.as_on, rows, showCeoCol: true }),
   };
 }
 

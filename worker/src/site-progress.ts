@@ -308,12 +308,12 @@ export async function serveProgressPdf(reportId: string, env: WorkerEnv, member:
     reports = [toOutReport(raw, env)];
     asOn = raw.report_date;
     const slug = raw.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
-    filename = `Variqo_Progress_${slug}_${raw.report_date}.pdf`;
+    filename = `Progress_Sheet_${slug}_${raw.report_date}.pdf`;
   } else {
     const list = await listSiteProgressForMember(env.DB_ISSUES, member, env, now);
     reports = [...list.rows];
     asOn = list.as_on;
-    filename = `Variqo_Daily_Progress_${asOn}.pdf`;
+    filename = `Progress_Sheet_${asOn}.pdf`;
   }
   const pdf = buildProgressPdfBytes(reports, asOn);
   const copy = new Uint8Array(pdf.byteLength);

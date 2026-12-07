@@ -41,14 +41,14 @@ function drawProgressBanner(ops: string[], report: ProgressReportData, cont = fa
   fillRect(ops, MARGIN_X, 24, CONTENT_W, h, VARIQO_ORANGE);
   const dateTxt = fmtDateLabel(report.report_date);
   if (cont) {
-    textAt(ops, "F2", 10.5, MARGIN_X + 12, 42, "1 1 1", `${report.site_name.toUpperCase()} - DAILY PROGRESS (Cont.)`);
+    textAt(ops, "F2", 10.5, MARGIN_X + 12, 42, "1 1 1", `${report.site_name.toUpperCase()} - PROGRESS SHEET (Cont.)`);
     textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 84, 42, "1 1 1", dateTxt);
     return 64;
   }
   drawLogoBadge(ops, MARGIN_X + 10, 31, 104, 44);
-  const title = `${report.site_name.toUpperCase()} - DAILY SITE PROGRESS`.slice(0, 38);
+  const title = `${report.site_name.toUpperCase()} - PROGRESS SHEET`.slice(0, 38);
   textAt(ops, "F2", 13.5, MARGIN_X + 126, 48, "1 1 1", title);
-  textAt(ops, "F1", 9.5, MARGIN_X + 126, 66, "1 0.94 0.88", "Variqo Consulting LLP  |  Daily Site Progress");
+  textAt(ops, "F1", 9.5, MARGIN_X + 126, 66, "1 0.94 0.88", "Variqo Consulting LLP  |  Progress Sheet");
   fillRect(ops, MARGIN_X + CONTENT_W - 102, 34, 88, 24, VARIQO_DEEP_ORANGE);
   textAt(ops, "F2", 10, MARGIN_X + CONTENT_W - 92, 49, "1 1 1", dateTxt);
   return 92;
@@ -155,7 +155,7 @@ function assembleSimplePdf(streams: readonly string[], asOn: string): Uint8Array
     const ops = [raw];
     hLine(ops, MARGIN_X, MARGIN_X + CONTENT_W, 804, VARIQO_ORANGE, 0.85);
     textAt(ops, "F2", 8.5, MARGIN_X, 819, VARIQO_ORANGE, "Variqo Consulting LLP");
-    textAt(ops, "F1", 8.5, MARGIN_X + 104, 819, "0.35 0.35 0.35", "- Daily Site Progress (Auto-Calculated %)");
+    textAt(ops, "F1", 8.5, MARGIN_X + 104, 819, "0.35 0.35 0.35", "- Progress Sheet (Auto-Calculated %)");
     textAt(ops, "F2", 8.5, MARGIN_X + CONTENT_W - 118, 819, VARIQO_DEEP_ORANGE, `Page ${idx + 1} of ${streams.length}  |  ${asOn}`);
     return { stream: ops.join("\n"), streamId: nextId++, pageId: nextId++ };
   });
@@ -196,7 +196,7 @@ export function buildProgressPdfBytes(reports: readonly ProgressReportData[], as
     const ops: string[] = [];
     fillRect(ops, MARGIN_X, 24, CONTENT_W, 58, VARIQO_ORANGE);
     drawLogoBadge(ops, MARGIN_X + 10, 31, 104, 44);
-    textAt(ops, "F2", 14, MARGIN_X + 126, 48, "1 1 1", "DAILY SITE PROGRESS");
+    textAt(ops, "F2", 14, MARGIN_X + 126, 48, "1 1 1", "PROGRESS SHEET");
     textAt(ops, "F1", 9.8, MARGIN_X + 126, 66, "1 0.94 0.88", "Variqo Consulting LLP");
     textAt(ops, "F1", 11, MARGIN_X + 14, 114, "0.278 0.337 0.412", "No daily site progress reports logged yet.");
     streams.push(ops.join("\n"));

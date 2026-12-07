@@ -136,7 +136,7 @@ export function drawTopBanner(ops: string[], scopeLabel: string, asOn: string): 
   fillRect(ops, MARGIN_X, 24, CONTENT_W, 58, VARIQO_ORANGE);
   drawLogoBadge(ops, MARGIN_X + 10, 31, 104, 44);
   textAt(ops, "F2", 15, MARGIN_X + 126, 48, "1 1 1", "VARIQO CONSULTING LLP");
-  textAt(ops, "F1", 9.8, MARGIN_X + 126, 66, "1 0.94 0.88", `Daily Site Escalation Brief  |  ${scopeLabel}`.slice(0, 56));
+  textAt(ops, "F1", 9.8, MARGIN_X + 126, 66, "1 0.94 0.88", `Site Issue Sheet  |  ${scopeLabel}`.slice(0, 62));
   fillRect(ops, MARGIN_X + CONTENT_W - 96, 36, 84, 24, VARIQO_DEEP_ORANGE);
   textAt(ops, "F2", 9.8, MARGIN_X + CONTENT_W - 86, 51, "1 1 1", asOn);
   return 92;
@@ -144,7 +144,7 @@ export function drawTopBanner(ops: string[], scopeLabel: string, asOn: string): 
 
 export function drawContHeader(ops: string[], scopeLabel: string, asOn: string): number {
   fillRect(ops, MARGIN_X, 24, CONTENT_W, 28, VARIQO_ORANGE);
-  textAt(ops, "F2", 10.5, MARGIN_X + 12, 42, "1 1 1", `VARIQO SITE BRIEF (Cont.)  |  ${scopeLabel}`);
+  textAt(ops, "F2", 10.5, MARGIN_X + 12, 42, "1 1 1", `SITE ISSUE SHEET (Cont.)  |  ${scopeLabel}`);
   textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 76, 42, "1 1 1", asOn);
   return 62;
 }

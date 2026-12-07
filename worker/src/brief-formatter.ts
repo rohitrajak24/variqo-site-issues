@@ -48,10 +48,10 @@ export function formatExecutiveClientBrief(opts: {
   const highCount = sorted.filter((r) => r.criticality === "High").length;
   const medCount = sorted.filter((r) => r.criticality === "Medium").length;
   const aged14 = sorted.filter((r) => r.aging_days >= ESCALATION_AGING_DAYS).length;
-  const headingTag = opts.isWeeklySummary ? "Weekly Site Roll-Up" : "Site Update";
+  const headingTag = opts.isWeeklySummary ? "Weekly Site Issue Sheet" : "Site Issue Sheet";
 
   const lines: string[] = [
-    `*${opts.recipientName} — ${headingTag} (${opts.asOn})*`,
+    `*${headingTag} — ${opts.scopeTitle} (${opts.asOn})*`,
     sorted.length === 0
       ? `✅ *All clear today* — 0 active escalations` + (closed.length > 0 ? ` | 🟢 *${closed.length} Closed*` : ``)
       : `🔴 *${highCount} High*  |  🟡 *${medCount} Med*  |  ⏱️ *${aged14} Aged 14d+*  |  🟢 *${closed.length} Closed*`,
@@ -65,16 +65,16 @@ export function formatExecutiveClientBrief(opts: {
     lines.push(`🟢 *Closed:* [${latestClosed.site_name}] ${latestClosed.issue}`);
   }
   if (sorted.length > 1) {
-    lines.push(`_${sorted.length - 1} more active item(s) in the PDF above. Reply anytime if you have any doubt._`);
+    lines.push(`_${sorted.length - 1} more active item(s) in the Site Issue Sheet above. Reply anytime if you have any doubt._`);
   } else {
-    lines.push(`_Full easy-read PDF attached above. Reply anytime if you have any doubt._`);
+    lines.push(`_Site Issue Sheet PDF attached above. Reply anytime if you have any doubt._`);
   }
 
   const templateParams = [
-    sanitizeParam(`${opts.recipientName} (${opts.scopeTitle} · ${opts.asOn})`, 140),
+    sanitizeParam(`${headingTag} (${opts.scopeTitle} · ${opts.asOn})`, 140),
     sanitizeParam(`Active: ${sorted.length} | High: ${highCount} | Med: ${medCount} | 14d+: ${aged14} | Closed (48h): ${closed.length}`, 220),
     sanitizeParam(buildTopHighlight(sorted, closed), 220),
-    sanitizeParam("Full Portrait PDF attached above. Tap Call Partner / ED or Select Site below anytime.", 220),
+    sanitizeParam("Site Issue Sheet PDF attached above. Tap Call Partner / ED or Select Site below anytime.", 220),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }

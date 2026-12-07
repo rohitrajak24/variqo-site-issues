@@ -125,7 +125,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(pdfSingleRes.headers.get("content-type")).toBe("application/pdf");
     const pdfRaw = new TextDecoder("latin1").decode(await pdfSingleRes.arrayBuffer());
     expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
-    expect(pdfRaw).toContain("SAB - DAILY SITE PROGRESS");
+    expect(pdfRaw).toContain("SAB - PROGRESS SHEET");
     expect(pdfRaw).toContain("31%");
     expect(pdfRaw).not.toContain("Jai Suraksha");
     expect(pdfRaw.trimEnd().endsWith("%%EOF")).toBe(true);
@@ -285,8 +285,15 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const before1111 = sentPayloads.length;
     await handleScheduledCron("41 5 * * *", metaEnv, NOW, waFetcher);
     const msgs1111 = sentPayloads.slice(before1111);
-    expect(msgs1111.some((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB 35% (Approved by Partner)"))).toBe(true);
-    expect(msgs1111.some((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB 35% (Approved by Partner)"))).toBe(true);
+    const ceoProgMsg = msgs1111.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
+    const gmProgMsg = msgs1111.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
+    expect(ceoProgMsg?.rawBody).toContain("SAB 35%");
+    expect(ceoProgMsg?.rawBody).not.toContain("Approved by");
+    expect(ceoProgMsg?.rawBody).not.toContain("Partner");
+    expect(ceoProgMsg?.rawBody).not.toContain("Mr. Pawan Saluja");
+    expect(gmProgMsg?.rawBody).toContain("SAB 35%");
+    expect(gmProgMsg?.rawBody).not.toContain("Approved by");
+    expect(gmProgMsg?.rawBody).not.toContain("Mr. Rakesh More");
     expect(msgs1111.some((m) => m.rawBody.includes("SLB 35%"))).toBe(false);
     const sabDb = await TEST_ENV.DB_ISSUES.prepare("SELECT approval_status, reviewed_by, dispatched_to_ceo_at FROM site_progress_reports WHERE report_id = ?1").bind(sabRep.report_id).first<{ approval_status: string; reviewed_by: string; dispatched_to_ceo_at: string }>();
     expect(sabDb?.approval_status).toBe("approved");

@@ -182,11 +182,11 @@ describe("standalone mobile daily site escalation issues UI", () => {
     // Download Variqo-format Executive PDF button + CEO-scoped PDF generation
     (root.querySelector('button[data-action="export-pdf"]') as HTMLButtonElement).click();
     expect(pdfExports.length).toBe(1);
-    expect(pdfExports[0]?.filename).toBe("Variqo_Escalation_Brief_2026-12-04.pdf");
+    expect(pdfExports[0]?.filename).toBe("Site_Issue_Sheet_2026-12-04.pdf");
     const pdfText = new TextDecoder("latin1").decode(pdfExports[0]?.bytes);
     expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
-    expect(pdfText).toContain("Daily Site Escalation Brief");
+    expect(pdfText).toContain("Site Issue Sheet");
     expect(pdfText).not.toContain("CONFIDENTIAL");
     expect(pdfText).not.toContain("OPEN ISSUES");
   });

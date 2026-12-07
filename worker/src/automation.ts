@@ -182,17 +182,18 @@ async function dispatchCeoScope(
   const { channel, allChannels, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher } = ctx;
   const scopedRows = filterChannelRows(readyRows, channel);
   const scopedClosed = filterChannelRows(closedRows, channel);
-  const scopeLabel = `${channel.ceo_name} (${channel.allowed_sites.join(", ") || "No sites"})`;
+  const sitesLabel = channel.allowed_sites.join(", ") || "Assigned Sites";
+  const scopeLabel = sitesLabel;
   const highCount = scopedRows.filter((r) => r.criticality === "High").length;
   const delta = computeScopeDelta(scopedRows, scopedClosed, asOn, now);
   if (triggerSource === "cron" && !delta.isMonday && !delta.hasDelta) {
     return [buildDispatchRecord(newAutoId("BD", now), { scopeKey: channel.channel_key, scopeLabel, recipientName: channel.ceo_name, channel: "whatsapp", target: channel.ceo_target, r2Key: "", issueCount: scopedRows.length, highCount }, { status: "skipped_unconfigured", transport: normalizeTransport(env.WHATSAPP_TRANSPORT), providerMsgId: "", errorDetail: "skipped_no_change" })];
   }
-  const pdfFilename = `Variqo_Escalation_Brief_${channel.channel_key}_${asOn}.pdf`;
+  const pdfFilename = `Site_Issue_Sheet_${asOn}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: scopedRows, closedRows: scopedClosed, showCeoCol: false, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/${channel.channel_key}.pdf`, pdfBytes, scopeLabel, asOn);
   const { refs, loaded } = await loadScopeAttachments(env, scopedRows, signedUrls);
-  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: scopeLabel, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
+  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: sitesLabel, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
   const otherSites = otherChannelSites(allChannels, channel.channel_key);
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const mediaAtt = await selectBriefHeaderMedia(briefTpl, pdfFilename, pdfBytes, { recipientName: channel.ceo_name, scopeLabel, asOn, rows: scopedRows, closedRows: scopedClosed, isWeeklySummary: delta.isMonday });
@@ -209,7 +210,7 @@ async function dispatchCeoScope(
   const emailId = newAutoId("BD", now);
   const emailRes = await dispatchEmailMessage(
     env,
-    { to: channel.ceo_email !== "" ? [channel.ceo_email] : [], subject: `Variqo Daily Site Escalation Brief (${asOn}) - ${channel.ceo_name}`, text: msg.messageText.replaceAll("*", "").replaceAll("_", ""), attachments: buildEmailAttachmentList(pdfFilename, pdfBytes, loaded) },
+    { to: channel.ceo_email !== "" ? [channel.ceo_email] : [], subject: `Site Issue Sheet (${asOn}) - ${sitesLabel}`, text: msg.messageText.replaceAll("*", "").replaceAll("_", ""), attachments: buildEmailAttachmentList(pdfFilename, pdfBytes, loaded) },
     fetcher,
   );
   const base = { scopeKey: channel.channel_key, scopeLabel, recipientName: channel.ceo_name, r2Key, issueCount: scopedRows.length, highCount };
@@ -252,19 +253,19 @@ async function dispatchGmScope(
   },
 ): Promise<PendingDispatchRecord[]> {
   const { channels, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher } = ctx;
-  const scopeLabel = `All Sites - ${gmName}`;
+  const scopeLabel = "All Sites";
   const highCount = readyRows.filter((r) => r.criticality === "High").length;
   const delta = computeScopeDelta(readyRows, closedRows, asOn, now);
   if (triggerSource === "cron" && !delta.isMonday && !delta.hasDelta) {
     return [buildDispatchRecord(newAutoId("BD", now), { scopeKey: "gm_planning", scopeLabel, recipientName: gmName, channel: "whatsapp", target: (env.GM_PLANNING_TARGET ?? "").trim(), r2Key: "", issueCount: readyRows.length, highCount }, { status: "skipped_unconfigured", transport: normalizeTransport(env.WHATSAPP_TRANSPORT), providerMsgId: "", errorDetail: "skipped_no_change" })];
   }
-  const pdfFilename = `Variqo_All_Sites_Brief_${asOn}.pdf`;
+  const pdfFilename = `Site_Issue_Sheet_${asOn}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel, asOn, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${asOn}/gm_planning.pdf`, pdfBytes, scopeLabel, asOn);
   const { refs, loaded } = await loadScopeAttachments(env, readyRows, signedUrls);
-  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites Roll-Up", rows: readyRows, closedRows, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
+  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: "All Sites", rows: readyRows, closedRows, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
-  const mediaAtt = await selectBriefHeaderMedia(briefTpl, pdfFilename, pdfBytes, { recipientName: gmName, scopeLabel: "All Sites Roll-Up", asOn, rows: readyRows, closedRows, isWeeklySummary: delta.isMonday });
+  const mediaAtt = await selectBriefHeaderMedia(briefTpl, pdfFilename, pdfBytes, { recipientName: gmName, scopeLabel: "All Sites", asOn, rows: readyRows, closedRows, isWeeklySummary: delta.isMonday });
 
   const records: PendingDispatchRecord[] = [];
   for (const gmTarget of collectGmWhatsappTargets(env, channels)) {
@@ -281,7 +282,7 @@ async function dispatchGmScope(
   const gmEmail = (env.GM_PLANNING_EMAIL ?? "").trim();
   const emailRes = await dispatchEmailMessage(
     env,
-    { to: gmEmail !== "" ? [gmEmail] : [], subject: `Variqo All-Sites Daily Escalation Brief (${asOn}) - ${gmName}`, text: msg.messageText.replaceAll("*", "").replaceAll("_", ""), attachments: buildEmailAttachmentList(pdfFilename, pdfBytes, loaded) },
+    { to: gmEmail !== "" ? [gmEmail] : [], subject: `Site Issue Sheet (${asOn}) - All Sites`, text: msg.messageText.replaceAll("*", "").replaceAll("_", ""), attachments: buildEmailAttachmentList(pdfFilename, pdfBytes, loaded) },
     fetcher,
   );
   records.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "gm_planning", scopeLabel, recipientName: gmName, channel: "email", target: gmEmail, r2Key, issueCount: readyRows.length, highCount }, emailRes));
@@ -350,7 +351,7 @@ export async function runLeadershipDigestJob(
   const heldRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 1);
   const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
   const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
-  const pdfFilename = `Variqo_10AM_Leadership_Review_${compliance.as_on}.pdf`;
+  const pdfFilename = `Site_Issue_Sheet_Review_${compliance.as_on}.pdf`;
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: "10:00 AM Leadership Review (Queued for 11:11 AM)", asOn: compliance.as_on, rows: readyRows, closedRows, showCeoCol: true, attachmentUrls: signedUrls });
   const r2Key = await storePdfArchive(env, `briefs/${compliance.as_on}/leadership_preview.pdf`, pdfBytes, "10:00 AM Leadership Review", compliance.as_on);
   const pdfUrl = r2Key !== "" ? await createSignedBriefUrl(env, r2Key, now) : "";
