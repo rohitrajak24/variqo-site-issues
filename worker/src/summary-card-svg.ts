@@ -1,5 +1,6 @@
 // Crisp 1080x920 Executive Visual Summary Card SVG generator for WhatsApp IMAGE preview.
 import type { SiteIssueRow } from "./site-issues";
+import { VARIQO_LOGO_JPG_B64 } from "./variqo-logo-data";
 
 export interface SummaryCardOptions {
   readonly recipientName: string;
@@ -55,8 +56,10 @@ function renderHeader(opts: SummaryCardOptions): string {
   const tag = opts.isWeeklySummary ? "WEEKLY SUMMARY" : "DAILY BRIEF";
   return [
     `<rect x="0" y="0" width="1080" height="114" fill="#FF5F04"/>`,
-    `<text x="36" y="46" font-family="Poppins" font-size="27" font-weight="700" fill="#FFFFFF">VARIQO CONSULTING LLP  |  ${tag}</text>`,
-    `<text x="36" y="84" font-family="Poppins" font-size="21" font-weight="400" fill="#FFF7ED">${escXml(`For ${opts.recipientName}  •  ${opts.scopeLabel}`.slice(0, 58))}</text>`,
+    `<rect x="28" y="18" width="198" height="78" rx="12" fill="#FFFFFF"/>`,
+    `<image x="38" y="24" width="178" height="66" preserveAspectRatio="xMidYMid meet" href="data:image/jpeg;base64,${VARIQO_LOGO_JPG_B64}"/>`,
+    `<text x="246" y="46" font-family="Poppins" font-size="23" font-weight="700" fill="#FFFFFF">VARIQO CONSULTING LLP  |  ${tag}</text>`,
+    `<text x="246" y="84" font-family="Poppins" font-size="19" font-weight="400" fill="#FFF7ED">${escXml(`For ${opts.recipientName}  •  ${opts.scopeLabel}`.slice(0, 46))}</text>`,
     `<rect x="876" y="34" width="168" height="44" rx="10" fill="#C2410C"/>`,
     `<text x="960" y="63" text-anchor="middle" font-family="Poppins" font-size="20" font-weight="700" fill="#FFFFFF">${escXml(opts.asOn)}</text>`,
   ].join("");
@@ -90,8 +93,8 @@ function cardStyle(crit: string): { readonly stripe: string; readonly bg: string
 function renderIssueItem(row: SiteIssueRow, y: number): string {
   const st = cardStyle(row.criticality);
   const titleLines = wrapLines(row.issue, 54, 2);
-  const sub = row.impact.trim() !== "" ? `Impact: ${row.impact}` : `Status: ${row.current_status || "Pending update"}`;
-  const subText = wrapLines(`${sub}  •  Owner: ${row.responsibility || "-"}`, 74, 1)[0] ?? "";
+  const sub = row.impact.trim() !== "" ? `Impact: ${row.impact}` : `Current Status: ${row.current_status || "Pending update"}`;
+  const subText = wrapLines(`${sub}  •  Responsibility: ${row.responsibility || "-"}`, 74, 1)[0] ?? "";
   const ageFill = row.aging_days >= 14 ? "#B91C1C" : "#475569";
   return [
     `<rect x="36" y="${y}" width="1008" height="142" rx="14" fill="#FFFFFF" stroke="${st.border}" stroke-width="2"/>`,

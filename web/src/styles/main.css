@@ -99,6 +99,32 @@ body {
   box-shadow: 0 3px 8px rgba(255, 95, 4, 0.28);
 }
 
+.brand-logo {
+  height: 36px;
+  width: auto;
+  max-width: 112px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+.brand-logo-login {
+  height: 44px;
+  max-width: 132px;
+}
+
+@media (max-width: 520px) {
+  .brand-logo {
+    height: 30px;
+    max-width: 96px;
+  }
+
+  .brand-logo-login {
+    height: 38px;
+    max-width: 118px;
+  }
+}
+
 .app-header h1 {
   margin: 0;
   font-size: 1.125rem;

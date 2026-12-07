@@ -18,6 +18,7 @@ import {
   VARIQO_ORANGE,
 } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues-schema";
+import { VARIQO_LOGO_H, VARIQO_LOGO_W, variqoLogoJpgBytes } from "./variqo-logo-data";
 
 export interface VariqoPdfOptions {
   readonly title: string;
@@ -65,36 +66,50 @@ function assemblePdfBytes(pageStreams: readonly string[]): Uint8Array {
   const offsets: number[] = [0];
   let bytePos = 0;
 
-  const pushStr = (s: string): void => {
-    const b = enc.encode(s);
+  const pushRaw = (b: Uint8Array): void => {
     parts.push(b);
     bytePos += b.length;
+  };
+  const pushStr = (s: string): void => {
+    pushRaw(enc.encode(s));
   };
   const pushObj = (id: number, body: string): void => {
     offsets[id] = bytePos;
     pushStr(`${id} 0 obj\n${body}\nendobj\n`);
   };
+  const pushBinObj = (id: number, dict: string, rawBytes: Uint8Array): void => {
+    offsets[id] = bytePos;
+    pushStr(`${id} 0 obj\n${dict}\nstream\n`);
+    pushRaw(rawBytes);
+    pushStr("\nendstream\nendobj\n");
+  };
 
+  const logoBytes = variqoLogoJpgBytes();
   pushStr("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
   pushObj(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  const pageIds = pageStreams.map((_, idx) => 5 + idx * 2 + 1);
+  const pageIds = pageStreams.map((_, idx) => 6 + idx * 2 + 1);
   pushObj(2, `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`);
   pushObj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   pushObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  pushBinObj(
+    5,
+    `<< /Type /XObject /Subtype /Image /Width ${VARIQO_LOGO_W} /Height ${VARIQO_LOGO_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoBytes.length} >>`,
+    logoBytes,
+  );
 
   pageStreams.forEach((stream, idx) => {
-    const streamId = 5 + idx * 2;
+    const streamId = 6 + idx * 2;
     const pageId = streamId + 1;
     const streamLen = enc.encode(stream).length;
     pushObj(streamId, `<< /Length ${streamLen} >>\nstream\n${stream}\nendstream`);
     pushObj(
       pageId,
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${streamId} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Im1 5 0 R >> >> /Contents ${streamId} 0 R >>`,
     );
   });
 
   const xrefOffset = bytePos;
-  const totalObjs = 5 + pageStreams.length * 2;
+  const totalObjs = 6 + pageStreams.length * 2;
   pushStr(`xref\n0 ${totalObjs}\n0000000000 65535 f \n`);
   for (let id = 1; id < totalObjs; id += 1) {
     pushStr(`${String(offsets[id] ?? 0).padStart(10, "0")} 00000 n \n`);
@@ -124,7 +139,7 @@ function renderCardSection(
   }
   state.y = drawSectionHeader(state.ops, state.y, ctx.title, ctx.isGreen);
   rows.forEach((row, idx) => {
-    const layout = measureCardLayout(row, ctx.opts.showCeoCol);
+    const layout = measureCardLayout(row);
     if (state.y + layout.cardH > BOTTOM_LIMIT) {
       pages.push(state.ops);
       state.ops = [];

@@ -20,6 +20,7 @@ import {
   type PageBuild,
 } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
+import { VARIQO_LOGO_H, VARIQO_LOGO_W, variqoLogoJpgBytes } from "./variqo-logo-data";
 
 export interface VariqoPdfOptions {
   readonly scopeLabel: string;
@@ -66,16 +67,24 @@ function assemblePdfBytes(pages: readonly { readonly stream: string; readonly li
   const parts: Uint8Array[] = [];
   const offsets: number[] = [0];
   let bytePos = 0;
-  let nextObjId = 5;
+  let nextObjId = 6;
 
-  const pushStr = (s: string): void => {
-    const b = enc.encode(s);
+  const pushRaw = (b: Uint8Array): void => {
     parts.push(b);
     bytePos += b.length;
+  };
+  const pushStr = (s: string): void => {
+    pushRaw(enc.encode(s));
   };
   const pushObj = (id: number, body: string): void => {
     offsets[id] = bytePos;
     pushStr(`${id} 0 obj\n${body}\nendobj\n`);
+  };
+  const pushBinObj = (id: number, dict: string, rawBytes: Uint8Array): void => {
+    offsets[id] = bytePos;
+    pushStr(`${id} 0 obj\n${dict}\nstream\n`);
+    pushRaw(rawBytes);
+    pushStr("\nendstream\nendobj\n");
   };
 
   const pageMeta = pages.map((p) => {
@@ -85,11 +94,17 @@ function assemblePdfBytes(pages: readonly { readonly stream: string; readonly li
     return { stream: p.stream, links: p.links, streamId, pageId, annotIds };
   });
 
+  const logoBytes = variqoLogoJpgBytes();
   pushStr("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
   pushObj(1, "<< /Type /Catalog /Pages 2 0 R >>");
   pushObj(2, `<< /Type /Pages /Kids [${pageMeta.map((m) => `${m.pageId} 0 R`).join(" ")}] /Count ${pageMeta.length} >>`);
   pushObj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   pushObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  pushBinObj(
+    5,
+    `<< /Type /XObject /Subtype /Image /Width ${VARIQO_LOGO_W} /Height ${VARIQO_LOGO_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoBytes.length} >>`,
+    logoBytes,
+  );
 
   for (const m of pageMeta) {
     const streamLen = enc.encode(m.stream).length;
@@ -97,7 +112,7 @@ function assemblePdfBytes(pages: readonly { readonly stream: string; readonly li
     const annotsEntry = m.annotIds.length > 0 ? ` /Annots [${m.annotIds.map((id) => `${id} 0 R`).join(" ")}]` : "";
     pushObj(
       m.pageId,
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${m.streamId} 0 R${annotsEntry} >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Im1 5 0 R >> >> /Contents ${m.streamId} 0 R${annotsEntry} >>`,
     );
     m.links.forEach((link, idx) => {
       const annotId = m.annotIds[idx];
@@ -138,7 +153,7 @@ function renderCardSection(
   }
   state.y = drawSectionHeader(state.page.ops, state.y, ctx.title, ctx.isGreen);
   rows.forEach((row, idx) => {
-    const layout = measureCardLayout(row, ctx.opts.showCeoCol);
+    const layout = measureCardLayout(row);
     if (state.y + layout.cardH > BOTTOM_LIMIT) {
       pages.push(state.page);
       state.page = { ops: [], links: [] };

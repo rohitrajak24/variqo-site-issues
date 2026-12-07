@@ -1,5 +1,6 @@
 // Low-level A4 Portrait PDF 1.4 primitives, color themes, KPI strip, and Mobile-First Executive Card renderer.
 import type { SiteIssueRow } from "./site-issues";
+import { VARIQO_LOGO_H, VARIQO_LOGO_W } from "./variqo-logo-data";
 
 export const PAGE_W = 595.28;
 export const PAGE_H = 841.89;
@@ -119,12 +120,26 @@ export function textAt(ops: string[], font: "F1" | "F2", size: number, x: number
   ops.push(`BT /${font} ${size} Tf ${rgb} rg ${x.toFixed(2)} ${y.toFixed(2)} Td (${sanitizePdfText(txt)}) Tj ET`);
 }
 
+export function drawLogoBadge(ops: string[], x: number, topY: number, badgeW: number, badgeH: number): void {
+  fillRect(ops, x, topY, badgeW, badgeH, "1 1 1");
+  strokeRect(ops, x, topY, badgeW, badgeH, "1 0.85 0.75", 0.5);
+  const scale = Math.min((badgeW - 10) / VARIQO_LOGO_W, (badgeH - 7) / VARIQO_LOGO_H);
+  const imgW = VARIQO_LOGO_W * scale;
+  const imgH = VARIQO_LOGO_H * scale;
+  const imgX = x + (badgeW - imgW) / 2;
+  const imgTopY = topY + (badgeH - imgH) / 2;
+  const imgY = PAGE_H - imgTopY - imgH;
+  ops.push(`q ${imgW.toFixed(2)} 0 0 ${imgH.toFixed(2)} ${imgX.toFixed(2)} ${imgY.toFixed(2)} cm /Im1 Do Q`);
+}
+
 export function drawTopBanner(ops: string[], scopeLabel: string, asOn: string): number {
-  fillRect(ops, MARGIN_X, 24, CONTENT_W, 56, VARIQO_ORANGE);
-  textAt(ops, "F2", 16, MARGIN_X + 14, 47, "1 1 1", "VARIQO CONSULTING LLP");
-  textAt(ops, "F1", 10, MARGIN_X + 14, 66, "1 0.94 0.88", `Daily Site Escalation Brief  |  ${scopeLabel}`);
-  textAt(ops, "F2", 10.5, MARGIN_X + CONTENT_W - 82, 46, "1 1 1", asOn);
-  return 90;
+  fillRect(ops, MARGIN_X, 24, CONTENT_W, 58, VARIQO_ORANGE);
+  drawLogoBadge(ops, MARGIN_X + 10, 31, 104, 44);
+  textAt(ops, "F2", 15, MARGIN_X + 126, 48, "1 1 1", "VARIQO CONSULTING LLP");
+  textAt(ops, "F1", 9.8, MARGIN_X + 126, 66, "1 0.94 0.88", `Daily Site Escalation Brief  |  ${scopeLabel}`.slice(0, 56));
+  fillRect(ops, MARGIN_X + CONTENT_W - 96, 36, 84, 24, VARIQO_DEEP_ORANGE);
+  textAt(ops, "F2", 9.8, MARGIN_X + CONTENT_W - 86, 51, "1 1 1", asOn);
+  return 92;
 }
 
 export function drawContHeader(ops: string[], scopeLabel: string, asOn: string): number {
@@ -180,19 +195,19 @@ function cardThemeFor(row: SiteIssueRow): CardTheme {
   return { stripe: "0.278 0.333 0.412", cardBg: "1 1 1", headBg: "0.945 0.961 0.976", border: "0.796 0.835 0.882", pillBg: "0.278 0.333 0.412", pillText: row.criticality === "Low" ? "LOW PRIORITY" : "OPEN", siteRgb: "0.180 0.220 0.280" };
 }
 
-export function measureCardLayout(row: SiteIssueRow, showCeoCol: boolean): CardLayout {
+export function measureCardLayout(row: SiteIssueRow): CardLayout {
   const issueLines = wrapText(row.issue, 62);
-  const impactLines = row.impact.trim() !== "" ? wrapText(`Impact: ${row.impact}`, 74) : [];
+  const impactStr = row.impact.trim() || "-";
+  const impactLines = wrapText(`Impact: ${impactStr}`, 74);
   const statusStr = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "Pending update");
-  const statusLines = wrapText(`Status: ${statusStr}`, 74);
-  const metaParts = [`Owner: ${row.responsibility || "-"}`, `Opened: ${row.opened_on}`];
-  if (row.timeline !== null && row.timeline !== "") metaParts.push(`Target: ${row.timeline}`);
-  if (showCeoCol && row.ceo_name !== "") metaParts.push(`CEO: ${row.ceo_name}`);
+  const statusLines = wrapText(`Current Status: ${statusStr}`, 74);
+  const startDate = row.opened_on || row.timeline || "-";
+  const metaParts = [`Responsibility: ${row.responsibility || "-"}`, `Start Date: ${startDate}`];
   const metaLines = wrapText(metaParts.join("  |  "), 80);
   const hasFile = row.photo_key !== "";
   const fileLabel = `Open Attachment: ${row.attachment_name || "Site File"} ->`;
   const bodyH = issueLines.length * 17 + impactLines.length * 14.5 + statusLines.length * 14.5 + metaLines.length * 13 + (hasFile ? 28 : 0);
-  const gaps = (impactLines.length > 0 ? 5 : 0) + 12;
+  const gaps = 5 + 12;
   return { cardH: Math.round(34 + 16 + bodyH + gaps), issueLines, impactLines, statusLines, metaLines, hasFile, fileLabel };
 }
 

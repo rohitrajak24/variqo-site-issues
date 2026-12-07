@@ -41,7 +41,13 @@ export function loginCard(
   authError: string | null,
   onLogin: (email: string, passcode: string) => Promise<void>,
 ): HTMLElement {
-  const brand = el("div", { class: "brand-mark", "aria-hidden": "true" }, ["V"]);
+  const brand = el("img", {
+    class: "brand-logo brand-logo-login",
+    src: "./icons/variqo-logo.png",
+    alt: "Variqo",
+    width: "120",
+    height: "48",
+  });
   const children: HTMLElement[] = [
     el("div", { class: "login-brand" }, [brand, el("h1", {}, ["Variqo Site Escalation Tracker"])]),
     el("p", { class: "state" }, [

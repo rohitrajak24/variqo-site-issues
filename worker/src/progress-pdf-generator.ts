@@ -2,6 +2,7 @@
 import {
   BOTTOM_LIMIT,
   CONTENT_W,
+  drawLogoBadge,
   fillRect,
   hLine,
   MARGIN_X,
@@ -13,6 +14,7 @@ import {
   VARIQO_ORANGE,
 } from "./pdf-card-draw";
 import { calcProgressPct, formatCompactNum, type ProgressActivity, type ProgressReportData } from "./progress-card-svg";
+import { VARIQO_LOGO_H, VARIQO_LOGO_W, variqoLogoJpgBytes } from "./variqo-logo-data";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
@@ -43,8 +45,10 @@ function drawProgressBanner(ops: string[], report: ProgressReportData, cont = fa
     textAt(ops, "F2", 9.5, MARGIN_X + CONTENT_W - 84, 42, "1 1 1", dateTxt);
     return 64;
   }
-  textAt(ops, "F2", 16, MARGIN_X + 14, 47, "1 1 1", `${report.site_name.toUpperCase()} - DAILY SITE PROGRESS`);
-  textAt(ops, "F1", 10, MARGIN_X + 14, 67, "1 0.94 0.88", "Variqo Consulting LLP  |  Daily Site Progress");
+  drawLogoBadge(ops, MARGIN_X + 10, 31, 104, 44);
+  const title = `${report.site_name.toUpperCase()} - DAILY SITE PROGRESS`.slice(0, 38);
+  textAt(ops, "F2", 13.5, MARGIN_X + 126, 48, "1 1 1", title);
+  textAt(ops, "F1", 9.5, MARGIN_X + 126, 66, "1 0.94 0.88", "Variqo Consulting LLP  |  Daily Site Progress");
   fillRect(ops, MARGIN_X + CONTENT_W - 102, 34, 88, 24, VARIQO_DEEP_ORANGE);
   textAt(ops, "F2", 10, MARGIN_X + CONTENT_W - 92, 49, "1 1 1", dateTxt);
   return 92;
@@ -129,15 +133,23 @@ function assembleSimplePdf(streams: readonly string[], asOn: string): Uint8Array
   const parts: Uint8Array[] = [];
   const offsets: number[] = [0];
   let bytePos = 0;
-  let nextId = 5;
-  const pushStr = (s: string): void => {
-    const b = enc.encode(s);
+  let nextId = 6;
+  const pushRaw = (b: Uint8Array): void => {
     parts.push(b);
     bytePos += b.length;
+  };
+  const pushStr = (s: string): void => {
+    pushRaw(enc.encode(s));
   };
   const pushObj = (id: number, body: string): void => {
     offsets[id] = bytePos;
     pushStr(`${id} 0 obj\n${body}\nendobj\n`);
+  };
+  const pushBinObj = (id: number, dict: string, rawBytes: Uint8Array): void => {
+    offsets[id] = bytePos;
+    pushStr(`${id} 0 obj\n${dict}\nstream\n`);
+    pushRaw(rawBytes);
+    pushStr("\nendstream\nendobj\n");
   };
   const pageMeta = streams.map((raw, idx) => {
     const ops = [raw];
@@ -147,14 +159,23 @@ function assembleSimplePdf(streams: readonly string[], asOn: string): Uint8Array
     textAt(ops, "F2", 8.5, MARGIN_X + CONTENT_W - 118, 819, VARIQO_DEEP_ORANGE, `Page ${idx + 1} of ${streams.length}  |  ${asOn}`);
     return { stream: ops.join("\n"), streamId: nextId++, pageId: nextId++ };
   });
+  const logoBytes = variqoLogoJpgBytes();
   pushStr("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
   pushObj(1, "<< /Type /Catalog /Pages 2 0 R >>");
   pushObj(2, `<< /Type /Pages /Kids [${pageMeta.map((m) => `${m.pageId} 0 R`).join(" ")}] /Count ${pageMeta.length} >>`);
   pushObj(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   pushObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  pushBinObj(
+    5,
+    `<< /Type /XObject /Subtype /Image /Width ${VARIQO_LOGO_W} /Height ${VARIQO_LOGO_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoBytes.length} >>`,
+    logoBytes,
+  );
   for (const m of pageMeta) {
     pushObj(m.streamId, `<< /Length ${enc.encode(m.stream).length} >>\nstream\n${m.stream}\nendstream`);
-    pushObj(m.pageId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${m.streamId} 0 R >>`);
+    pushObj(
+      m.pageId,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Im1 5 0 R >> >> /Contents ${m.streamId} 0 R >>`,
+    );
   }
   const xref = bytePos;
   pushStr(`xref\n0 ${nextId}\n0000000000 65535 f \n`);
@@ -173,9 +194,11 @@ export function buildProgressPdfBytes(reports: readonly ProgressReportData[], as
   const streams: string[] = [];
   if (reports.length === 0) {
     const ops: string[] = [];
-    fillRect(ops, MARGIN_X, 24, CONTENT_W, 56, VARIQO_ORANGE);
-    textAt(ops, "F2", 16, MARGIN_X + 14, 48, "1 1 1", "VARIQO CONSULTING LLP - DAILY SITE PROGRESS");
-    textAt(ops, "F1", 11, MARGIN_X + 14, 110, "0.278 0.337 0.412", "No daily site progress reports logged yet.");
+    fillRect(ops, MARGIN_X, 24, CONTENT_W, 58, VARIQO_ORANGE);
+    drawLogoBadge(ops, MARGIN_X + 10, 31, 104, 44);
+    textAt(ops, "F2", 14, MARGIN_X + 126, 48, "1 1 1", "DAILY SITE PROGRESS");
+    textAt(ops, "F1", 9.8, MARGIN_X + 126, 66, "1 0.94 0.88", "Variqo Consulting LLP");
+    textAt(ops, "F1", 11, MARGIN_X + 14, 114, "0.278 0.337 0.412", "No daily site progress reports logged yet.");
     streams.push(ops.join("\n"));
     return assembleSimplePdf(streams, asOn);
   }

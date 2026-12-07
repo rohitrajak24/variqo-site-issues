@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -51,6 +51,7 @@ for (const [placeholder, source] of Object.entries(ENTRIES)) {
 
 await mkdir(OUT_DIR, { recursive: true });
 await mkdir(path.join(OUT_DIR, "icons"), { recursive: true });
+await copyFile(path.join(ROOT, "src", "assets", "variqo-logo.png"), path.join(OUT_DIR, "icons", "variqo-logo.png"));
 await writeFile(path.join(OUT_DIR, "index.html"), html);
 await writeFile(
   path.join(OUT_DIR, "icons", "variqo-icon.svg"),
@@ -92,7 +93,7 @@ await writeFile(
     "  event.respondWith(",
     "    fetch(event.request)",
     "      .then((res) => {",
-    "        if (res.ok && (url.pathname.includes('/assets/') || url.pathname.endsWith('/'))) {",
+    "        if (res.ok && (url.pathname.includes('/assets/') || url.pathname.includes('/icons/') || url.pathname.endsWith('/'))) {",
     "          const copy = res.clone();",
     "          caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});",
     "        }",

@@ -1,4 +1,5 @@
 // Crisp 1080px Visual Site Progress Scorecard SVG & WhatsApp formatter (zero manual % errors).
+import { VARIQO_LOGO_JPG_B64 } from "./variqo-logo-data";
 import { sanitizeParam } from "./whatsapp-dispatch";
 
 export interface ProgressActivity {
@@ -77,13 +78,15 @@ function pctTheme(pct: number): PctTheme {
 }
 
 function renderProgressHeader(report: ProgressReportData): string {
-  const siteTitle = svgSafeAscii(`${report.site_name.toUpperCase()} — DAILY SITE PROGRESS`, 46);
-  const subText = svgSafeAscii(report.remarks || "Daily Site Progress Scorecard", 64) || "Daily Site Progress Scorecard";
+  const siteTitle = svgSafeAscii(`${report.site_name.toUpperCase()} - DAILY SITE PROGRESS`, 36);
+  const subText = svgSafeAscii(report.remarks || "Daily Site Progress Scorecard", 50) || "Daily Site Progress Scorecard";
   const dateBadge = formatDisplayDate(report.report_date);
   return [
     `<rect x="0" y="0" width="1080" height="114" fill="#FF5F04"/>`,
-    `<text x="36" y="48" font-family="Poppins" font-size="29" font-weight="700" fill="#FFFFFF">${escXml(siteTitle)}</text>`,
-    `<text x="36" y="84" font-family="Poppins" font-size="20" font-weight="400" fill="#FFF7ED">${escXml(subText)}</text>`,
+    `<rect x="28" y="18" width="198" height="78" rx="12" fill="#FFFFFF"/>`,
+    `<image x="38" y="24" width="178" height="66" preserveAspectRatio="xMidYMid meet" href="data:image/jpeg;base64,${VARIQO_LOGO_JPG_B64}"/>`,
+    `<text x="246" y="48" font-family="Poppins" font-size="25" font-weight="700" fill="#FFFFFF">${escXml(siteTitle)}</text>`,
+    `<text x="246" y="84" font-family="Poppins" font-size="18" font-weight="400" fill="#FFF7ED">${escXml(subText)}</text>`,
     `<rect x="854" y="34" width="190" height="46" rx="12" fill="#C2410C"/>`,
     `<text x="949" y="64" text-anchor="middle" font-family="Poppins" font-size="20" font-weight="700" fill="#FFFFFF">${escXml(dateBadge)}</text>`,
   ].join("");

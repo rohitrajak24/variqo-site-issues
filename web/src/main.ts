@@ -49,7 +49,7 @@ function renderHeader(
   headerActions.push(signOutBtn);
   return el("header", { class: "app-header" }, [
     el("div", { class: "brand-wrap" }, [
-      el("div", { class: "brand-mark", "aria-hidden": "true" }, ["V"]),
+      el("img", { class: "brand-logo", src: "./icons/variqo-logo.png", alt: "Variqo", width: "100", height: "40" }),
       el("div", { class: "header-brand-text" }, [
         el("h1", {}, ["Variqo Site Escalation Tracker"]),
         el("span", { class: "header-sub" }, [
