@@ -25,6 +25,7 @@ export interface SiteIssuesActions {
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
+  readonly trackedSites?: readonly string[];
 }
 
 const CEO_PDF_SCOPES: Readonly<Record<string, { readonly label: string; readonly sites: readonly string[]; readonly slug: string }>> = {
@@ -411,9 +412,71 @@ function buildCardOpts(
   };
 }
 
+function collectAdminSites(rows: readonly SiteIssueRow[], trackedSites: readonly string[] | undefined): string[] {
+  const byLower = new Map<string, string>();
+  for (const name of [...(trackedSites ?? []), ...rows.map((r) => r.site_name)]) {
+    const clean = name.trim();
+    const key = clean.toLowerCase();
+    if (clean !== "" && !byLower.has(key)) byLower.set(key, clean);
+  }
+  return [...byLower.values()].sort((a, b) => a.localeCompare(b));
+}
+
+function selectSiteOption(select: HTMLSelectElement, rawSite: string): void {
+  const want = rawSite.trim().toLowerCase();
+  const match = Array.from(select.options).find((o) => o.value.trim().toLowerCase() === want);
+  select.value = match !== undefined ? match.value : rawSite;
+}
+
 function siteFilterOptions(sites: readonly string[], isAdmin: boolean): readonly (readonly [string, string])[] {
   if (!isAdmin && sites.length === 1) return [[sites[0] ?? "", sites[0] ?? ""]];
   return [["", isAdmin ? "All sites" : "All my sites"], ...sites.map((s) => [s, s] as const)];
+}
+
+function createFilterBarState(
+  list: SiteIssueList,
+  isAdmin: boolean,
+  filterSelect: HTMLSelectElement,
+  searchInput: HTMLInputElement,
+  redraw: () => void,
+) {
+  let critFilter = "";
+  let ceoFilterSites: readonly string[] | null = null;
+  let ceoScopeLabel = "";
+  const critGroup = buildCritFilterGroup((c) => { critFilter = c; redraw(); });
+  const queueStrip = isAdmin
+    ? buildCeoQueueStrip(list.rows, (key, scopeSites) => {
+        [ceoFilterSites, ceoScopeLabel] = [scopeSites, scopeSites === null ? "" : (CEO_PDF_SCOPES[key]?.label.replace("CEO: ", "") ?? "")];
+        queueStrip?.syncActive(key);
+        redraw();
+      })
+    : null;
+  const resetNonSite = (): void => {
+    critFilter = "";
+    searchInput.value = "";
+    ceoFilterSites = null;
+    ceoScopeLabel = "";
+    queueStrip?.syncActive("all");
+    critGroup.syncActive("");
+  };
+  const clearAll = (): void => {
+    resetNonSite();
+    filterSelect.value = filterSelect.options[0]?.value ?? "";
+    redraw();
+  };
+  return {
+    critGroup,
+    queueStrip,
+    resetNonSite,
+    clearAll,
+    crit: () => critFilter,
+    ceoSites: () => ceoFilterSites,
+    ceoLabel: () => ceoScopeLabel,
+    toggleHigh: () => {
+      critFilter = critFilter === "High" ? "" : "High";
+      critGroup.syncActive(critFilter);
+    },
+  };
 }
 
 export function siteIssuesCard(
@@ -424,7 +487,7 @@ export function siteIssuesCard(
   defaultSites: readonly string[] = allowedSites ?? [],
 ): HTMLElement {
   const isAdmin = allowedSites === null;
-  const sites = allowedSites !== null ? [...allowedSites] : [...new Set(list.rows.map((r) => r.site_name))].sort();
+  const sites = allowedSites !== null ? [...allowedSites] : collectAdminSites(list.rows, actions.trackedSites);
   const filterOpts = siteFilterOptions(sites, isAdmin);
   const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
   const searchInput = el("input", { name: "issue_search", type: "search", placeholder: "Search issue, responsibility, status", "aria-label": "Search issues", enterkeyhint: "search" });
@@ -432,61 +495,42 @@ export function siteIssuesCard(
   const listHost = el("div", { class: "issues-list-wrap" });
   const editor = createIssuesEditor(list, canEnter, isAdmin, actions, defaultSites, sites);
 
-  let critFilter = "";
-  let ceoFilterSites: readonly string[] | null = null;
   let currentVisible: readonly SiteIssueRow[] = list.rows;
   const countPill = el("span", { class: "section-count-pill", "data-issue-count": "true" }, [`${list.rows.length}`]);
   const actionMsg = messageLine();
-  const critGroup = buildCritFilterGroup((c) => { critFilter = c; redraw(); });
-  let ceoScopeLabel = "";
-  const queueStrip = isAdmin
-    ? buildCeoQueueStrip(list.rows, (key, scopeSites) => {
-        [ceoFilterSites, ceoScopeLabel] = [scopeSites, scopeSites === null ? "" : (CEO_PDF_SCOPES[key]?.label.replace("CEO: ", "") ?? "")];
-        queueStrip?.syncActive(key);
-        redraw();
-      })
-    : null;
-  const clearFilters = (): void => {
-    critFilter = "";
-    filterSelect.value = filterSelect.options[0]?.value ?? "";
-    searchInput.value = "";
-    ceoFilterSites = null;
-    ceoScopeLabel = "";
-    queueStrip?.syncActive("all");
-    critGroup.syncActive("");
-    redraw();
-  };
   const filterNote = el("div", { class: "filter-note", role: "status", hidden: "" });
-  const syncFilterNote = (): void => {
-    const site = filterOpts.length > 1 ? filterSelect.value : "";
-    renderFilterNote(filterNote, [ceoScopeLabel !== "" ? `${ceoScopeLabel}'s brief` : "", site, critFilter !== "" ? `${critFilter} priority` : "", searchInput.value.trim() !== "" ? `"${searchInput.value.trim()}"` : ""], clearFilters);
-  };
-  const handleTapKpi = (kind: KpiKind): void => {
-    if (kind === "high") critFilter = critFilter === "High" ? "" : "High";
-    else if (kind === "open") { clearFilters(); return; }
-    else { listHost.scrollIntoView?.({ behavior: "smooth", block: "start" }); return; }
-    critGroup.syncActive(critFilter);
-    redraw();
-  };
   const cardOpts = buildCardOpts(list.as_on, canEnter, isAdmin, actions, actionMsg, (r) => editor?.prefillUpdate(r));
+  const f = createFilterBarState(list, isAdmin, filterSelect, searchInput, () => redraw());
   const redraw = (): void => {
-    currentVisible = filterRows(list.rows, filterSelect.value, critFilter, searchInput.value, ceoFilterSites);
+    currentVisible = filterRows(list.rows, filterSelect.value, f.crit(), searchInput.value, f.ceoSites());
     countPill.textContent = currentVisible.length === list.rows.length ? `${list.rows.length}` : `${currentVisible.length} of ${list.rows.length}`;
-    renderKpiStrip(kpiHost, currentVisible, critFilter, handleTapKpi);
+    renderKpiStrip(kpiHost, currentVisible, f.crit(), (kind) => {
+      if (kind === "high") { f.toggleHigh(); redraw(); }
+      else if (kind === "open") f.clearAll();
+      else listHost.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    });
     renderGroups(listHost, currentVisible, isAdmin, cardOpts);
-    syncFilterNote();
+    const site = filterOpts.length > 1 ? filterSelect.value : "";
+    renderFilterNote(filterNote, [f.ceoLabel() !== "" ? `${f.ceoLabel()}'s brief` : "", site, f.crit() !== "" ? `${f.crit()} priority` : "", searchInput.value.trim() !== "" ? `"${searchInput.value.trim()}"` : ""], f.clearAll);
   };
 
   filterSelect.addEventListener("change", redraw);
   searchInput.addEventListener("input", redraw);
   const exportControls = buildExportControls(list, allowedSites, actions, () => currentVisible, () => filterSelect.value);
   const onNewIssue = editor !== null ? (): void => editor.startNew(filterSelect.value) : null;
-  const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: critGroup.node, countPill, exportControls, onNewIssue });
+  const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: f.critGroup.node, countPill, exportControls, onNewIssue });
   redraw();
 
   const children: HTMLElement[] = [isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on)];
-  if (queueStrip !== null) children.push(queueStrip.node);
+  if (f.queueStrip !== null) children.push(f.queueStrip.node);
   if (editor !== null) children.push(editor.node);
   children.push(sectionHead, filterNote, actionMsg, listHost);
-  return el("section", { class: "issues-workspace", "data-card": "site-issues" }, children);
+  const root = el("section", { class: "issues-workspace", "data-card": "site-issues" }, children);
+  root.addEventListener("variqo:pick-site", (ev) => {
+    const site = ev instanceof CustomEvent && typeof ev.detail === "string" ? ev.detail : "";
+    f.resetNonSite();
+    selectSiteOption(filterSelect, site);
+    redraw();
+  });
+  return root;
 }

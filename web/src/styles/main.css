@@ -1443,6 +1443,7 @@ td .issue-actions {
       "kpi kpi"
       "mix age"
       "sites sites"
+      "points points"
       "brief replies";
     align-items: start;
   }
@@ -1455,6 +1456,7 @@ td .issue-actions {
       "hero hero mix age"
       "kpi kpi kpi kpi"
       "sites sites sites sites"
+      "points points points points"
       "brief brief replies replies";
     gap: 18px;
   }
@@ -1466,6 +1468,7 @@ td .issue-actions {
   .overview-grid > [data-card="priority-mix"] { grid-area: mix; align-self: stretch; }
   .overview-grid > [data-card="issue-age"] { grid-area: age; align-self: stretch; }
   .overview-grid > .compliance-strip { grid-area: sites; }
+  .overview-grid > [data-card="overview-issues"] { grid-area: points; }
   .overview-grid > .ceo-queue-strip { grid-area: brief; }
   .overview-grid > .replies-preview { grid-area: replies; }
 }
@@ -1775,6 +1778,114 @@ td .issue-actions {
 }
 
 .reply-text {
+  overflow-wrap: anywhere;
+}
+
+.overview-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.overview-issues-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.overview-issues-title h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.overview-site-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.overview-site-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.overview-site-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.overview-site-summary {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.overview-point-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 980px) {
+  .overview-point-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.overview-point-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.overview-point-title {
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.overview-point-detail {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.overview-point-detail .k {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.overview-point-meta {
+  margin: 2px 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 

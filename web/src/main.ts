@@ -2,6 +2,7 @@
 // PWA install, offline queue, and admin tools grouped under one Admin tab.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
 import { ageBars, priorityDonut } from "./overview-charts";
+import { overviewIssuesPanel } from "./overview-issues";
 import { automationAdminCard, clientMessagesCard, clientRepliesPreview, siteComplianceStrip } from "./automation-view";
 import {
   createSiteIssuesApi,
@@ -308,6 +309,7 @@ function buildOverviewPanel(parts: {
 }): HTMLElement {
   const kids: HTMLElement[] = [overviewHero(parts.list, parts.automationState)];
   if (parts.automationState !== null) kids.push(siteComplianceStrip(parts.automationState.compliance, parts.onPickSite));
+  kids.push(overviewIssuesPanel(parts.list, parts.onPickSite, parts.onShowIssues));
   const kpi = parts.issuesCard.querySelector("[data-kpi-strip]");
   if (kpi instanceof HTMLElement) kids.push(kpi);
   kids.push(priorityDonut(parts.list.rows), ageBars(parts.list.rows));
@@ -386,7 +388,14 @@ function createTabController(startTab: WorkspaceTab, isAdmin: boolean, state: Da
   };
 }
 
-function buildIssuesCardFor(api: SiteIssuesApi, member: MemberInfo, list: SiteIssueList, canEnter: boolean, state: DashState): HTMLElement {
+function buildIssuesCardFor(
+  api: SiteIssuesApi,
+  member: MemberInfo,
+  list: SiteIssueList,
+  canEnter: boolean,
+  state: DashState,
+  trackedSites?: readonly string[],
+): HTMLElement {
   const isAdmin = member.role === "admin";
   let offlineOverride: string | null = null;
   return siteIssuesCard(list, canEnter, {
@@ -398,6 +407,7 @@ function buildIssuesCardFor(api: SiteIssuesApi, member: MemberInfo, list: SiteIs
     ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
     ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
     ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
+    ...(isAdmin && trackedSites !== undefined ? { trackedSites } : {}),
   }, isAdmin ? null : member.allowedSites, defaultSitesFor(member));
 }
 
@@ -425,11 +435,7 @@ function buildAdminPanels(
     issuesCard: card,
     clientMessages,
     onPickSite: (site) => {
-      const filterSel = card.querySelector('select[name="site_filter"]');
-      if (filterSel instanceof HTMLSelectElement) {
-        filterSel.value = site;
-        filterSel.dispatchEvent(new Event("change"));
-      }
+      card.dispatchEvent(new CustomEvent("variqo:pick-site", { detail: site }));
       tabs.showTab("issues");
     },
     onShowIssues: () => tabs.showTab("issues"),
@@ -466,7 +472,8 @@ async function renderDashboardScreen(
   if (startTab === "progress") {
     nodes.push(tabs.panelFor("progress", [await renderProgressNodes(api, member, canEnter, list.as_on, state)]));
   } else {
-    const card = buildIssuesCardFor(api, member, list, canEnter, state);
+    const trackedSites = data[4]?.compliance.sites.map((s) => s.site_name);
+    const card = buildIssuesCardFor(api, member, list, canEnter, state, trackedSites);
     nodes.push(...(isAdmin ? buildAdminPanels(tabs, api, card, data, state) : [tabs.panelFor("issues", [card])]));
   }
 

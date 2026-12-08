@@ -114,4 +114,91 @@ describe("redesigned issues workspace", () => {
     expect(donut.querySelector(".donut-centre strong")?.textContent).toBe("2");
     expect(donut.querySelectorAll(".donut-seg").length).toBe(2);
   });
+
+  it("shows site-team added points on Overview and resets stale CEO filters on site drill-down", async () => {
+    const ujjain1: SiteIssueRow = {
+      ...BASE,
+      entry_id: "U_1",
+      issue_key: "IK_U1",
+      site_name: "MP Ujjain",
+      issue: "Pond Ash Approval Pending",
+      responsibility: "Mr. Ramakant Sagar",
+      impact: "Schedule delay",
+      current_status: "Awaiting approval",
+      ceo_name: "Mr. A. Saravanan",
+      entered_by: "gopesh.kapoor@variqo.in",
+      entered_utc: "2026-12-08T09:20:51Z",
+    };
+    const ujjain2: SiteIssueRow = {
+      ...ujjain1,
+      entry_id: "U_2",
+      issue_key: "IK_U2",
+      issue: "WMM & HM Plant Setup Pending",
+      criticality: "Medium",
+      entered_utc: "2026-12-08T10:12:05Z",
+    };
+    const slbOld: SiteIssueRow = { ...BASE, entry_id: "S_OLD", site_name: "SLB", entered_utc: "2026-12-05T04:00:00Z" };
+    const list: SiteIssueList = { as_on: "2026-12-08", site_filter: null, rows: [slbOld, ujjain1, ujjain2] };
+
+    const api = createSiteIssuesApi(async (url) => {
+      if (url.endsWith("/auth/me")) return json({ authenticated: true, auth_mode: "access", member: { email: "ed@variqo.in", name: "Ed Admin", role: "admin", allowed_sites: null } });
+      if (url.endsWith("/admin/members") || url.endsWith("/admin/audit")) return json({ rows: [] });
+      if (url.endsWith("/admin/whatsapp/routes")) return json({ transport: "queue", channels: [], recent_events: [] });
+      if (url.endsWith("/admin/automation")) {
+        return json({
+          schedule: { site_nudge_ist: "09:00", leadership_digest_ist: "09:30", daily_client_brief_ist: "10:00" },
+          compliance: {
+            as_on: "2026-12-08",
+            total_sites: 2,
+            updated_today_count: 1,
+            pending_today_count: 1,
+            total_open: 3,
+            total_high: 2,
+            total_aged_14: 3,
+            total_stale: 0,
+            sites: [
+              { site_name: "MP Ujjain", open_count: 2, high_count: 1, aged_14_count: 2, stale_count: 0, updated_today: true, site_team_emails: [] },
+              { site_name: "SLB", open_count: 1, high_count: 1, aged_14_count: 1, stale_count: 0, updated_today: false, site_team_emails: [] },
+            ],
+          },
+          recent_runs: [],
+          recent_dispatches: [],
+        });
+      }
+      return json(list);
+    });
+
+    await mountSiteIssuesApp(root, api);
+    const overview = root.querySelector('[data-panel="overview"]') as HTMLElement;
+    const issues = root.querySelector('[data-panel="issues"]') as HTMLElement;
+    const pointsCard = overview.querySelector('[data-card="overview-issues"]') as HTMLElement;
+    expect(pointsCard).not.toBeNull();
+    expect(pointsCard.textContent).toContain("Pond Ash Approval Pending");
+    expect(pointsCard.textContent).toContain("WMM & HM Plant Setup Pending");
+    expect(pointsCard.textContent).toContain("Schedule delay");
+    expect(pointsCard.textContent).toContain("Awaiting approval");
+    expect(pointsCard.textContent).toContain("Mr. Ramakant Sagar");
+    expect(pointsCard.textContent).toContain("gopesh.kapoor");
+
+    const siteGroups = [...pointsCard.querySelectorAll("[data-overview-site]")].map((n) => n.getAttribute("data-overview-site"));
+    expect(siteGroups).toEqual(["MP Ujjain", "SLB"]);
+
+    // Select a CEO scope (Veerendra Singh has 0 issues here), then switch back and click MP Ujjain chip.
+    (overview.querySelector('button[data-ceo-queue="ceo_veerendra_singh"]') as HTMLButtonElement).click();
+    expect(issues.hidden).toBe(false);
+    expect(issues.querySelectorAll("[data-entry]").length).toBe(0);
+
+    (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
+    (overview.querySelector('button[data-compliance-site="MP Ujjain"]') as HTMLButtonElement).click();
+    expect(issues.hidden).toBe(false);
+    expect(issues.querySelectorAll("[data-entry]").length).toBe(2);
+    expect(issues.textContent).not.toContain("No issues match");
+
+    // Also verify clicking "Manage in Issues" from the overview site group filters to that site.
+    (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
+    (pointsCard.querySelector('[data-overview-site="SLB"] button[data-action="overview-manage-site"]') as HTMLButtonElement).click();
+    expect(issues.hidden).toBe(false);
+    expect(issues.querySelectorAll("[data-entry]").length).toBe(1);
+    expect((issues.querySelector('select[name="site_filter"]') as HTMLSelectElement).value).toBe("SLB");
+  });
 });
