@@ -194,8 +194,8 @@ export function formatPartnerEdAvailability(members: readonly MemberRow[]): stri
     if (m.role !== "admin" || m.whatsapp_phone === "") continue;
     const em = m.email.toLowerCase();
     const nm = m.name.trim().toLowerCase();
-    if (em === "partner@variqo.in" || nm === "partner") parts.push(`Partner (${m.whatsapp_phone})`);
-    if (em === "ed@variqo.in" || nm === "ed") parts.push(`ED (${m.whatsapp_phone})`);
+    if (em === "partner@variqo.in" || nm === "partner") parts.push(`${m.name.trim() || "Partner"} (${m.whatsapp_phone})`);
+    if (em === "ed@variqo.in" || nm === "ed") parts.push(`${m.name.trim() || "ED"} (${m.whatsapp_phone})`);
   }
   return parts.length > 0 ? `Available direct contacts: ${parts.join(", ")}.` : "";
 }

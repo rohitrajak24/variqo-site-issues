@@ -323,7 +323,7 @@ export async function runSiteNudgeJob(
     const leadership = resolveLeadershipContacts(env, members);
     const leadFmt = formatLeadershipNudgeText(flagged.map((f) => ({ site: f.site, reason: f.fmt.reason })), compliance.as_on, portalUrl);
     const leadEmailRes = await dispatchEmailMessage(env, { to: leadership.emails, subject: `[Variqo 9:30 AM Compliance] ${flagged.length} site(s) pending or incomplete`, text: leadFmt.messageText.replaceAll("*", "") }, fetcher);
-    dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "leadership_nudge", scopeLabel: "09:30 AM Leadership Compliance Alert", recipientName: "Partner / ED / Projects / Rohit", channel: "email", target: leadership.emails.join(", "), r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high }, leadEmailRes));
+    dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "leadership_nudge", scopeLabel: "09:30 AM Leadership Compliance Alert", recipientName: "Vinay Sir / Prasoon Sir / Rohit", channel: "email", target: leadership.emails.join(", "), r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high }, leadEmailRes));
     for (const leader of leadership.waTargets) {
       const waId = newAutoId("BD", now);
       const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: "LEADERSHIP", channelKey: "leadership_nudge", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: leadFmt.messageText, templateParams: leadFmt.templateParams, templateName: nudgeTpl, otherCeoSites: [] }, fetcher, now);
@@ -363,7 +363,7 @@ export async function runLeadershipDigestJob(
 
   const dispatches: PendingDispatchRecord[] = [];
   const emailRes = await dispatchEmailMessage(env, { to: leadership.emails, subject: `Variqo 10:00 AM Pre-Send Review (${compliance.as_on}) — ${readyRows.length} Ready for 11:11 AM`, text: fmt.messageText.replaceAll("*", ""), attachment: { filename: pdfFilename, bytes: pdfBytes, contentType: "application/pdf" } }, fetcher);
-  dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "leadership_digest", scopeLabel: "10:00 AM Leadership Pre-Send Review", recipientName: "Partner / ED / Projects / Rohit", channel: "email", target: leadership.emails.join(", "), r2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length }, emailRes));
+  dispatches.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: "leadership_digest", scopeLabel: "10:00 AM Leadership Pre-Send Review", recipientName: "Vinay Sir / Prasoon Sir / Rohit", channel: "email", target: leadership.emails.join(", "), r2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length }, emailRes));
 
   for (const leader of leadership.waTargets) {
     const waId = newAutoId("BD", now);

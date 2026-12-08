@@ -17,7 +17,7 @@ import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
 export interface PartnerEdReviewer {
   readonly email: string;
   readonly name: string;
-  readonly label: "Partner" | "ED";
+  readonly label: string;
   readonly phone: string;
 }
 
@@ -29,9 +29,9 @@ export function resolvePartnerEdReviewers(members: readonly MemberRow[]): Partne
     const nm = m.name.trim().toLowerCase();
     const phone = normalizePhoneE164(m.whatsapp_phone);
     if (em === "partner@variqo.in" || nm === "partner" || nm === "partner sir") {
-      out.push({ email: m.email, name: m.name, label: "Partner", phone });
+      out.push({ email: m.email, name: m.name, label: m.name.trim() || "Partner", phone });
     } else if (em === "ed@variqo.in" || nm === "ed" || nm === "ed sir") {
-      out.push({ email: m.email, name: m.name, label: "ED", phone });
+      out.push({ email: m.email, name: m.name, label: m.name.trim() || "ED", phone });
     }
   }
   return out;
