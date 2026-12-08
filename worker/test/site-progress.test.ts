@@ -125,7 +125,8 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(pdfSingleRes.headers.get("content-type")).toBe("application/pdf");
     const pdfRaw = new TextDecoder("latin1").decode(await pdfSingleRes.arrayBuffer());
     expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
-    expect(pdfRaw).toContain("SAB - PROGRESS SHEET");
+    expect(pdfRaw).toContain("(Daily Progress)");
+    expect(pdfRaw).toContain("(SAB | December plan)");
     expect(pdfRaw).toContain("31%");
     expect(pdfRaw).not.toContain("Jai Suraksha");
     expect(pdfRaw.trimEnd().endsWith("%%EOF")).toBe(true);
