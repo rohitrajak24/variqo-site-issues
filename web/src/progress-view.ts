@@ -31,7 +31,7 @@ function approvalBadgeFor(row: ProgressReportRow): { readonly label: string; rea
   if (row.approval_status === "rejected") {
     return { label: `Rejected${row.reviewed_by ? ` by ${row.reviewed_by}` : ""}`, cls: "badge badge-high" };
   }
-  return { label: "Pending Partner/ED", cls: "badge badge-med" };
+  return { label: "Waiting for Partner/ED", cls: "badge badge-med" };
 }
 
 function appendAdminProgressActions(
@@ -228,7 +228,7 @@ export function dailyProgressSection(
   if (formUi !== null && list.rows.length === 0) formUi.setOpen(true);
 
   if (list.rows.length === 0) {
-    gallery.replaceChildren(noData("No daily site progress reports logged yet. Enter today's quantities or paste a WhatsApp report."));
+    gallery.replaceChildren(noData("No progress reports yet. Enter today's quantities, or paste the WhatsApp report and it fills the form."));
   } else {
     gallery.replaceChildren(
       ...list.rows.map((row) =>
@@ -251,9 +251,9 @@ export function dailyProgressSection(
   const combinedPdfHref = resolveCombinedPdfHref(list.rows);
   if (combinedPdfHref !== "") {
     parts.push(
-      el("div", { class: "issues-title-row", style: "margin-bottom:12px" }, [
-        el("h2", { style: "margin:0;font-size:1.05rem" }, [`Daily Site Progress Scorecards (${list.rows.length})`]),
-        el("a", { class: "btn btn-pdf", href: combinedPdfHref, target: "_blank", rel: "noopener", "data-action": "export-progress-pdf" }, ["Download Combined Progress PDF"]),
+      el("div", { class: "issues-title-row" }, [
+        el("div", { class: "issues-title-meta" }, [el("h2", {}, ["Site progress"]), el("span", { class: "section-count-pill" }, [String(list.rows.length)])]),
+        el("a", { class: "btn btn-pdf", href: combinedPdfHref, target: "_blank", rel: "noopener", "data-action": "export-progress-pdf" }, ["Download all as PDF"]),
       ]),
     );
   }

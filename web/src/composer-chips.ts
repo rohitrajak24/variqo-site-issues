@@ -86,7 +86,7 @@ export function buildSplitMediaControl(
   const camInput = el("input", { type: "file", accept: "image/*", capture: "environment", class: "photo-file-input", "data-photo-input": "true" }) as HTMLInputElement;
   const docInput = el("input", { type: "file", accept: "image/*,.pdf,.xlsx,.xls,.docx,.doc,.pptx,.csv,.txt", class: "photo-file-input", "data-photo-file-input": "true" }) as HTMLInputElement;
   const thumbImg = el("img", { class: "media-thumb", alt: "Attached preview", hidden: "" }) as HTMLImageElement;
-  const statusEl = el("span", { class: "photo-status" }, ["Optional (max 15 MB)"]);
+  const statusEl = el("span", { class: "photo-status" }, ["Optional, up to 15 MB"]);
   const clearBtn = btn("btn btn-clear-photo", ["Remove"], () => {
     camInput.value = "";
     docInput.value = "";
@@ -100,7 +100,7 @@ export function buildSplitMediaControl(
     nameInput.value = fileName;
     mimeInput.value = mime;
     clearBtn.hidden = photoKey === "";
-    statusEl.textContent = photoKey !== "" ? `Attached: ${fileName || photoKey}` : "Optional (max 15 MB)";
+    statusEl.textContent = photoKey !== "" ? `Attached: ${fileName || photoKey}` : "Optional, up to 15 MB";
     if (photoKey !== "" && mime.startsWith("image/")) {
       const prefix = typeof window !== "undefined" && window.location.pathname.startsWith("/issues") ? "/api/issues" : "/api/v2";
       thumbImg.src = `${prefix}/attachments/${photoKey}`;
@@ -124,13 +124,13 @@ export function buildSplitMediaControl(
 
   return {
     node: el("div", { class: "form-field photo-field" }, [
-      el("span", {}, ["Photo or File (reaches Leadership & CEO/GM)"]),
+      el("span", {}, ["Photo or file (optional)"]),
       hiddenInput,
       nameInput,
       mimeInput,
       el("div", { class: "media-split-row" }, [
-        el("label", { class: "media-btn" }, [el("span", {}, ["Take Photo"]), camInput]),
-        el("label", { class: "media-btn" }, [el("span", {}, ["Attach File / PDF"]), docInput]),
+        el("label", { class: "media-btn" }, [el("span", {}, ["Take photo"]), camInput]),
+        el("label", { class: "media-btn" }, [el("span", {}, ["Attach file"]), docInput]),
       ]),
       el("div", { class: "photo-row" }, [thumbImg, statusEl, clearBtn]),
     ]),

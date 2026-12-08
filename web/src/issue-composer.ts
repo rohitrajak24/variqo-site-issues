@@ -23,6 +23,8 @@ import type { PhotoUploadResult, SiteExecEntry } from "./client";
 import { btn, el } from "./dom";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
 import type { IssueCriticality, SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
+import { shortDay } from "./ui-format";
+import { attachSheetDrag } from "./sheet-gesture";
 
 export { agingDaysFrom, lookupSiteExecs };
 
@@ -36,6 +38,8 @@ export interface ComposerOptions {
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
   readonly isAdmin?: boolean;
+  /** Last known owner (responsibility) for a site, used to pre-fill new issues. */
+  readonly ownerForSite?: (siteName: string) => string;
 }
 
 const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,11 +61,11 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
   const attachment_name = valueOf(form, "attachment_name");
   const attachment_mime = valueOf(form, "attachment_mime");
 
-  if (site_name === "") return "Site name is required.";
-  if (issue === "") return "Issue description is required.";
-  if (!isValidCrit(critRaw)) return "Please tap High or Medium priority before saving.";
-  if (!PLAIN_DATE.test(startedOn)) return "Timeline (issue start date) must be a valid date.";
-  if (startedOn > asOn) return "Timeline (issue start date) cannot be in the future.";
+  if (site_name === "") return "Pick a site first.";
+  if (issue === "") return "Write what the issue is.";
+  if (!isValidCrit(critRaw)) return "Pick High or Medium priority, then save.";
+  if (!PLAIN_DATE.test(startedOn)) return "The start date is not a valid date. Pick it again.";
+  if (startedOn > asOn) return "The start date can't be after today.";
 
   return {
     site_name,
@@ -86,15 +90,25 @@ function createAutoFiller(
   formAccessor: () => HTMLFormElement,
   siteExecMap?: Readonly<Record<string, SiteExecEntry>>,
   defaultGm = DEFAULT_GM_PLANNING,
+  ownerForSite?: (siteName: string) => string,
 ): {
   readonly applyForSite: (siteName: string, force?: boolean) => void;
   readonly resetTracking: () => void;
 } {
   let lastAutoCeo = "";
   let lastAutoGm = "";
+  let lastAutoOwner = "";
   const applyForSite = (siteName: string, force = false): void => {
     const execs = lookupSiteExecs(siteName, siteExecMap, defaultGm);
     const form = formAccessor();
+    if (ownerForSite !== undefined && !form.classList.contains("is-editing")) {
+      const curOwner = valueOf(form, "responsibility");
+      if (curOwner === "" || curOwner === lastAutoOwner) {
+        const owner = ownerForSite(siteName);
+        setValue(form, "responsibility", owner);
+        lastAutoOwner = owner;
+      }
+    }
     const curCeo = valueOf(form, "ceo_name");
     const curGm = valueOf(form, "gm_planning");
     if (execs !== null && (force || curCeo === "" || curCeo === lastAutoCeo)) {
@@ -112,6 +126,7 @@ function createAutoFiller(
     resetTracking: () => {
       lastAutoCeo = "";
       lastAutoGm = "";
+      lastAutoOwner = "";
     },
   };
 }
@@ -130,10 +145,10 @@ function buildRoutingControls(isAdmin: boolean, defaultGm: string): {
     };
   }
   const details = el("details", { class: "more-details" }, [
-    el("summary", {}, ["Routing override (Admin only · CEO & GM auto-filled by site)"]),
+    el("summary", {}, ["Change who receives it (admin)"]),
     el("div", { class: "more-details-grid" }, [
-      field("CEOs (auto-filled by site)", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
-      field("Planning GM (all groups)", el("input", { name: "gm_planning", type: "text", autocomplete: "off", value: defaultGm })),
+      field("CEO (filled from site)", el("input", { name: "ceo_name", type: "text", autocomplete: "off" })),
+      field("GM Planning", el("input", { name: "gm_planning", type: "text", autocomplete: "off", value: defaultGm })),
     ]),
   ]) as HTMLDetailsElement;
   return { node: details, details };
@@ -164,7 +179,7 @@ function attachComposerSubmit(
     }
     const verb = supersedes === null ? "added" : "updated";
     save.disabled = true;
-    save.textContent = "Saving...";
+    save.textContent = "Saving…";
     actions.save(parsed).then(
       () => {
         save.disabled = false;
@@ -173,7 +188,7 @@ function attachComposerSubmit(
       },
       (err: unknown) => {
         save.disabled = false;
-        save.textContent = supersedes === null ? "Save Issue" : "Save Update";
+        save.textContent = supersedes === null ? "Save issue" : "Save update";
         showMessage(message, errorText(err));
       },
     );
@@ -202,15 +217,22 @@ function resetComposerFields(
   setValue(formRef, "photo_key", "");
   setValue(formRef, "attachment_name", "");
   setValue(formRef, "attachment_mime", "");
-  autoFill.applyForSite(chosenSite, true);
   formRef.classList.remove("is-editing", "is-quick-update");
+  autoFill.applyForSite(chosenSite, true);
 }
 
 function updateAutofillStrip(strip: HTMLElement, form: HTMLFormElement, asOn: string, defaultGm: string): void {
   const startedOn = valueOf(form, "timeline") || asOn;
-  const ceo = valueOf(form, "ceo_name") || "Auto by site";
+  const ceo = valueOf(form, "ceo_name");
   const gm = valueOf(form, "gm_planning") || defaultGm;
-  strip.textContent = `Auto-fixed: Aging ${agingDaysFrom(startedOn, asOn)}d (since ${startedOn}) · CEO: ${ceo} · GM Planning: ${gm}`;
+  const days = agingDaysFrom(startedOn, asOn);
+  const ageText = days === 0 ? `Started today (${shortDay(startedOn, asOn)})` : `Open ${days} ${days === 1 ? "day" : "days"}, since ${shortDay(startedOn, asOn)}`;
+  const routeText = ceo !== "" ? `Goes to ${ceo} and ${gm} at 11:11` : `Goes to ${gm} at 11:11`;
+  strip.replaceChildren(
+    el("span", { class: "autofill-label" }, ["Filled in for you"]),
+    el("span", { class: "autofill-item" }, [ageText]),
+    el("span", { class: "autofill-item" }, [routeText]),
+  );
 }
 
 function bindSiteRefresh(
@@ -266,13 +288,18 @@ function applyRowToComposer(
   if (elements.routingDetails !== null) elements.routingDetails.open = false;
   elements.quickBanner.hidden = false;
   elements.quickBanner.replaceChildren(
-    el("div", { class: "quick-context-meta" }, [`${row.site_name} · ${row.criticality || "High"} · ${row.aging_days}d`]),
+    el("div", { class: "quick-context-meta" }, [
+      el("span", { class: "site-pill" }, [row.site_name]),
+      el("span", { class: "tag", "data-tone": (row.criticality || "high").toLowerCase() }, [`${row.criticality || "High"} priority`]),
+      el("span", { class: "tag", "data-tone": "age-ok" }, [`${row.aging_days} days`]),
+    ]),
     el("div", { class: "quick-context-issue" }, [row.issue]),
+    ...(row.current_status ? [el("div", { class: "quick-context-last" }, [`Last status: ${row.current_status}`])] : []),
   );
   elements.noChangeBtn.hidden = false;
-  elements.title.textContent = `Quick Update: ${row.site_name}`;
-  elements.modePill.textContent = "5s Update";
-  elements.save.textContent = "Save Update";
+  elements.title.textContent = "Update issue";
+  elements.modePill.textContent = row.site_name;
+  elements.save.textContent = "Save update";
   elements.cancel.hidden = false;
   hideMessage(elements.message);
   openSheet();
@@ -285,9 +312,9 @@ function resetComposerMode(elements: Omit<ComposerEls, "autofillStrip" | "asOn" 
   if (elements.routingDetails !== null) elements.routingDetails.open = false;
   elements.quickBanner.hidden = true;
   elements.noChangeBtn.hidden = true;
-  elements.title.textContent = "Quick Log Site Issue";
-  elements.modePill.textContent = "New Issue";
-  elements.save.textContent = "Save Issue";
+  elements.title.textContent = "New issue";
+  elements.modePill.textContent = "About 15 seconds";
+  elements.save.textContent = "Save issue";
   elements.cancel.hidden = true;
   hideMessage(elements.message);
 }
@@ -295,10 +322,10 @@ function resetComposerMode(elements: Omit<ComposerEls, "autofillStrip" | "asOn" 
 function buildLauncherBar(onOpen: () => void): HTMLElement {
   return el("div", { class: "composer-launcher" }, [
     el("div", { class: "composer-launcher-copy" }, [
-      el("strong", {}, ["Log a site issue (15 sec)"]),
-      el("span", {}, ["Priority & CEO/GM auto-filled · Queues for 10:00 AM review & 11:11 AM brief"]),
+      el("strong", {}, ["Something blocking work?"]),
+      el("span", {}, ["Log it in about 15 seconds. Priority, CEO and GM are filled in for you."]),
     ]),
-    btn("btn btn-main composer-open-btn", ["+ Log Site Issue"], onOpen, { "data-action": "open-composer" }),
+    btn("btn btn-main composer-open-btn", ["Log an issue"], onOpen, { "data-action": "open-composer" }),
   ]);
 }
 
@@ -326,12 +353,12 @@ function assembleComposerForm(parts: {
   readonly cancel: HTMLButtonElement;
 }): HTMLFormElement {
   parts.editAllDetails.append(
-    el("summary", { class: "edit-all-summary" }, ["Edit site, priority, issue, impact, responsibility & start date"]),
+    el("summary", { class: "edit-all-summary" }, ["Edit the issue itself (site, priority, impact, responsibility, start date)"]),
     el("div", { class: "composer-flat-group" }, [
       el("div", { class: "form-field" }, [el("span", {}, ["Site"]), parts.siteNode]),
-      parts.critNode,
       parts.issueField,
-      el("div", { class: "form-field" }, [el("span", {}, ["Impact"]), parts.impactChips, parts.impactField]),
+      parts.critNode,
+      el("div", { class: "form-field" }, [el("span", {}, ["Impact on work (optional)"]), parts.impactChips, parts.impactField]),
       parts.respNode,
       parts.timelineNode,
     ]),
@@ -342,14 +369,14 @@ function assembleComposerForm(parts: {
     parts.quickBanner,
     parts.editAllDetails,
     el("div", { class: "composer-flat-group" }, [
-      el("div", { class: "status-field-head" }, [el("span", {}, ["Current status / Action taken"]), parts.noChangeBtn]),
+      el("div", { class: "status-field-head" }, [el("span", {}, ["What's happening now"]), parts.noChangeBtn]),
       parts.statusChips,
       parts.statusField,
       parts.photoNode,
     ]),
     parts.routingNode,
     parts.message,
-    el("div", { class: "composer-actions" }, [parts.save, parts.cancel, el("span", { class: "kbd-hint" }, ["Ctrl+Enter to save"])]),
+    el("div", { class: "composer-actions" }, [parts.cancel, parts.save, el("span", { class: "kbd-hint" }, ["Ctrl+Enter saves"])]),
   ]);
 }
 
@@ -359,12 +386,22 @@ function wrapComposerShell(formRef: HTMLFormElement, onLaunch: () => void): {
   readonly closeSheet: () => void;
 } {
   const backdrop = el("div", { class: "composer-backdrop" });
-  const sheet = el("div", { class: "composer-sheet" }, [el("div", { class: "sheet-handle", "aria-hidden": "true" }), formRef]);
+  const sheet = el("div", { class: "composer-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Issue form" }, [el("div", { class: "sheet-handle", "aria-hidden": "true" }), formRef]);
   const shell = el("div", { class: "composer-shell", "data-composer-shell": "true" });
-  const openSheet = (): void => shell.classList.add("is-open");
-  const closeSheet = (): void => shell.classList.remove("is-open");
+  const openSheet = (): void => {
+    shell.classList.add("is-open");
+    if (typeof document !== "undefined") document.documentElement.classList.add("sheet-open");
+  };
+  const closeSheet = (): void => {
+    shell.classList.remove("is-open");
+    if (typeof document !== "undefined") document.documentElement.classList.remove("sheet-open");
+  };
+  shell.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") closeSheet();
+  });
   shell.append(buildLauncherBar(onLaunch), backdrop, sheet);
   backdrop.addEventListener("click", closeSheet);
+  attachSheetDrag(sheet, backdrop, closeSheet);
   return { shell, openSheet, closeSheet };
 }
 
@@ -393,14 +430,14 @@ function buildComposerInputs(
   const respUi = buildResponsibilityField(knownOwners);
   const timelineUi = buildTimelineControl(asOn, opts.getForm, opts.refreshStrip);
   const photoUi = buildSplitMediaControl(opts.getForm, opts.uploadPhoto, opts.message);
-  const issueField = field("Issue / Blocker", autoTextarea({ name: "issue", required: "", placeholder: "Describe the site blocker or escalation..." }));
-  const statusInput = autoTextarea({ name: "current_status", placeholder: "Latest progress or action required..." });
-  const impactInput = el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "Schedule, cost, or milestone impact" }) as HTMLInputElement;
+  const issueField = field("What is the issue?", autoTextarea({ name: "issue", required: "", placeholder: "e.g. Pier P14 drawing revision not received", enterkeyhint: "next" }));
+  const statusInput = autoTextarea({ name: "current_status", placeholder: "e.g. Consultant promised the drawing by 5 pm today", enterkeyhint: "done" });
+  const impactInput = el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "e.g. Pier cap crew idle, 4-day delay", enterkeyhint: "next" }) as HTMLInputElement;
   const statusChips = buildChipStrip(STATUS_PRESET_CHIPS, () => statusInput, "status-chip");
   const impactChips = buildChipStrip(IMPACT_PRESET_CHIPS, () => impactInput, "impact-chip");
   statusInput.addEventListener("input", statusChips.sync);
   impactInput.addEventListener("input", impactChips.sync);
-  const noChangeBtn = btn("btn btn-no-change", ["Still Open / No Change"], () => {
+  const noChangeBtn = btn("btn btn-no-change", ["No change, still open"], () => {
     if (statusInput.value.trim() === "") statusInput.value = "Still open — follow-up ongoing (no change)";
     opts.getForm().requestSubmit();
   }, { "data-action": "quick-no-change", hidden: "" });
@@ -410,11 +447,11 @@ function buildComposerInputs(
 function createComposerEls() {
   return {
     message: messageLine(),
-    title: el("h3", {}, ["Quick Log Site Issue"]),
-    modePill: el("span", { class: "composer-mode" }, ["New Issue"]),
+    title: el("h3", {}, ["New issue"]),
+    modePill: el("span", { class: "composer-mode" }, ["About 15 seconds"]),
     autofillStrip: el("div", { class: "autofill-strip", "data-autofill": "summary" }, [""]),
     quickBanner: el("div", { class: "quick-context-banner", hidden: "" }),
-    save: el("button", { type: "submit", class: "btn btn-main" }, ["Save Issue"]) as HTMLButtonElement,
+    save: el("button", { type: "submit", class: "btn btn-main btn-save" }, ["Save issue"]) as HTMLButtonElement,
     cancel: el("button", { type: "button", class: "btn", "data-action": "cancel-issue", hidden: "" }, ["Cancel"]) as HTMLButtonElement,
     closeBtn: el("button", { type: "button", class: "btn-icon-close", "data-action": "close-composer", "aria-label": "Close issue form" }, ["✕"]) as HTMLButtonElement,
     editAllDetails: el("details", { class: "edit-all-details", open: "" }) as HTMLDetailsElement,
@@ -440,7 +477,7 @@ export function issueComposerBlock(
   const base = createComposerEls();
   const ref: { form: HTMLFormElement | null } = { form: null };
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
-  const autoFill = createAutoFiller(getForm, opts.siteExecMap, defaultGm);
+  const autoFill = createAutoFiller(getForm, opts.siteExecMap, defaultGm, opts.ownerForSite);
   const refreshStrip = (): void => updateAutofillStrip(base.autofillStrip, getForm(), asOn, defaultGm);
   const ui = buildComposerInputs(asOn, defaultSites, knownSites, knownOwners, {
     isAdmin, defaultGm, getForm, refreshStrip, autoFill, uploadPhoto: actions.uploadPhoto, message: base.message,

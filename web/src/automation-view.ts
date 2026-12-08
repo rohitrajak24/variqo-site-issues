@@ -28,44 +28,93 @@ function fmtIst(iso: string): string {
   }
 }
 
+function complianceTone(s: SiteComplianceSummary["sites"][number]): "is-green" | "is-red" | "is-amber" {
+  const incomplete = s.incomplete_count ?? 0;
+  if (s.updated_today && incomplete === 0) return "is-green";
+  if (s.stale_count > 0 || s.aged_14_count > 0 || incomplete > 0) return "is-red";
+  return "is-amber";
+}
+
+function complianceCounts(s: SiteComplianceSummary["sites"][number]): string {
+  const parts = [`${s.open_count} open`];
+  if (s.high_count > 0) parts.push(`${s.high_count} high`);
+  if ((s.held_count ?? 0) > 0) parts.push(`${s.held_count ?? 0} held`);
+  if (s.stale_count > 0) parts.push(`${s.stale_count} stale`);
+  return parts.join(", ");
+}
+
+/** Open issues at a site against the busiest site: high priority in coral, the rest in blue. */
+function siteLoadBar(open: number, high: number, peak: number): HTMLElement {
+  const bar = el("span", { class: "comp-bar", "aria-hidden": "true" });
+  const hi = el("span", { class: "comp-bar-high" });
+  const rest = el("span", { class: "comp-bar-rest" });
+  hi.style.width = `${(Math.min(high, open) / peak) * 100}%`;
+  rest.style.width = `${(Math.max(0, open - high) / peak) * 100}%`;
+  bar.append(hi, rest);
+  return bar;
+}
+
 export function siteComplianceStrip(
   compliance: SiteComplianceSummary,
   onPickSite: (siteName: string) => void,
 ): HTMLElement {
-  const chips = compliance.sites.map((s) => {
+  const order = { "is-red": 0, "is-amber": 1, "is-green": 2 } as const;
+  const sorted = [...compliance.sites].sort((a, b) => order[complianceTone(a)] - order[complianceTone(b)]);
+  const peakOpen = Math.max(1, ...sorted.map((s) => s.open_count));
+  const tiles = sorted.map((s) => {
     const incomplete = s.incomplete_count ?? 0;
-    const held = s.held_count ?? 0;
-    const cls = s.updated_today && incomplete === 0
-      ? "comp-chip is-green"
-      : s.stale_count > 0 || s.aged_14_count > 0 || incomplete > 0
-        ? "comp-chip is-red"
-        : "comp-chip is-amber";
-    const statusTxt = s.updated_today ? (incomplete > 0 ? `${incomplete} incomplete` : "Updated") : "Pending today";
-    const heldTag = held > 0 ? ` · ${held} held` : "";
+    const tone = complianceTone(s);
+    const statusTxt = s.updated_today ? (incomplete > 0 ? `Checked, ${incomplete} incomplete` : "Checked today") : "Not checked yet";
     return btn(
-      cls,
+      `comp-chip ${tone}`,
       [
         el("span", { class: "comp-site" }, [s.site_name]),
-        el("span", { class: "comp-meta" }, [`${statusTxt} · ${s.open_count} open${s.high_count > 0 ? ` · ${s.high_count}H` : ""}${heldTag}`]),
+        el("span", { class: "comp-status" }, [statusTxt]),
+        el("span", { class: "comp-meta" }, [complianceCounts(s)]),
+        siteLoadBar(s.open_count, s.high_count, peakOpen),
       ],
       () => onPickSite(s.site_name),
-      { "data-compliance-site": s.site_name },
+      { "data-compliance-site": s.site_name, "aria-label": `${s.site_name}: ${statusTxt}, ${complianceCounts(s)}. Show issues.` },
     );
   });
 
   const heldTotal = compliance.total_held ?? 0;
   const incTotal = compliance.total_incomplete ?? 0;
-  return el("section", { class: "card compliance-strip", "data-card": "site-compliance" }, [
+  const extras: string[] = [];
+  if (incTotal > 0) extras.push(`${incTotal} incomplete`);
+  if (heldTotal > 0) extras.push(`${heldTotal} held`);
+  if (compliance.total_stale > 0) extras.push(`${compliance.total_stale} stale`);
+  return el("section", { class: "compliance-strip", "data-card": "site-compliance" }, [
     el("div", { class: "compliance-head" }, [
-      el("div", { class: "compliance-title-wrap" }, [
-        el("h3", {}, ["Leadership Live Visibility (Partner / ED / Projects)"]),
-        el("span", { class: "schedule-pill" }, ["09:30 Nudge · 10:00 Review · 11:11 AM Client Send"]),
-      ]),
+      el("h3", {}, ["Sites"]),
       el("span", { class: "compliance-counts" }, [
-        `${compliance.updated_today_count}/${compliance.total_sites} updated · ${incTotal} incomplete · ${heldTotal} held · ${compliance.total_stale} stale`,
+        `${compliance.updated_today_count} of ${compliance.total_sites} checked${extras.length > 0 ? `, ${extras.join(", ")}` : ""}`,
       ]),
     ]),
-    el("div", { class: "compliance-chips" }, chips.length > 0 ? chips : [noData("No sites tracked yet.")]),
+    el("div", { class: "compliance-chips" }, tiles.length > 0 ? tiles : [noData("No sites are tracked yet.")]),
+  ]);
+}
+
+/** Compact list of the latest client WhatsApp replies for the admin Overview. */
+export function clientRepliesPreview(messages: readonly ClientWhatsappMessage[], limit: number, onSeeAll: () => void): HTMLElement {
+  const latest = messages.slice(0, limit);
+  const items = latest.map((m) => {
+    const who = m.sender_name || m.sender_phone;
+    const role = m.sender_role === "ceo" ? "CEO" : m.sender_role === "gm" ? "GM Planning" : "Client";
+    const href = resolveDownloadHref(m.media_url ?? "");
+    const kids: HTMLElement[] = [
+      el("div", { class: "reply-top" }, [el("strong", {}, [who]), el("span", { class: "reply-role" }, [role]), el("time", { datetime: m.received_at }, [fmtIst(m.received_at)])]),
+      el("p", { class: "reply-text" }, [m.message_text || "(no text)"]),
+    ];
+    if (href !== "") kids.push(el("a", { class: "photo-link-badge", href, target: "_blank", rel: "noopener" }, [m.media_name || "View file"]));
+    return el("li", { class: "reply-item" }, kids);
+  });
+  return el("section", { class: "replies-preview", "data-card": "client-replies-preview" }, [
+    el("div", { class: "section-head" }, [
+      el("h3", {}, ["Client replies"]),
+      messages.length > limit ? btn("btn btn-ghost btn-compact", [`All ${messages.length}`], onSeeAll, { "data-action": "see-all-replies" }) : el("span", {}),
+    ]),
+    latest.length > 0 ? el("ul", { class: "reply-list" }, items) : noData("No replies from CEOs or GMs yet."),
   ]);
 }
 
@@ -82,8 +131,8 @@ function resolveDownloadHref(rawUrl: string): string {
 export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): HTMLElement {
   if (messages.length === 0) {
     return el("section", { class: "card form-card", "data-card": "client-messages" }, [
-      el("h3", {}, ["Urgent Client Messages (CEO / GM Replies)"]),
-      noData("No incoming client WhatsApp replies received yet."),
+      el("h3", {}, ["Client replies"]),
+      noData("No replies from CEOs or GMs yet."),
     ]);
   }
   const rows = messages.map((m) => {

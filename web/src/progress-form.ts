@@ -9,6 +9,7 @@ import {
 } from "./composer-helpers";
 import type { SiteExecEntry } from "./client";
 import { btn, el } from "./dom";
+import { attachSheetDrag } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
 import {
   buildCompactActivityRow,
@@ -184,20 +185,25 @@ function wrapProgressShell(form: HTMLFormElement, closeBtn: HTMLButtonElement): 
 } {
   const shell = el("div", { class: "composer-shell", "data-progress-shell": "true" });
   const backdrop = el("div", { class: "composer-backdrop" });
-  const setOpen = (open: boolean): void => { shell.classList.toggle("is-open", open); };
+  const sheet = el("div", { class: "composer-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Progress form" }, [el("div", { class: "sheet-handle", "aria-hidden": "true" }), form]);
+  const setOpen = (open: boolean): void => {
+    shell.classList.toggle("is-open", open);
+    if (typeof document !== "undefined") document.documentElement.classList.toggle("sheet-open", open);
+  };
   shell.append(
     el("div", { class: "composer-launcher" }, [
       el("div", { class: "composer-launcher-copy" }, [
-        el("strong", {}, ["Log Daily Site Progress (20 sec)"]),
-        el("span", {}, ["Plans & FTM auto-carried · Sends for Partner/ED approval before 11:11 AM CEO brief"]),
+        el("strong", {}, ["Today's progress"]),
+        el("span", {}, ["Plans and month-to-date figures carry over. Just enter today's quantities. Partner/ED approve it before 11:11."]),
       ]),
-      btn("btn btn-main composer-open-btn", ["+ Log / Update Progress"], () => setOpen(true), { "data-action": "open-progress-form" }),
+      btn("btn btn-main composer-open-btn", ["Enter progress"], () => setOpen(true), { "data-action": "open-progress-form" }),
     ]),
     backdrop,
-    el("div", { class: "composer-sheet" }, [el("div", { class: "sheet-handle", "aria-hidden": "true" }), form]),
+    sheet,
   );
   closeBtn.addEventListener("click", () => setOpen(false));
   backdrop.addEventListener("click", () => setOpen(false));
+  attachSheetDrag(sheet, backdrop, () => setOpen(false));
   return { shell, setOpen };
 }
 
@@ -242,10 +248,10 @@ function attachProgressSubmit(
     const parsed = collectProgressInput(form, readActivities);
     if (typeof parsed === "string") { showMessage(errMsg, parsed); return; }
     saveBtn.disabled = true;
-    saveBtn.textContent = "Saving...";
+    saveBtn.textContent = "Saving…";
     onSave(parsed).then(
-      (saved) => { saveBtn.disabled = false; saveBtn.textContent = "Save & Submit for Approval"; onSuccess(saved); },
-      (err: unknown) => { saveBtn.disabled = false; saveBtn.textContent = "Save & Submit for Approval"; showMessage(errMsg, errorText(err)); },
+      (saved) => { saveBtn.disabled = false; saveBtn.textContent = "Save and send for approval"; onSuccess(saved); },
+      (err: unknown) => { saveBtn.disabled = false; saveBtn.textContent = "Save and send for approval"; showMessage(errMsg, errorText(err)); },
     );
   });
 }
@@ -271,11 +277,11 @@ export function progressFormBlock(
   const ref: { form: HTMLFormElement | null } = { form: null };
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
   let planEditing = false;
-  const planToggleBtn = btn("btn btn-ghost btn-compact", ["Edit Plans / FTM"], () => setPlanEditing(!planEditing), { "data-action": "toggle-plan-edit" });
+  const planToggleBtn = btn("btn btn-ghost btn-compact", ["Edit plan figures"], () => setPlanEditing(!planEditing), { "data-action": "toggle-plan-edit" });
   const setPlanEditing = (next: boolean): void => {
     planEditing = next;
     ref.form?.classList.toggle("is-plan-editing", next);
-    planToggleBtn.textContent = next ? "Done Editing Plans" : "Edit Plans / FTM";
+    planToggleBtn.textContent = next ? "Done editing plan" : "Edit plan figures";
   };
 
   const crSec = buildCrSection();
@@ -287,7 +293,7 @@ export function progressFormBlock(
     setValue(f, "site_name", sName);
     siteUi.syncChips(sName);
     const execs = lookupSiteExecs(sName, opts.siteExecMap, defaultGm);
-    routingStrip.textContent = execs !== null ? `Routes on approval (11:11 AM): CEO ${execs.ceo} · GM ${execs.gm}` : `Routes on approval (11:11 AM): GM Planning ${defaultGm}`;
+    routingStrip.textContent = execs !== null ? `Once approved, goes to ${execs.ceo} and ${execs.gm} at 11:11` : `Once approved, goes to ${defaultGm} at 11:11`;
     setValue(f, "report_date", data.report_date || asOn);
     setValue(f, "plan_month_cr", String(data.plan_month_cr));
     setValue(f, "plan_till_date_cr", String(data.plan_till_date_cr));
@@ -306,11 +312,11 @@ export function progressFormBlock(
     feedbackBanner.hidden = base.feedbackNote === "";
   };
 
-  const addActBtn = btn("btn btn-ghost btn-compact", ["+ Activity"], () => {
+  const addActBtn = btn("btn btn-ghost btn-compact", ["Add activity"], () => {
     setPlanEditing(true);
     acts.host.appendChild(acts.addRow({ name: "", unit: "MT", plan_ftm: 0, ach_ftm: 0, ach_day: 0 }, 0).node);
   });
-  const saveBtn = el("button", { type: "submit", class: "btn btn-main" }, ["Save & Submit for Approval"]) as HTMLButtonElement;
+  const saveBtn = el("button", { type: "submit", class: "btn btn-main btn-save" }, ["Save and send for approval"]) as HTMLButtonElement;
   const closeBtn = el("button", { type: "button", class: "btn-icon-close", "data-action": "close-progress-form", "aria-label": "Close progress form" }, ["✕"]);
   const form = assembleProgressForm({
     asOn, closeBtn, routingStrip, feedbackBanner, planToggleBtn, pasteBox: buildPasteImportBox(asOn, (d) => applyInput(d)), siteNode: siteUi.node, crNode: crSec.node, addActBtn, actListHost: acts.host, errMsg, saveBtn,

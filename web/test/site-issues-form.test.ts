@@ -85,15 +85,15 @@ describe("standalone mobile daily site escalation issues UI", () => {
     });
     root.replaceChildren(card);
 
-    expect(root.querySelectorAll("tbody tr").length).toBe(2);
+    expect(root.querySelectorAll("[data-entry]").length).toBe(2);
     expect(root.textContent).toContain("10 days");
-    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Auto-fixed: Aging 0d (since 2026-12-04)");
-    expect(root.querySelector('tbody td[data-label="Issue"]')).not.toBeNull();
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Started today (4 Dec)");
+    expect(root.querySelector('[data-entry] [data-label="Issue"]')).not.toBeNull();
 
     const filter = root.querySelector('select[name="site_filter"]') as HTMLSelectElement;
     filter.value = "Jaipur Corridor";
     filter.dispatchEvent(new Event("change"));
-    expect(root.querySelectorAll("tbody tr").length).toBe(1);
+    expect(root.querySelectorAll("[data-entry]").length).toBe(1);
     expect(root.textContent).toContain("Jaipur Corridor");
 
     filter.value = "";
@@ -116,23 +116,23 @@ describe("standalone mobile daily site escalation issues UI", () => {
 
     (form.querySelector('button[data-date-offset="-7"]') as HTMLButtonElement).click();
     expect((form.querySelector('input[name="timeline"]') as HTMLInputElement).value).toBe("2026-11-27");
-    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Aging 7d (since 2026-11-27)");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Open 7 days, since 27 Nov");
     expect(form.querySelector('input[name="opened_on"]')).toBeNull();
 
     // Search & priority filter chips narrow visible rows
     const searchBox = root.querySelector('input[name="issue_search"]') as HTMLInputElement;
     searchBox.value = "Night permit";
     searchBox.dispatchEvent(new Event("input"));
-    expect(root.querySelectorAll("tbody tr").length).toBe(1);
+    expect(root.querySelectorAll("[data-entry]").length).toBe(1);
     searchBox.value = "";
     searchBox.dispatchEvent(new Event("input"));
 
     (root.querySelector('button[data-crit-filter="High"]') as HTMLButtonElement).click();
-    expect(root.querySelectorAll("tbody tr").length).toBe(1);
+    expect(root.querySelectorAll("[data-entry]").length).toBe(1);
     (root.querySelector('button[data-crit-filter="all"]') as HTMLButtonElement).click();
-    expect(root.querySelectorAll("tbody tr").length).toBe(2);
+    expect(root.querySelectorAll("[data-entry]").length).toBe(2);
 
-    const updateBtn = root.querySelector('tr[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement;
+    const updateBtn = root.querySelector('[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement;
     updateBtn.click();
     const statusInput = form.querySelector('textarea[name="current_status"]') as HTMLTextAreaElement;
     statusInput.value = "18 piles/day after rig 2";
@@ -164,7 +164,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
     });
     expect(savedPayloads[1]?.supersedes).toBeUndefined();
 
-    const resolveBtn = root.querySelector('tr[data-entry="SI20261204060000cc22dd"] button[data-action="resolve-issue"]') as HTMLButtonElement;
+    const resolveBtn = root.querySelector('[data-entry="SI20261204060000cc22dd"] button[data-action="resolve-issue"]') as HTMLButtonElement;
     resolveBtn.click();
     await settle();
     expect(savedPayloads[2]).toMatchObject({
@@ -173,7 +173,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
       supersedes: "SI20261204060000cc22dd",
     });
 
-    const exportBtn = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Export Excel (.xlsx)") as HTMLButtonElement;
+    const exportBtn = root.querySelector('button[data-action="export-xlsx"]') as HTMLButtonElement;
     exportBtn.click();
     expect(exports).toEqual(["Site_Escalation_Tracker_2026-12-04.xlsx"]);
     const sheet = buildSiteIssuesExportSheet(LIST);
@@ -429,8 +429,9 @@ function handleMockWaAdmin(
     loginForm.dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
 
-    expect(root.querySelector("h1")?.textContent).toBe("Variqo Site Escalation Tracker");
-    expect(root.querySelectorAll("tbody tr").length).toBe(6); // 2 issues + 1 admin member + 1 WA channel + 1 WA event + 1 audit entry
+    expect(root.querySelector("h1")?.textContent).toBe("Site issues");
+    expect(root.querySelectorAll("[data-entry]").length).toBe(2); // 2 issue cards
+    expect(root.querySelectorAll("tbody tr").length).toBe(4); // 1 admin member + 1 WA channel + 1 WA event + 1 audit entry
     expect(root.querySelector('[data-card="admin-members"]')).not.toBeNull();
     const waCard = root.querySelector('[data-card="admin-whatsapp"]') as HTMLElement;
     expect(waCard).not.toBeNull();
@@ -636,21 +637,21 @@ function handleMockWaAdmin(
     (adminCard.querySelector('button[data-action="close-composer"]') as HTMLButtonElement).click();
     expect(shell.classList.contains("is-open")).toBe(false);
 
-    (adminCard.querySelector('tr[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement).click();
+    (adminCard.querySelector('[data-entry="SI20261204060000aa11bb"] button[data-action="update-issue"]') as HTMLButtonElement).click();
     expect(shell.classList.contains("is-open")).toBe(true);
     (adminCard.querySelector('button[data-action="cancel-issue"]') as HTMLButtonElement).click();
     expect(shell.classList.contains("is-open")).toBe(false);
 
     // Rows expose data-criticality for mobile left priority border
-    expect(adminCard.querySelector('tr[data-entry="SI20261204060000aa11bb"]')?.getAttribute("data-criticality")).toBe("High");
-    expect(adminCard.querySelector('tr[data-entry="SI20261204060000cc22dd"]')?.getAttribute("data-criticality")).toBe("Medium");
+    expect(adminCard.querySelector('[data-entry="SI20261204060000aa11bb"]')?.getAttribute("data-criticality")).toBe("High");
+    expect(adminCard.querySelector('[data-entry="SI20261204060000cc22dd"]')?.getAttribute("data-criticality")).toBe("Medium");
 
     // Interactive KPI filter toggles High Priority and resets on Open Issues
-    expect(adminCard.querySelectorAll("tbody tr").length).toBe(2);
+    expect(adminCard.querySelectorAll("[data-entry]").length).toBe(2);
     (adminCard.querySelector('button[data-kpi="high"]') as HTMLButtonElement).click();
-    expect(adminCard.querySelectorAll("tbody tr").length).toBe(1);
+    expect(adminCard.querySelectorAll("[data-entry]").length).toBe(1);
     (adminCard.querySelector('button[data-kpi="open"]') as HTMLButtonElement).click();
-    expect(adminCard.querySelectorAll("tbody tr").length).toBe(2);
+    expect(adminCard.querySelectorAll("[data-entry]").length).toBe(2);
 
     // mountSiteIssuesApp renders sticky mobile bottom nav wired to open composer sheet
     const navApi = createSiteIssuesApi(async (url) => {
@@ -701,7 +702,7 @@ function handleMockWaAdmin(
     await mountSiteIssuesApp(root, api);
     const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
     expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
-    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("CEO: Mr. Live CEO");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Mr. Live CEO");
     expect(form.querySelector("button[data-resp-chip]")).toBeNull();
     const respInput = form.querySelector('input[name="responsibility"]') as HTMLInputElement;
     respInput.value = "Mr. R. K. Verma";

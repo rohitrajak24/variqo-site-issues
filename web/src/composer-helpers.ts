@@ -75,7 +75,7 @@ export function siteControlFor(
     required: "",
     autocomplete: "off",
     list: "variqo-site-options",
-    placeholder: "Select or type site (e.g. SLB, Jaipur Metro)",
+    placeholder: "Type a site name",
     ...(singleLocked ? { class: "site-input-collapsed" } : {}),
   }) as HTMLInputElement;
 
@@ -98,7 +98,7 @@ export function siteControlFor(
   };
   const chipRowKids: HTMLElement[] = chipBtns.map((c) => c.button);
   if (singleLocked) {
-    const changeBtn = btn("site-change-link", ["Change"], () => {
+    const changeBtn = btn("site-change-link", ["Other site"], () => {
       input.classList.toggle("site-input-collapsed");
       if (!input.classList.contains("site-input-collapsed")) input.focus();
     }, { "data-action": "toggle-site-input" });
@@ -140,7 +140,7 @@ export function buildCriticalityControl(): { readonly node: HTMLElement; readonl
   };
   select.addEventListener("change", () => syncPills(select.value));
   const row = el("div", { class: "crit-pills", role: "group", "aria-label": "Criticality" }, [...pills.map((p) => p.button), select]);
-  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority (default High)"]), row]), syncPills };
+  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority"]), row]), syncPills };
 }
 
 export function buildTimelineControl(
@@ -149,11 +149,11 @@ export function buildTimelineControl(
   onChange: () => void,
 ): { readonly node: HTMLElement; readonly syncLabel: () => void } {
   const dateInput = el("input", { name: "timeline", type: "date", max: asOn, value: asOn }) as HTMLInputElement;
-  const summaryEl = el("span", { class: "timeline-summary-text" }, [`Started: Today (0d)`]);
+  const summaryEl = el("span", { class: "timeline-summary-text" }, [`Started today`]);
   const syncLabel = (): void => {
     const val = dateInput.value || asOn;
     const days = agingDaysFrom(val, asOn);
-    summaryEl.textContent = days === 0 ? `Started: Today (0d)` : `Started: ${val} (${days}d ago)`;
+    summaryEl.textContent = days === 0 ? `Started today` : `Started ${val} (${days} ${days === 1 ? "day" : "days"} ago)`;
   };
   const fire = (): void => {
     syncLabel();
@@ -181,7 +181,7 @@ export function buildTimelineControl(
     ),
   );
   const details = el("details", { class: "timeline-expander" }, [
-    el("summary", { class: "timeline-expander-summary" }, [summaryEl, el("span", { class: "timeline-change-pill" }, ["Change"])]),
+    el("summary", { class: "timeline-expander-summary" }, [summaryEl, el("span", { class: "timeline-change-pill" }, ["Change date"])]),
     el("div", { class: "timeline-wrap" }, [dateInput, el("div", { class: "date-chips" }, chipNodes)]),
   ]);
   return { node: details, syncLabel };
@@ -198,7 +198,7 @@ export function buildResponsibilityField(knownOwners: readonly string[]): {
     type: "text",
     autocomplete: "off",
     list: "variqo-resp-options",
-    placeholder: "Name of responsible person (filled by site team)",
+    placeholder: "Who is following up",
   });
   return {
     node: el("label", { class: "form-field" }, [

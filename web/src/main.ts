@@ -1,6 +1,8 @@
-// Standalone browser entrypoint with sleek header, PWA install, offline queue, compliance visibility & 11:11 AM drawers.
+// Browser entrypoint: role-based workspace (site team "Today" check-in vs admin Overview), compact app bar,
+// PWA install, offline queue, and admin tools grouped under one Admin tab.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
-import { automationAdminCard, clientMessagesCard, siteComplianceStrip } from "./automation-view";
+import { ageBars, priorityDonut } from "./overview-charts";
+import { automationAdminCard, clientMessagesCard, clientRepliesPreview, siteComplianceStrip } from "./automation-view";
 import {
   createSiteIssuesApi,
   type AuthConfig,
@@ -12,12 +14,13 @@ import {
 } from "./client";
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
-import { siteIssuesCard } from "./forms-site-issues";
-import { mobileBottomNav } from "./mobile-nav";
+import { isCheckedToday, siteIssuesCard } from "./forms-site-issues";
+import { mobileBottomNav, tabLabel, type WorkspaceTab } from "./mobile-nav";
 import { enqueueOfflineIssue, flushOfflineQueue, isOfflineNetworkError, loadOfflineQueue } from "./offline-queue";
 import { dailyProgressSection } from "./progress-view";
 import { registerVariqoPwa } from "./pwa";
-import type { SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
+import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
+import { laneBar, longDay, plural } from "./ui-format";
 import { whatsappAdminCard } from "./whatsapp-admin-view";
 
 function initialsFor(name: string): string {
@@ -27,43 +30,51 @@ function initialsFor(name: string): string {
   return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
 }
 
+function scopeLabelFor(member: MemberInfo): string {
+  if (member.role === "admin") return "Admin, all sites";
+  const sites = member.allowedSites ?? [];
+  return sites.length > 0 ? sites.join(", ") : "No site assigned yet";
+}
+
 function renderHeader(
   member: MemberInfo,
   asOn: string,
   onLogout: () => void,
   installTrigger: (() => Promise<boolean>) | null,
 ): HTMLElement {
-  const scopeLabel = member.role === "admin" ? "All Sites (Admin)" : (member.allowedSites ?? []).join(", ") || "No site assigned";
-  const badge = el("span", { class: "role-badge" }, [
-    el("span", { class: "avatar-dot", "aria-hidden": "true" }, [initialsFor(member.name)]),
-    `${member.name} · ${scopeLabel}`,
-  ]);
-  const signOutBtn = btn("btn btn-ghost", ["Sign Out"], onLogout, { "data-action": "logout" });
-  const headerActions: HTMLElement[] = [badge];
+  const menuItems: HTMLElement[] = [
+    el("div", { class: "account-id" }, [
+      el("strong", {}, [member.name]),
+      el("span", {}, [member.email]),
+      el("span", { class: "account-scope" }, [scopeLabelFor(member)]),
+    ]),
+  ];
   if (installTrigger !== null) {
-    headerActions.push(btn("btn btn-install", ["Install App"], () => void installTrigger(), { "data-action": "pwa-install" }));
+    menuItems.push(btn("menu-item", ["Install app on this phone"], () => void installTrigger(), { "data-action": "pwa-install" }));
   }
   if (member.role === "admin" && typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
-    headerActions.push(el("a", { class: "btn btn-ghost btn-back", href: "/" }, ["Back to Tools"]));
+    menuItems.push(el("a", { class: "menu-item btn-back", href: "/" }, ["Back to Variqo tools"]));
   }
-  headerActions.push(signOutBtn);
+  menuItems.push(btn("menu-item menu-danger", ["Sign out"], onLogout, { "data-action": "logout" }));
+  const account = el("details", { class: "account-menu" }, [
+    el("summary", { class: "avatar-btn", "aria-label": `Account: ${member.name}` }, [el("span", { class: "avatar-dot", "aria-hidden": "true" }, [initialsFor(member.name)])]),
+    el("div", { class: "account-pop" }, menuItems),
+  ]);
+  const sub = member.role === "admin" ? "Client brief 11:11" : scopeLabelFor(member);
   return el("header", { class: "app-header" }, [
     el("div", { class: "brand-wrap" }, [
       el("img", { class: "brand-logo", src: "./icons/variqo-logo.png", alt: "Variqo", width: "100", height: "40" }),
       el("div", { class: "header-brand-text" }, [
-        el("h1", {}, ["Variqo Site Escalation Tracker"]),
-        el("span", { class: "header-sub" }, [
-          el("span", { class: "live-dot", "aria-hidden": "true" }),
-          `As on ${asOn} · Auto-delivers 11:11 AM IST`,
-        ]),
+        el("h1", {}, ["Site issues"]),
+        el("span", { class: "header-sub" }, [el("time", { datetime: asOn }, [longDay(asOn)]), el("span", { class: "header-sep", "aria-hidden": "true" }), sub]),
       ]),
     ]),
-    el("div", { class: "header-meta" }, headerActions),
+    el("div", { class: "header-meta" }, [account]),
   ]);
 }
 
-function adminDrawer(title: string, countText: string, body: HTMLElement): HTMLElement {
-  return el("details", { class: "admin-drawer" }, [
+function adminDrawer(key: string, title: string, countText: string, body: HTMLElement): HTMLElement {
+  return el("details", { class: "admin-drawer", "data-drawer": key }, [
     el("summary", { class: "admin-drawer-summary" }, [
       el("span", {}, [title]),
       el("span", { class: "drawer-count" }, [countText]),
@@ -89,8 +100,7 @@ async function renderLoginScreen(root: HTMLElement, api: SiteIssuesApi, reload: 
   );
 }
 
-function appendAdminDrawers(
-  nodes: HTMLElement[],
+function buildAdminDrawers(
   members: readonly MemberInfo[],
   whatsappState: import("./client").WhatsappAdminState | null,
   automationState: AutomationState | null,
@@ -98,12 +108,15 @@ function appendAdminDrawers(
   auditLogs: readonly import("./client").AuditLogEntry[],
   api: SiteIssuesApi,
   render: () => Promise<void>,
-): void {
+): HTMLElement[] {
+  const nodes: HTMLElement[] = [];
+  nodes.push(adminDrawer("replies", "Client replies (CEO and GM WhatsApp)", plural(clientMessages.length, "reply", "replies"), clientMessagesCard(clientMessages)));
   if (automationState !== null) {
     nodes.push(
       adminDrawer(
-        "11:11 AM Daily Automation & PDF Archive",
-        `${automationState.recent_dispatches.length} dispatches`,
+        "automation",
+        "Daily schedule and PDF archive",
+        plural(automationState.recent_dispatches.length, "dispatch", "dispatches"),
         automationAdminCard(automationState, {
           runJob: async (job) => {
             await api.runAutomationJob?.(job);
@@ -115,15 +128,9 @@ function appendAdminDrawers(
   }
   nodes.push(
     adminDrawer(
-      "Urgent Client Messages (CEO / GM Replies)",
-      `${clientMessages.length} replies`,
-      clientMessagesCard(clientMessages),
-    ),
-  );
-  nodes.push(
-    adminDrawer(
-      "Team Access, WhatsApp Numbers & Sites",
-      `${members.length} members`,
+      "team",
+      "Team, WhatsApp numbers and sites",
+      plural(members.length, "person", "people"),
       adminMembersCard(members, async (input) => {
         await api.saveMember(input);
         await render();
@@ -133,8 +140,9 @@ function appendAdminDrawers(
   if (whatsappState !== null) {
     nodes.push(
       adminDrawer(
-        "WhatsApp CEO Routing & Delivery Log",
-        `${whatsappState.channels.length} CEOs · ${whatsappState.recent_events.length} events`,
+        "whatsapp",
+        "WhatsApp routing and delivery log",
+        `${plural(whatsappState.channels.length, "CEO")}, ${plural(whatsappState.recent_events.length, "event")}`,
         whatsappAdminCard(whatsappState, {
           saveChannel: (input) => api.saveWhatsappChannel(input).then(() => undefined),
           sendTest: (channelKey) => api.sendWhatsappTest(channelKey),
@@ -143,7 +151,8 @@ function appendAdminDrawers(
       ),
     );
   }
-  nodes.push(adminDrawer("Employee Activity & Edit Log", `${auditLogs.length} entries`, auditLogCard(auditLogs)));
+  nodes.push(adminDrawer("audit", "Who changed what", plural(auditLogs.length, "entry", "entries"), auditLogCard(auditLogs)));
+  return nodes;
 }
 
 function defaultSitesFor(member: MemberInfo): readonly string[] {
@@ -183,7 +192,7 @@ function saveWithOfflineFallback(api: SiteIssuesApi, asOn: string, member: Membe
     } catch (err) {
       if (!isOfflineNetworkError(err)) throw err;
       const count = enqueueOfflineIssue(entry);
-      onQueued(`Saved offline (${count} pending) — will auto-sync when online`);
+      onQueued(`No signal. Saved on this phone (${count} waiting) and will send when you're back online.`);
       return offlineDraftRow(entry, count, asOn, member.email);
     }
   };
@@ -192,14 +201,14 @@ function saveWithOfflineFallback(api: SiteIssuesApi, asOn: string, member: Membe
 function offlineBannerNode(api: SiteIssuesApi, onSynced: (notice: string) => void): HTMLElement | null {
   const queued = loadOfflineQueue();
   if (queued.length === 0) return null;
-  const syncBtn = btn("btn btn-main", [`Sync ${queued.length} Pending Now`], () => {
+  const syncBtn = btn("btn btn-main btn-compact", ["Send now"], () => {
     syncBtn.disabled = true;
     void flushOfflineQueue((entry) => api.save(entry)).then((res) => {
-      onSynced(res.flushed > 0 ? `Synced ${res.flushed} offline issue(s)` : "Still offline — queued safely");
+      onSynced(res.flushed > 0 ? `Sent ${plural(res.flushed, "saved issue")}` : "Still offline. Your issues stay saved on this phone.");
     });
   }, { "data-action": "sync-offline" });
-  return el("div", { class: "offline-banner", "data-offline-banner": "true" }, [
-    el("span", {}, [`${queued.length} issue draft(s) saved offline waiting to sync.`]),
+  return el("div", { class: "offline-banner", "data-offline-banner": "true", role: "status" }, [
+    el("span", {}, [`${plural(queued.length, "issue")} saved on this phone, waiting for signal.`]),
     syncBtn,
   ]);
 }
@@ -215,107 +224,218 @@ async function fetchDashboardData(api: SiteIssuesApi, isAdmin: boolean, includeR
   ]);
 }
 
-function selectSiteFilter(issuesCard: HTMLElement, siteName: string): void {
-  const filterSel = issuesCard.querySelector('select[name="site_filter"]') as HTMLSelectElement | null;
-  if (filterSel !== null) {
-    filterSel.value = siteName;
-    filterSel.dispatchEvent(new Event("change"));
-  }
-  issuesCard.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+function tabsFor(isAdmin: boolean): readonly WorkspaceTab[] {
+  return isAdmin ? ["overview", "issues", "progress", "admin"] : ["issues", "progress"];
 }
 
-function buildUnifiedMobileNav(
-  root: HTMLElement,
-  activeTab: "issues" | "progress",
+function buildModeTabs(
+  tabs: readonly WorkspaceTab[],
+  activeTab: WorkspaceTab,
   isAdmin: boolean,
-  canEnter: boolean,
-  onSwitchTab: (tab: "issues" | "progress") => void,
-): HTMLElement {
-  return mobileBottomNav({
-    activeTab,
-    isAdmin,
-    canEnter,
-    onIssues: () => {
-      if (activeTab !== "issues") {
-        onSwitchTab("issues");
-        return;
-      }
-      (root.querySelector(".issues-section-head") ?? root)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    },
-    onProgress: () => {
-      if (activeTab !== "progress") {
-        onSwitchTab("progress");
-        return;
-      }
-      (root.querySelector('[data-card="daily-progress"]') ?? root)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    },
-    onOpenComposer: () => {
-      const sel = activeTab === "progress" ? 'button[data-action="open-progress-form"]' : 'button[data-action="open-composer"], button[data-action="new-issue"]';
-      (root.querySelector(sel) as HTMLButtonElement | null)?.click();
-    },
-    onAdmin: () => {
-      if (activeTab !== "issues") {
-        onSwitchTab("issues");
-        return;
-      }
-      root.querySelector(".admin-drawer")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    },
-  });
-}
-
-function buildModeTabs(activeTab: "issues" | "progress", onSelect: (tab: "issues" | "progress") => void): HTMLElement {
-  return el("div", { class: "mode-tabs", role: "tablist", "aria-label": "Workspace mode" }, [
-    btn(activeTab === "issues" ? "mode-tab is-active" : "mode-tab", ["Site Escalations"], () => { if (activeTab !== "issues") onSelect("issues"); }, { role: "tab", "aria-selected": String(activeTab === "issues"), "data-mode-tab": "issues" }),
-    btn(activeTab === "progress" ? "mode-tab is-active" : "mode-tab", ["Daily Progress"], () => { if (activeTab !== "progress") onSelect("progress"); }, { role: "tab", "aria-selected": String(activeTab === "progress"), "data-mode-tab": "progress" }),
-  ]);
+  onSelect: (tab: WorkspaceTab) => void,
+): { readonly node: HTMLElement; readonly setActive: (tab: WorkspaceTab) => void } {
+  const buttons = tabs.map((tab) => ({
+    tab,
+    button: btn("mode-tab", [tabLabel(tab, isAdmin)], () => onSelect(tab), { role: "tab", "data-mode-tab": tab }),
+  }));
+  const setActive = (active: WorkspaceTab): void => {
+    for (const b of buttons) {
+      b.button.classList.toggle("is-active", b.tab === active);
+      b.button.setAttribute("aria-selected", String(b.tab === active));
+    }
+  };
+  setActive(activeTab);
+  return { node: el("div", { class: "mode-tabs", role: "tablist", "aria-label": "Workspace" }, buttons.map((b) => b.button)), setActive };
 }
 
 async function renderProgressNodes(
-  nodes: HTMLElement[],
   api: SiteIssuesApi,
   member: MemberInfo,
   canEnter: boolean,
   asOn: string,
   state: { readonly setNotice: (n: string | null) => void; readonly rerender: () => Promise<void> },
-): Promise<void> {
+): Promise<HTMLElement> {
   const progList: ProgressList = await (api.listProgress?.().catch(() => ({ as_on: asOn, rows: [] })) ?? Promise.resolve({ as_on: asOn, rows: [] }));
-  nodes.push(
-    dailyProgressSection(progList, canEnter, member.role === "admin", defaultSitesFor(member), {
-      save: (input) => api.saveProgress!(input),
-      reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
-      ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
-      ...(api.reviewProgress === undefined ? {} : { reviewProgress: api.reviewProgress }),
-      ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
-      ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
-    }),
-  );
+  return dailyProgressSection(progList, canEnter, member.role === "admin", defaultSitesFor(member), {
+    save: (input) => api.saveProgress!(input),
+    reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
+    ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
+    ...(api.reviewProgress === undefined ? {} : { reviewProgress: api.reviewProgress }),
+    ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
+    ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
+  });
 }
 
-function renderIssuesWorkspace(opts: {
-  readonly nodes: HTMLElement[];
-  readonly api: SiteIssuesApi;
-  readonly member: MemberInfo;
-  readonly canEnter: boolean;
-  readonly data: Awaited<ReturnType<typeof fetchDashboardData>>;
-  readonly state: { readonly includeResolved: boolean; readonly setNotice: (n: string | null) => void; readonly setIncludeResolved: (inc: boolean) => void; readonly rerender: () => Promise<void> };
-}): void {
-  const { nodes, api, member, canEnter, data, state } = opts;
-  const [list, members, whatsappState, auditLogs, automationState, clientMessages] = data;
+/** One-sentence status of the day, plus a lane bar of sites checked. */
+function overviewHero(list: SiteIssueList, automationState: AutomationState | null): HTMLElement {
+  const open = list.rows.filter((r) => r.resolved === 0);
+  let checkedSites: number;
+  let totalSites: number;
+  if (automationState !== null) {
+    checkedSites = automationState.compliance.updated_today_count;
+    totalSites = automationState.compliance.total_sites;
+  } else {
+    const sites = [...new Set(open.map((r) => r.site_name))];
+    totalSites = sites.length;
+    checkedSites = sites.filter((s) => open.some((r) => r.site_name === s && isCheckedToday(r, list.as_on))).length;
+  }
+  const high = open.filter((r) => r.criticality === "High").length;
+  const aged = open.filter((r) => r.aging_days >= 14).length;
+  const pending = totalSites - checkedSites;
+  const lead = pending === 0 && totalSites > 0 ? "Every site has checked in today." : `${checkedSites} of ${plural(totalSites, "site")} checked in today.`;
+  const detail: string[] = [`${plural(open.length, "issue")} open`];
+  if (high > 0) detail.push(`${high} high priority`);
+  if (aged > 0) detail.push(`${aged} older than 14 days`);
+  const waiting = automationState === null ? [] : automationState.compliance.sites.filter((s) => !s.updated_today).map((s) => s.site_name);
+  return el("section", { class: "overview-hero", "data-card": "overview-hero" }, [
+    el("p", { class: "hero-lead" }, [lead]),
+    laneBar(checkedSites, totalSites, "Sites checked in today"),
+    el("p", { class: "hero-detail" }, [`${detail.join(", ")}.`]),
+    ...(waiting.length > 0
+      ? [el("div", { class: "hero-waiting" }, [el("span", { class: "hero-waiting-label" }, ["Waiting on"]), ...waiting.map((n) => el("span", { class: "waiting-chip" }, [n]))])]
+      : []),
+  ]);
+}
+
+function buildOverviewPanel(parts: {
+  readonly list: SiteIssueList;
+  readonly automationState: AutomationState | null;
+  readonly issuesCard: HTMLElement;
+  readonly clientMessages: readonly ClientWhatsappMessage[];
+  readonly onPickSite: (site: string) => void;
+  readonly onShowIssues: () => void;
+  readonly onSeeAllReplies: () => void;
+}): HTMLElement {
+  const kids: HTMLElement[] = [overviewHero(parts.list, parts.automationState)];
+  if (parts.automationState !== null) kids.push(siteComplianceStrip(parts.automationState.compliance, parts.onPickSite));
+  const kpi = parts.issuesCard.querySelector("[data-kpi-strip]");
+  if (kpi instanceof HTMLElement) kids.push(kpi);
+  kids.push(priorityDonut(parts.list.rows), ageBars(parts.list.rows));
+  const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
+  if (queue instanceof HTMLElement) kids.push(queue);
+  kids.push(clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies));
+  const panel = el("div", { class: "overview-grid" }, kids);
+  panel.addEventListener("click", (ev) => {
+    const target = ev.target instanceof Element ? ev.target.closest("[data-kpi], [data-ceo-queue]") : null;
+    if (target !== null) parts.onShowIssues();
+  });
+  return panel;
+}
+
+interface DashState {
+  readonly activeTab: WorkspaceTab;
+  readonly pendingNotice: string | null;
+  readonly includeResolved: boolean;
+  readonly setTab: (tab: WorkspaceTab) => void;
+  readonly setNotice: (notice: string | null) => void;
+  readonly setIncludeResolved: (include: boolean) => void;
+  readonly rerender: () => Promise<void>;
+}
+
+function noticeNode(text: string): HTMLElement {
+  const node = el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [text]);
+  if (typeof window !== "undefined") window.setTimeout(() => node.classList.add("is-leaving"), 5000);
+  return node;
+}
+
+interface TabController {
+  readonly panelFor: (tab: WorkspaceTab, kids: readonly HTMLElement[]) => HTMLElement;
+  readonly showTab: (tab: WorkspaceTab) => void;
+  readonly current: () => WorkspaceTab;
+  readonly attach: (modeTabs: { readonly setActive: (tab: WorkspaceTab) => void }, nav: HTMLElement) => void;
+}
+
+/** Overview, Issues and Admin share one render and switch instantly; Progress loads its own data. */
+function createTabController(startTab: WorkspaceTab, isAdmin: boolean, state: DashState): TabController {
+  let current = startTab;
+  const panels = new Map<WorkspaceTab, HTMLElement>();
+  let modeTabs: { readonly setActive: (tab: WorkspaceTab) => void } | null = null;
+  let nav: HTMLElement | null = null;
+  const syncNav = (tab: WorkspaceTab): void => {
+    for (const b of Array.from(nav?.querySelectorAll<HTMLButtonElement>("button[data-mnav]") ?? [])) {
+      const on = b.dataset["mnav"] === tab;
+      b.classList.toggle("is-active", on);
+      if (b.dataset["mnav"] !== "log") b.setAttribute("aria-current", on ? "page" : "false");
+    }
+  };
+  return {
+    panelFor: (tab, kids) => {
+      const p = el("div", { class: "tab-panel", role: "tabpanel", "data-panel": tab, "aria-label": tabLabel(tab, isAdmin) }, kids);
+      p.hidden = tab !== startTab;
+      panels.set(tab, p);
+      return p;
+    },
+    showTab: (tab) => {
+      if (tab === current) return;
+      state.setTab(tab);
+      if (tab === "progress" || current === "progress") {
+        void state.rerender();
+        return;
+      }
+      current = tab;
+      for (const [key, p] of panels) p.hidden = key !== tab;
+      modeTabs?.setActive(tab);
+      syncNav(tab);
+      if (typeof window !== "undefined") window.scrollTo?.({ top: 0, behavior: "smooth" });
+    },
+    current: () => current,
+    attach: (tabs, navNode) => {
+      modeTabs = tabs;
+      nav = navNode;
+    },
+  };
+}
+
+function buildIssuesCardFor(api: SiteIssuesApi, member: MemberInfo, list: SiteIssueList, canEnter: boolean, state: DashState): HTMLElement {
+  const isAdmin = member.role === "admin";
   let offlineOverride: string | null = null;
-  const issuesCard = siteIssuesCard(list, canEnter, {
+  return siteIssuesCard(list, canEnter, {
     save: saveWithOfflineFallback(api, list.as_on, member, (m) => { offlineOverride = m; }),
     reload: (notice) => { state.setNotice(offlineOverride ?? notice ?? null); offlineOverride = null; void state.rerender(); },
     includeResolved: state.includeResolved,
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
     ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
-    ...(member.role === "admin" && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
+    ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
     ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
     ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
-  }, member.role === "admin" ? null : member.allowedSites, defaultSitesFor(member));
-  if (member.role === "admin" && clientMessages.length > 0) nodes.push(clientMessagesCard(clientMessages));
-  if (automationState !== null) nodes.push(siteComplianceStrip(automationState.compliance, (site) => selectSiteFilter(issuesCard, site)));
-  nodes.push(issuesCard);
-  if (member.role === "admin") appendAdminDrawers(nodes, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
+  }, isAdmin ? null : member.allowedSites, defaultSitesFor(member));
+}
+
+function buildAdminPanels(
+  tabs: TabController,
+  api: SiteIssuesApi,
+  card: HTMLElement,
+  data: Awaited<ReturnType<typeof fetchDashboardData>>,
+  state: DashState,
+): HTMLElement[] {
+  const [list, members, whatsappState, auditLogs, automationState, clientMessages] = data;
+  const drawers = buildAdminDrawers(members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
+  const adminPanel = tabs.panelFor("admin", [el("div", { class: "admin-list" }, drawers)]);
+  const openDrawer = (key: string): void => {
+    tabs.showTab("admin");
+    const d = adminPanel.querySelector(`[data-drawer="${key}"]`);
+    if (d instanceof HTMLDetailsElement) {
+      d.open = true;
+      d.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    }
+  };
+  const overview = buildOverviewPanel({
+    list,
+    automationState,
+    issuesCard: card,
+    clientMessages,
+    onPickSite: (site) => {
+      const filterSel = card.querySelector('select[name="site_filter"]');
+      if (filterSel instanceof HTMLSelectElement) {
+        filterSel.value = site;
+        filterSel.dispatchEvent(new Event("change"));
+      }
+      tabs.showTab("issues");
+    },
+    onShowIssues: () => tabs.showTab("issues"),
+    onSeeAllReplies: () => openDrawer("replies"),
+  });
+  return [tabs.panelFor("overview", [overview]), tabs.panelFor("issues", [card]), adminPanel];
 }
 
 async function renderDashboardScreen(
@@ -324,37 +444,48 @@ async function renderDashboardScreen(
   member: MemberInfo,
   installTrigger: (() => Promise<boolean>) | null,
   onLogout: () => void,
-  state: {
-    readonly activeTab: "issues" | "progress";
-    readonly pendingNotice: string | null;
-    readonly includeResolved: boolean;
-    readonly setTab: (tab: "issues" | "progress") => void;
-    readonly setNotice: (notice: string | null) => void;
-    readonly setIncludeResolved: (include: boolean) => void;
-    readonly rerender: () => Promise<void>;
-  },
+  state: DashState,
 ): Promise<void> {
-  const canEnter = member.role === "admin" || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
-  const data = await fetchDashboardData(api, member.role === "admin", state.includeResolved);
-  const header = renderHeader(member, data[0].as_on, onLogout, installTrigger);
-  const nodes: HTMLElement[] = [header, buildModeTabs(state.activeTab, (tab) => { state.setTab(tab); void state.rerender(); })];
+  const isAdmin = member.role === "admin";
+  const canEnter = isAdmin || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
+  const tabList = tabsFor(isAdmin);
+  const startTab: WorkspaceTab = tabList.includes(state.activeTab) ? state.activeTab : (tabList[0] ?? "issues");
+  const data = await fetchDashboardData(api, isAdmin, state.includeResolved);
+  const list = data[0];
+  const tabs = createTabController(startTab, isAdmin, state);
+
+  const modeTabs = buildModeTabs(tabList, startTab, isAdmin, tabs.showTab);
+  const nodes: HTMLElement[] = [renderHeader(member, list.as_on, onLogout, installTrigger), modeTabs.node];
   const offlineBanner = offlineBannerNode(api, (notice) => { state.setNotice(notice); void state.rerender(); });
   if (offlineBanner !== null) nodes.push(offlineBanner);
   if (state.pendingNotice !== null) {
-    nodes.push(el("div", { class: "toast-ok", role: "status", "data-toast": "save-ok" }, [state.pendingNotice]));
+    nodes.push(noticeNode(state.pendingNotice));
     state.setNotice(null);
   }
-  if (state.activeTab === "progress") {
-    await renderProgressNodes(nodes, api, member, canEnter, data[0].as_on, state);
+
+  if (startTab === "progress") {
+    nodes.push(tabs.panelFor("progress", [await renderProgressNodes(api, member, canEnter, list.as_on, state)]));
   } else {
-    renderIssuesWorkspace({ nodes, api, member, canEnter, data, state });
+    const card = buildIssuesCardFor(api, member, list, canEnter, state);
+    nodes.push(...(isAdmin ? buildAdminPanels(tabs, api, card, data, state) : [tabs.panelFor("issues", [card])]));
   }
-  nodes.push(
-    buildUnifiedMobileNav(root, state.activeTab, member.role === "admin", canEnter, (tab) => {
-      state.setTab(tab);
-      void state.rerender();
-    }),
-  );
+
+  const nav = mobileBottomNav({
+    activeTab: startTab,
+    isAdmin,
+    canEnter,
+    onTab: tabs.showTab,
+    onOpenComposer: () => {
+      if (tabs.current() === "progress") {
+        (root.querySelector('button[data-action="open-progress-form"]') as HTMLButtonElement | null)?.click();
+        return;
+      }
+      tabs.showTab("issues");
+      (root.querySelector('button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
+    },
+  });
+  tabs.attach(modeTabs, nav);
+  nodes.push(nav);
   root.replaceChildren(...nodes);
 }
 
@@ -363,7 +494,7 @@ export async function mountSiteIssuesApp(
   api: SiteIssuesApi = createSiteIssuesApi(),
   onAccessLogout: () => void = () => window.location.assign("/cdn-cgi/access/logout"),
 ): Promise<void> {
-  let activeTab: "issues" | "progress" = "issues";
+  let activeTab: WorkspaceTab | null = null;
   let pendingNotice: string | null = null;
   let includeResolved = false;
   let installTrigger: (() => Promise<boolean>) | null = null;
@@ -372,11 +503,16 @@ export async function mountSiteIssuesApp(
   });
 
   const render = async (): Promise<void> => {
-    root.replaceChildren(el("p", { class: "state" }, ["Loading site issues..."]));
+    if (root.childElementCount === 0 || root.querySelector(".app-header") === null) {
+      root.replaceChildren(el("p", { class: "state state-loading" }, ["Loading your issues…"]));
+    } else {
+      root.classList.add("is-refreshing");
+    }
     let member: MemberInfo;
     try {
       member = await api.me();
     } catch (err) {
+      root.classList.remove("is-refreshing");
       if (err instanceof ApiError && err.status === 401) {
         await renderLoginScreen(root, api, render);
         return;
@@ -392,8 +528,9 @@ export async function mountSiteIssuesApp(
         }
         void api.logout().then(() => render());
       };
+      const isAdmin = member.role === "admin";
       await renderDashboardScreen(root, api, member, installTrigger, doLogout, {
-        activeTab,
+        activeTab: activeTab ?? (isAdmin ? "overview" : "issues"),
         pendingNotice,
         includeResolved,
         setTab: (t) => { activeTab = t; },
@@ -403,6 +540,8 @@ export async function mountSiteIssuesApp(
       });
     } catch (err) {
       root.replaceChildren(el("p", { class: "state-error", role: "alert" }, [errorText(err)]));
+    } finally {
+      root.classList.remove("is-refreshing");
     }
   };
   if (typeof window !== "undefined") {
@@ -410,7 +549,7 @@ export async function mountSiteIssuesApp(
       if (loadOfflineQueue().length > 0) {
         void flushOfflineQueue((entry) => api.save(entry)).then((res) => {
           if (res.flushed > 0) {
-            pendingNotice = `Auto-synced ${res.flushed} offline issue(s)`;
+            pendingNotice = `Back online. Sent ${plural(res.flushed, "saved issue")}.`;
             void render();
           }
         });
