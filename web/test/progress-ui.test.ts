@@ -127,32 +127,33 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     expect(root.querySelector('[data-mobile-nav="true"]')).not.toBeNull();
   });
 
-  it("auto-carries yesterday plan/FTM, calculates pro-rata Plan Till Date, rolls Today live & renders approval/feedback controls", async () => {
+  it("defaults to yesterday (D-1), switches cleanly to day before (D-2), auto-carries baseline, rolls Day -> FTM live & renders approval/feedback controls", async () => {
     expect(calcProRataPlanTillDate(31, "2026-12-07")).toBe(7);
+    expect(calcProRataPlanTillDate(31, "2026-12-06")).toBe(6);
 
-    const yesterday = {
-      report_id: "PR_YEST",
+    const priorReport = {
+      report_id: "PR_PRIOR",
       site_name: "SAB",
-      report_date: "2026-12-06",
+      report_date: "2026-12-05",
       greeting: "",
       plan_month_cr: 31,
-      plan_till_date_cr: 6,
+      plan_till_date_cr: 5,
       achieved_till_date_cr: 10,
       achieved_day_cr: 0.5,
       activities: [{ name: "WMM", unit: "MT", plan_ftm: 1000, ach_ftm: 400, ach_day: 20 }],
       remarks: "",
       financial_pct: 32,
       whatsapp_text: "",
-      card_url: "/api/issues/progress/card?id=PR_YEST",
+      card_url: "/api/issues/progress/card?id=PR_PRIOR",
       entered_by: "sab.eng@variqo.in",
       entered_utc: "2026-12-06T09:00:00Z",
       approval_status: "approved" as const,
       reviewed_by: "ED",
       review_feedback: "",
     };
-    const todayRejected = {
-      ...yesterday,
-      report_id: "PR_TODAY_REJ",
+    const yesterdayRejected = {
+      ...priorReport,
+      report_id: "PR_YEST_REJ",
       site_name: "SLB",
       report_date: "2026-12-07",
       achieved_till_date_cr: 12,
@@ -164,45 +165,65 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     };
 
     const reviewedCalls: Array<{ id: string; decision: string; fb: string }> = [];
-    const sec = dailyProgressSection({ as_on: "2026-12-07", rows: [yesterday, todayRejected] }, true, true, ["SAB"], {
-      save: async (input) => ({ ...input, report_id: "PR_NEW", financial_pct: calcPct(input.achieved_till_date_cr, input.plan_month_cr), whatsapp_text: "", card_url: "", entered_by: "sab.eng@variqo.in", entered_utc: "2026-12-07T09:00:00Z" }),
+    const sec = dailyProgressSection({ as_on: "2026-12-08", rows: [priorReport, yesterdayRejected] }, true, true, ["SAB"], {
+      save: async (input) => ({ ...input, report_id: "PR_NEW", financial_pct: calcPct(input.achieved_till_date_cr, input.plan_month_cr), whatsapp_text: "", card_url: "", entered_by: "sab.eng@variqo.in", entered_utc: "2026-12-08T03:45:00Z" }),
       reload: () => {},
       reviewProgress: async (id, decision, fb) => {
         reviewedCalls.push({ id, decision, fb });
-        return { ...todayRejected, approval_status: decision };
+        return { ...yesterdayRejected, approval_status: decision };
       },
     });
     root.replaceChildren(sec);
 
-    // Pro-rata auto-fill for SAB (2026-12-07 out of 31 days -> 7 Cr) and Yesterday FTM = 10 Cr
+    // Logged in on 2026-12-08 -> defaults report_date to 2026-12-07 (Yesterday) and pro-rata Plan Till Date = 7 Cr
     const form = root.querySelector('form[data-form="site-progress"]') as HTMLFormElement;
+    const dateInput = form.querySelector('input[name="report_date"]') as HTMLInputElement;
+    const chipD1 = form.querySelector('button[data-progress-date-offset="-1"]') as HTMLButtonElement;
+    const chipD2 = form.querySelector('button[data-progress-date-offset="-2"]') as HTMLButtonElement;
+    expect(dateInput.value).toBe("2026-12-07");
+    expect(chipD1.classList.contains("is-active")).toBe(true);
+    expect(chipD2.classList.contains("is-active")).toBe(false);
     expect((form.querySelector('input[name="plan_month_cr"]') as HTMLInputElement).value).toBe("31");
     expect((form.querySelector('input[name="plan_till_date_cr"]') as HTMLInputElement).value).toBe("7");
     expect((form.querySelector('input[name="achieved_till_date_cr"]') as HTMLInputElement).value).toBe("10");
+    expect(form.querySelector('[data-progress-routing="true"]')?.textContent).toContain("10:00 AM");
+    expect(form.querySelector('[data-progress-routing="true"]')?.textContent).not.toContain("11:11");
 
-    // Typing Today auto-adds into Ach FTM
+    // Tap Day before (D-2 = 2026-12-06) -> switches report_date & recalculates pro-rata Plan Till Date = 6 Cr
+    chipD2.click();
+    expect(dateInput.value).toBe("2026-12-06");
+    expect(chipD2.classList.contains("is-active")).toBe(true);
+    expect(chipD1.classList.contains("is-active")).toBe(false);
+    expect((form.querySelector('input[name="plan_till_date_cr"]') as HTMLInputElement).value).toBe("6");
+
+    // Tap Yesterday (D-1 = 2026-12-07) -> returns to 2026-12-07 & pro-rata = 7 Cr
+    chipD1.click();
+    expect(dateInput.value).toBe("2026-12-07");
+    expect((form.querySelector('input[name="plan_till_date_cr"]') as HTMLInputElement).value).toBe("7");
+
+    // Typing Day qty auto-adds into Ach FTM
     const dayInput = form.querySelector(".prog-today-input") as HTMLInputElement;
     dayInput.value = "100";
     dayInput.dispatchEvent(new Event("input"));
     expect(form.textContent).toContain("FTM 400 → 500");
 
-    // Toggle Edit Plans / FTM
+    // Toggle Edit plan figures
     expect(form.classList.contains("is-plan-editing")).toBe(false);
     (form.querySelector('button[data-action="toggle-plan-edit"]') as HTMLButtonElement).click();
     expect(form.classList.contains("is-plan-editing")).toBe(true);
 
-    // Same-day SLB reload derives baseFtm = 5 - 1 = 4 and shows feedback banner
+    // SLB reload for 2026-12-07 derives baseFtm = 5 - 1 = 4 and shows feedback banner
     const siteInp = form.querySelector('input[name="site_name"]') as HTMLInputElement;
     siteInp.value = "SLB";
     siteInp.dispatchEvent(new Event("change"));
     expect(form.querySelector(".feedback-banner")?.textContent).toContain("Re-check EW qty with survey sheet");
     expect((form.querySelector('input[name="achieved_till_date_cr"]') as HTMLInputElement).value).toBe("12");
 
-    // Cards display approval badges, feedback banner & Admin Approve button
-    expect(root.querySelector('[data-progress-card="PR_YEST"] [data-approval-badge]')?.textContent).toContain("Approved by ED");
-    expect(root.querySelector('[data-progress-card="PR_TODAY_REJ"] [data-review-feedback="true"]')?.textContent).toContain("Re-check EW qty with survey sheet");
-    (root.querySelector('[data-progress-card="PR_TODAY_REJ"] button[data-action="review-approve"]') as HTMLButtonElement).click();
+    // Cards display Queued 10:00 AM badge, feedback banner & Admin Approve button
+    expect(root.querySelector('[data-progress-card="PR_PRIOR"] [data-approval-badge]')?.textContent).toContain("Approved by ED · Queued 10:00 AM");
+    expect(root.querySelector('[data-progress-card="PR_YEST_REJ"] [data-review-feedback="true"]')?.textContent).toContain("Re-check EW qty with survey sheet");
+    (root.querySelector('[data-progress-card="PR_YEST_REJ"] button[data-action="review-approve"]') as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 0));
-    expect(reviewedCalls).toEqual([{ id: "PR_TODAY_REJ", decision: "approved", fb: "" }]);
+    expect(reviewedCalls).toEqual([{ id: "PR_YEST_REJ", decision: "approved", fb: "" }]);
   });
 });

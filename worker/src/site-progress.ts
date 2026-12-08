@@ -1,6 +1,6 @@
 // Daily Site Progress persistence (append-only D1), PNG scorecard R2 cache & WhatsApp dispatch.
 import { type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
-import { istToday } from "./dates";
+import { istToday, istYesterday } from "./dates";
 import { HttpError } from "./http";
 import { listActiveMemberContacts } from "./members";
 import { renderProgressCardPng } from "./progress-card-png";
@@ -191,7 +191,7 @@ function parseProgressPayload(rawBody: string, now: Date): {
   }
   const siteName = cleanStr(body["site_name"], 80);
   if (siteName === "") throw bad("site_name is required");
-  const reportDate = cleanStr(body["report_date"], 20) || istToday(now);
+  const reportDate = cleanStr(body["report_date"], 20) || istYesterday(now);
   if (!PLAIN_DATE.test(reportDate)) throw bad("report_date must be YYYY-MM-DD");
   return {
     siteName,

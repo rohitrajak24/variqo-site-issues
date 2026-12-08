@@ -49,7 +49,7 @@ function cardTags(row: SiteIssueRow, opts: CardOpts, checked: boolean): HTMLElem
   }
   if (opts.isAdmin && !isResolved) {
     const held = row.client_hold === 1;
-    tags.push(el("span", { class: "tag", "data-tone": held ? "held" : "queued" }, [held ? "Held from 11:11 brief" : "In 11:11 brief"]));
+    tags.push(el("span", { class: "tag", "data-tone": held ? "held" : "queued" }, [held ? "Held from 10:00 brief" : "In 10:00 brief"]));
   }
   if (checked) tags.push(el("span", { class: "tag", "data-tone": "checked" }, ["Checked today"]));
   return el("div", { class: "issue-tags" }, tags);
@@ -136,7 +136,7 @@ export function buildCheckinHeader(rows: readonly SiteIssueRow[], asOn: string):
       ? "No open issues on your sites. Log one if something is blocking work."
       : left === 0
         ? "All open issues are checked. Nothing else is needed today."
-        : `Check the ${plural(left, "remaining issue")} before the 10:00 review. Tap No change if nothing moved.`;
+        : `Check the ${plural(left, "remaining issue")} before the 09:30 review. Tap No change if nothing moved.`;
   return el("section", { class: "checkin", "data-checkin": "true" }, [
     el("p", { class: "checkin-count" }, [
       el("strong", {}, [String(done)]),

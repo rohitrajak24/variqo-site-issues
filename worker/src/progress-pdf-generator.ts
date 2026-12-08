@@ -30,6 +30,14 @@ function activityTone(pct: number, expected: number | null, plan: number): Tone 
   return ratio >= 1 ? TONES.green : ratio >= 0.85 ? TONES.amber : TONES.coral;
 }
 
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+function shortReportDay(iso: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (m === null) return "report date";
+  return `${Number(m[2])} ${SHORT_MONTHS[Number(m[1]) - 1] ?? m[1]}`;
+}
+
 const cr = (v: number): string => `Rs. ${formatCompactNum(v)} Cr`;
 
 function drawCover(p: Page, r: ProgressReportData): number {
@@ -64,12 +72,13 @@ function drawMoneyPanel(p: Page, top: number, r: ProgressReportData): number {
   const x2 = M + CW - 18;
   const gap = Number((r.achieved_till_date_cr - r.plan_till_date_cr).toFixed(2));
   const balance = Math.max(0, Number((r.plan_month_cr - r.achieved_till_date_cr).toFixed(2)));
+  const dayTag = shortReportDay(r.report_date);
   const rows: ReadonlyArray<readonly [string, string, string]> = [
     ["Plan for the month", cr(r.plan_month_cr), C.ink],
-    ["Plan up to today", cr(r.plan_till_date_cr), C.ink],
-    ["Done up to today", cr(r.achieved_till_date_cr), pace.tone.ink],
+    [`Plan up to ${dayTag}`, cr(r.plan_till_date_cr), C.ink],
+    [`Done up to ${dayTag}`, cr(r.achieved_till_date_cr), pace.tone.ink],
     [gap >= 0 ? "Ahead of plan by" : "Behind plan by", cr(Math.abs(gap)), gap >= 0 ? C.greenInk : C.coralInk],
-    ["Added today", r.achieved_day_cr > 0 ? `+ ${cr(r.achieved_day_cr)}` : cr(0), r.achieved_day_cr > 0 ? C.greenInk : C.muted],
+    [`Added on ${dayTag}`, r.achieved_day_cr > 0 ? `+ ${cr(r.achieved_day_cr)}` : cr(0), r.achieved_day_cr > 0 ? C.greenInk : C.muted],
     ["Still to do this month", cr(balance), C.ink2],
   ];
   rows.forEach(([label, value, rgb], i) => {
@@ -81,7 +90,7 @@ function drawMoneyPanel(p: Page, top: number, r: ProgressReportData): number {
   p.round(M + 24, top + h - 15, 8, 3, 1.5, { fill: pace.tone.solid });
   p.text("R", 7.5, M + 36, top + h - 11.5, C.muted, "Done");
   p.line(M + 66, top + h - 17, M + 66, top + h - 9, C.ink, 1.6);
-  p.text("R", 7.5, M + 71, top + h - 11.5, C.muted, "Plan up to today");
+  p.text("R", 7.5, M + 71, top + h - 11.5, C.muted, `Plan up to ${dayTag}`);
   return top + h + 18;
 }
 
@@ -90,14 +99,15 @@ const COL = { name: M + 14, barW: 196, plan: M + 318, done: M + 392, today: M + 
 function drawActivityHead(p: Page, top: number, r: ProgressReportData): number {
   p.text("B", 14, M, top + 14, C.ink, "Work done by activity");
   p.round(M, top + 22, 28, 3, 1.5, { fill: C.orange });
+  const dayTag = shortReportDay(r.report_date);
   const hasExp = (expectedShare(r) ?? 0) > 0;
-  const legend = hasExp ? "Bar: done so far against the month plan. Black line: where it should be by today." : "Bar: done so far against the month plan.";
+  const legend = hasExp ? `Bar: done so far against the month plan. Black line: where it should be by ${dayTag}.` : "Bar: done so far against the month plan.";
   p.text("R", 8.5, M + CW, top + 13, C.muted, fit(legend, "R", 8.5, CW - 180), "right");
   const y = top + 46;
   p.text("B", 8, COL.name, y, C.muted, "Activity");
   p.text("B", 8, COL.plan, y, C.muted, "Month plan", "right");
   p.text("B", 8, COL.done, y, C.muted, "Done so far", "right");
-  p.text("B", 8, COL.today, y, C.muted, "Today", "right");
+  p.text("B", 8, COL.today, y, C.muted, dayTag, "right");
   p.text("B", 8, COL.pctRight, y, C.muted, "% of plan", "right");
   p.line(M, y + 8, M + CW, y + 8, C.line, 0.75);
   return y + 10;

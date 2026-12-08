@@ -34,6 +34,8 @@ describe("Daily Progress PDF", () => {
     const pdf = text([BASE]);
     expect(pdf).toContain("(Daily Progress)");
     expect(pdf).toContain("(Work value this month)");
+    expect(pdf).toContain("(Plan up to 7 Dec)");
+    expect(pdf).toContain("(Added on 7 Dec)");
     expect(pdf).not.toContain("BEHIND PLAN");
     expect(pdf).toContain("(Work done by activity)");
     expect(pdf).toContain("(Segment casting)");

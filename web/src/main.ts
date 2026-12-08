@@ -60,7 +60,7 @@ function renderHeader(
     el("summary", { class: "avatar-btn", "aria-label": `Account: ${member.name}` }, [el("span", { class: "avatar-dot", "aria-hidden": "true" }, [initialsFor(member.name)])]),
     el("div", { class: "account-pop" }, menuItems),
   ]);
-  const sub = member.role === "admin" ? "Client brief 11:11" : scopeLabelFor(member);
+  const sub = member.role === "admin" ? "Client brief 10:00 AM" : scopeLabelFor(member);
   return el("header", { class: "app-header" }, [
     el("div", { class: "brand-wrap" }, [
       el("img", { class: "brand-logo", src: "./icons/variqo-logo.png", alt: "Variqo", width: "100", height: "40" }),

@@ -156,7 +156,7 @@ async function handleApproveCommand(
   await replyToReviewerFree(
     env,
     reviewer.phone,
-    `✅ Approved by ${reviewer.label}: ${sitesCsv}. Queued for next 11:11 AM IST CEO & GM send.`,
+    `✅ Approved by ${reviewer.label}: ${sitesCsv}. Queued for next 10:00 AM IST CEO & GM send.`,
     fetcher,
   );
   await notifyOtherReviewers(
@@ -164,8 +164,8 @@ async function handleApproveCommand(
     allReviewers,
     reviewer.phone,
     sitesCsv,
-    `ℹ️ *${reviewer.label} approved* Daily Progress for *${sitesCsv}* (queued for next 11:11 AM IST CEO & GM send).`,
-    `${reviewer.label} approved ${sitesCsv} for 11:11 AM send.`,
+    `ℹ️ *${reviewer.label} approved* Daily Progress for *${sitesCsv}* (queued for next 10:00 AM IST CEO & GM send).`,
+    `${reviewer.label} approved ${sitesCsv} for 10:00 AM send.`,
     now,
     fetcher,
   );

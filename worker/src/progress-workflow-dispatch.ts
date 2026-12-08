@@ -1,4 +1,4 @@
-// Batched Partner/ED 10:00 AM progress review, site feedback fan-out & 11:11 AM approved CEO/GM dispatch.
+// Batched Partner/ED 09:30 AM progress review, site feedback fan-out & 10:00 AM approved CEO/GM dispatch.
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { HttpError } from "./http";
@@ -49,7 +49,7 @@ export async function listProgressReportsByStatus(
 function summarizeReportLine(r: ProgressReportOut, includeApprover: boolean): string {
   const pct = calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr);
   const byTag = includeApprover && r.reviewed_by ? ` _(Approved by ${r.reviewed_by})_` : "";
-  return `• *${r.site_name}* (${formatShortDate(r.report_date)}): *${pct}%* · ₹${formatCompactNum(r.achieved_till_date_cr)}/${formatCompactNum(r.plan_month_cr)} Cr · Today +₹${formatCompactNum(r.achieved_day_cr)} Cr${byTag}`;
+  return `• *${r.site_name}* (${formatShortDate(r.report_date)}): *${pct}%* · ₹${formatCompactNum(r.achieved_till_date_cr)}/${formatCompactNum(r.plan_month_cr)} Cr · Day +₹${formatCompactNum(r.achieved_day_cr)} Cr${byTag}`;
 }
 
 export async function notifySiteTeamOfProgressFeedback(
@@ -154,7 +154,7 @@ export async function notifyPartnerEdOfProgressResubmission(
   const msg = [
     `*${report.site_name} PROGRESS UPDATED AFTER ${prevStatus.toUpperCase()}* (${report.report_date})`,
     `Updated by ${actorName}: *${pct}%* (₹${formatCompactNum(report.achieved_till_date_cr)}/${formatCompactNum(report.plan_month_cr)} Cr · Today +₹${formatCompactNum(report.achieved_day_cr)} Cr)`,
-    `Reply *Approve ${report.site_name}* to queue for next 11:11 AM CEO send, or *Hold ${report.site_name} <reason>*.`,
+    `Reply *Approve ${report.site_name}* to queue for next 10:00 AM CEO send, or *Hold ${report.site_name} <reason>*.`,
   ].join("\n");
   for (const r of reviewers) {
     if (r.phone === "") continue;
@@ -170,7 +170,7 @@ export async function notifyPartnerEdOfProgressResubmission(
         messageText: msg,
         templateParams: [
           sanitizeParam(`${report.site_name} (${report.report_date})`, 100),
-          sanitizeParam(`Updated by ${actorName} (${pct}%). Reply 'Approve ${report.site_name}' for next 11:11 AM.`, 200),
+          sanitizeParam(`Updated by ${actorName} (${pct}%). Reply 'Approve ${report.site_name}' for next 10:00 AM.`, 200),
           sanitizeParam(portalUrl, 200),
         ],
         templateName: nudgeTpl,
@@ -188,8 +188,8 @@ function buildReviewPromptPayload(
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const siteCsv = pending.map((r) => r.site_name).join(", ");
   const messageText = [
-    `*VARIQO 10:00 AM — DAILY PROGRESS APPROVAL* (${asOn})`,
-    `*${pending.length} site(s)* awaiting Partner/ED approval for 11:11 AM CEO send:`,
+    `*VARIQO 09:30 AM — DAILY PROGRESS APPROVAL* (${asOn})`,
+    `*${pending.length} site(s)* awaiting Partner/ED approval for 10:00 AM CEO send:`,
     ...pending.slice(0, 10).map((r) => summarizeReportLine(r, true)),
     "",
     "Reply in WhatsApp:",
@@ -254,7 +254,7 @@ export async function sendBatchedProgressReviewToPartnerEd(
         refId,
         {
           scopeKey: "progress_review",
-          scopeLabel: `10:00 AM Progress Review (${rev.label})`,
+          scopeLabel: `09:30 AM Progress Review (${rev.label})`,
           recipientName: rev.name,
           channel: "whatsapp",
           target: rev.phone,
@@ -369,7 +369,7 @@ async function dispatchCeoApprovedBatch(opts: {
     id,
     {
       scopeKey: `${ch.channel_key}_progress`,
-      scopeLabel: `11:11 AM Progress - ${ch.ceo_name}`,
+      scopeLabel: `10:00 AM Progress - ${ch.ceo_name}`,
       recipientName: ch.ceo_name,
       channel: "whatsapp",
       target: ch.ceo_target,
@@ -422,7 +422,7 @@ async function dispatchGmApprovedBatch(
         id,
         {
           scopeKey: "gm_planning_progress",
-          scopeLabel: `11:11 AM Progress - ${gm.name}`,
+          scopeLabel: `10:00 AM Progress - ${gm.name}`,
           recipientName: gm.name,
           channel: "whatsapp",
           target: gm.target,
@@ -437,7 +437,7 @@ async function dispatchGmApprovedBatch(
   return records;
 }
 
-export async function dispatchApprovedProgressAt1111(
+export async function dispatchApprovedProgressAt1000(
   env: WorkerEnv,
   asOn: string,
   now: Date,

@@ -1,4 +1,4 @@
-// Cloudflare R2 storage & HMAC-signed access for site issue attachments (photos, PDFs, Office files) & 11:11 AM PDFs.
+// Cloudflare R2 storage & HMAC-signed access for site issue attachments (photos, PDFs, Office files) & 10:00 AM PDFs.
 import { encodeBase64Url, type TeamMember, type WorkerEnv } from "./auth";
 import { istToday } from "./dates";
 import { HttpError } from "./http";

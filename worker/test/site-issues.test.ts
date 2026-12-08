@@ -724,7 +724,7 @@ describe("standalone variqo-site-issues worker", () => {
       });
       return new Response(JSON.stringify({ message_id: "br-1" }), { status: 200, headers: { "content-type": "application/json" } });
     };
-    await handleScheduledCron("41 5 * * *", bridgeEnv, NOW, bridgeFetcher);
+    await handleScheduledCron("30 4 * * *", bridgeEnv, NOW, bridgeFetcher);
     // CEO Alpha (+919811110001) is blocked from external send; GM Sir (+919811110099) receives without CEO leak
     expect(bridgeCalls.some((c) => c.body["target"] === "+919811110001")).toBe(false);
     expect(bridgeCalls.some((c) => c.body["target"] === "+919811110099")).toBe(true);
@@ -774,7 +774,7 @@ describe("standalone variqo-site-issues worker", () => {
     expect(startedEntry["aging_days"]).toBe(14);
   });
 
-  it("supports 1-tap R2 site photos, signed links, Resend email PDF, and 9:00 / 9:45 / 10:30 AM cron automation", async () => {
+  it("supports 1-tap R2 site photos, signed links, Resend email PDF, and 9:00 / 9:30 / 10:00 AM cron automation", async () => {
     const adminJwt = await signAccessJwt("admin@example.com");
     const uploadReq = new Request("https://issues.example/api/v2/photos?site=Site%20Alpha", {
       method: "POST",
@@ -845,9 +845,9 @@ describe("standalone variqo-site-issues worker", () => {
       return fakeKeyFetcher();
     };
 
+    await handleScheduledCron("30 3 * * *", autoEnv, NOW, autoFetcher);
     await handleScheduledCron("0 4 * * *", autoEnv, NOW, autoFetcher);
     await handleScheduledCron("30 4 * * *", autoEnv, NOW, autoFetcher);
-    await handleScheduledCron("41 5 * * *", autoEnv, NOW, autoFetcher);
 
     expect(resendCalls.some((c) => JSON.stringify(c.to).includes("ceo.alpha@client.example") && Array.isArray(c.attachments))).toBe(true);
     expect(resendCalls.some((c) => JSON.stringify(c.to).includes("gm.planning@client.example") && Array.isArray(c.attachments))).toBe(true);

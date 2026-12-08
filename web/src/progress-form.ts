@@ -1,7 +1,8 @@
 // 20-second phone-first Daily Site Progress form:
-// - Zero greeting, auto-carry-forward baseline, pro-rata Plan Till Date & live Today -> FTM auto-add
-// - 1-tap "Edit Plans / FTM" toggle gives site team full access to adjust any plan or cumulative FTM
+// - Defaults to D-1 (Yesterday) with 1-tap Yesterday / Day before chips, auto-carry-forward & live FTM auto-add
+// - 1-tap "Edit plan figures" toggle gives site team full access to adjust any plan or cumulative FTM
 import {
+  addDaysIso,
   DEFAULT_GM_PLANNING,
   KNOWN_SITES,
   lookupSiteExecs,
@@ -13,6 +14,7 @@ import { attachSheetDrag } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
 import {
   buildCompactActivityRow,
+  buildProgressDateControl,
   numVal,
   pctToneClass,
   round4,
@@ -21,12 +23,14 @@ import {
 } from "./progress-form-helpers";
 import {
   calcPct,
+  calcProRataPlanTillDate,
   fmtCompact,
   parseRawProgressText,
   type ProgressActivity,
   type ProgressReportInput,
   type ProgressReportRow,
 } from "./progress-parser";
+import { shortDay } from "./ui-format";
 
 function buildPasteImportBox(
   asOn: string,
@@ -59,10 +63,11 @@ function buildPasteImportBox(
   ]) as HTMLDetailsElement;
 }
 
-function buildCrSection(): {
+function buildCrSection(initialDayLabel: string): {
   readonly node: HTMLElement;
   readonly syncCrPct: () => void;
   readonly setBaseFtm: (base: number) => void;
+  readonly setDateLabel: (dayText: string) => void;
 } {
   let baseFtmCr = 0;
   const mkNum = (name: string) =>
@@ -102,18 +107,23 @@ function buildCrSection(): {
     field("Plan Till Date (Cr)", planD),
     field("Achieved FTM (Direct Edit)", achD),
   ]);
+  const dayField = field(`Achieved on ${initialDayLabel} (Cr) — auto-adds to FTM`, dayCr);
+  const dayLabelSpan = dayField.querySelector("span");
   return {
     node: el("div", { class: "composer-flat-group" }, [
       head,
       el("div", { class: "progress-bar-track" }, [fill]),
       summaryMeta,
-      field("Achieved Today (Cr) — auto-adds to FTM", dayCr),
+      dayField,
       planGrid,
     ]),
     syncCrPct,
     setBaseFtm: (b: number) => {
       baseFtmCr = b;
       syncCrPct();
+    },
+    setDateLabel: (dayText: string) => {
+      if (dayLabelSpan !== null) dayLabelSpan.textContent = `Achieved on ${dayText} (Cr) — auto-adds to FTM`;
     },
   };
 }
@@ -141,14 +151,15 @@ function collectProgressInput(form: HTMLFormElement, getActivities: () => Progre
 }
 
 function assembleProgressForm(parts: {
-  readonly asOn: string;
   readonly closeBtn: HTMLButtonElement;
   readonly routingStrip: HTMLElement;
   readonly feedbackBanner: HTMLElement;
   readonly planToggleBtn: HTMLButtonElement;
   readonly pasteBox: HTMLDetailsElement;
   readonly siteNode: HTMLElement;
+  readonly dateNode: HTMLElement;
   readonly crNode: HTMLElement;
+  readonly actHeadLabel: HTMLElement;
   readonly addActBtn: HTMLButtonElement;
   readonly actListHost: HTMLElement;
   readonly errMsg: HTMLElement;
@@ -165,21 +176,26 @@ function assembleProgressForm(parts: {
     el("div", { class: "composer-flat-group" }, [
       el("div", { class: "composer-section-grid" }, [
         el("div", { class: "form-field" }, [el("span", {}, ["Site"]), parts.siteNode]),
-        field("Report Date", el("input", { name: "report_date", type: "date", max: parts.asOn, value: parts.asOn })),
+        el("div", { class: "form-field" }, [el("span", {}, ["Progress Date (Yesterday / Day Before)"]), parts.dateNode]),
       ]),
     ]),
     parts.crNode,
     el("div", { class: "composer-flat-group" }, [
-      el("div", { class: "prog-cr-head" }, [el("span", { class: "composer-section-label" }, ["Activities (Enter Today Only)"]), parts.addActBtn]),
+      el("div", { class: "prog-cr-head" }, [parts.actHeadLabel, parts.addActBtn]),
       parts.actListHost,
-      field("Optional Note", el("input", { name: "remarks", type: "text", placeholder: "Key highlight or note for today (optional)" })),
+      field("Optional Note", el("input", { name: "remarks", type: "text", placeholder: "Key highlight or note for the day (optional)" })),
     ]),
     parts.errMsg,
     el("div", { class: "composer-actions" }, [parts.saveBtn]),
   ]);
 }
 
-function wrapProgressShell(form: HTMLFormElement, closeBtn: HTMLButtonElement): {
+function wrapProgressShell(
+  form: HTMLFormElement,
+  closeBtn: HTMLButtonElement,
+  asOn: string,
+  defaultDate: string,
+): {
   readonly shell: HTMLElement;
   readonly setOpen: (open: boolean) => void;
 } {
@@ -190,11 +206,13 @@ function wrapProgressShell(form: HTMLFormElement, closeBtn: HTMLButtonElement): 
     shell.classList.toggle("is-open", open);
     if (typeof document !== "undefined") document.documentElement.classList.toggle("sheet-open", open);
   };
+  const yLbl = shortDay(defaultDate, asOn);
+  const d2Lbl = shortDay(addDaysIso(asOn, -2), asOn);
   shell.append(
     el("div", { class: "composer-launcher" }, [
       el("div", { class: "composer-launcher-copy" }, [
-        el("strong", {}, ["Today's progress"]),
-        el("span", {}, ["Plans and month-to-date figures carry over. Just enter today's quantities. Partner/ED approve it before 11:11."]),
+        el("strong", {}, [`Daily site progress (${yLbl})`]),
+        el("span", {}, [`Defaults to yesterday (${yLbl}); tap ${d2Lbl} for 2 days back. Review 09:30 AM · CEO send 10:00 AM.`]),
       ]),
       btn("btn btn-main composer-open-btn", ["Enter progress"], () => setOpen(true), { "data-action": "open-progress-form" }),
     ]),
@@ -256,6 +274,77 @@ function attachProgressSubmit(
   });
 }
 
+function bindDirtyTracking(form: HTMLFormElement, onDirty: () => void): void {
+  const dirtyFields = new Set(["plan_month_cr", "plan_till_date_cr", "achieved_till_date_cr", "achieved_day_cr", "remarks"]);
+  form.addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (!(t instanceof HTMLInputElement)) return;
+    if (dirtyFields.has(t.name) || t.closest("[data-prog-activity]") !== null) onDirty();
+  });
+}
+
+function writeProgressFields(
+  f: HTMLFormElement,
+  data: ProgressReportInput,
+  ctx: {
+    readonly defaultSite: string;
+    readonly defaultDate: string;
+    readonly defaultGm: string;
+    readonly opts: ProgressFormOptions;
+    readonly routingStrip: HTMLElement;
+    readonly syncSiteChips: (s: string) => void;
+    readonly syncDateUi: (iso: string) => void;
+    readonly setBaseFtm: (b: number) => void;
+    readonly renderActs: (bases: ReadonlyArray<{ readonly activity: ProgressActivity; readonly baseFtm: number }>) => void;
+    readonly baseCr?: number;
+    readonly actBases?: ReadonlyArray<{ readonly activity: ProgressActivity; readonly baseFtm: number }>;
+  },
+): void {
+  const sName = data.site_name || ctx.defaultSite;
+  const effectiveDate = data.report_date || ctx.defaultDate;
+  setValue(f, "site_name", sName);
+  ctx.syncSiteChips(sName);
+  const execs = lookupSiteExecs(sName, ctx.opts.siteExecMap, ctx.defaultGm);
+  ctx.routingStrip.textContent = execs !== null ? `Once approved, goes to ${execs.ceo} and ${execs.gm} at 10:00 AM` : `Once approved, goes to ${ctx.defaultGm} at 10:00 AM`;
+  setValue(f, "report_date", effectiveDate);
+  ctx.syncDateUi(effectiveDate);
+  setValue(f, "plan_month_cr", String(data.plan_month_cr));
+  setValue(f, "plan_till_date_cr", String(data.plan_till_date_cr));
+  setValue(f, "achieved_till_date_cr", String(data.achieved_till_date_cr));
+  setValue(f, "achieved_day_cr", String(data.achieved_day_cr));
+  setValue(f, "remarks", data.remarks);
+  ctx.setBaseFtm(ctx.baseCr ?? Math.max(0, round4(data.achieved_till_date_cr - data.achieved_day_cr)));
+  ctx.renderActs(ctx.actBases ?? data.activities.map((a) => ({ activity: a, baseFtm: Math.max(0, round4(a.ach_ftm - a.ach_day)) })));
+}
+
+function createProgressChrome(
+  asOn: string,
+  defaultDate: string,
+  onTogglePlan: () => void,
+  onAddActivity: () => void,
+) {
+  const errMsg = messageLine();
+  const routingStrip = el("div", { class: "autofill-strip", "data-progress-routing": "true" }, [""]);
+  const feedbackBanner = el("div", { class: "feedback-banner", hidden: "" }, [""]);
+  const planToggleBtn = btn("btn btn-ghost btn-compact", ["Edit plan figures"], onTogglePlan, { "data-action": "toggle-plan-edit" });
+  const actHeadLabel = el("span", { class: "composer-section-label" }, [`Activities (Enter ${shortDay(defaultDate, asOn)} Qty Only)`]);
+  const addActBtn = btn("btn btn-ghost btn-compact", ["Add activity"], onAddActivity);
+  const saveBtn = el("button", { type: "submit", class: "btn btn-main btn-save" }, ["Save and send for approval"]) as HTMLButtonElement;
+  const closeBtn = el("button", { type: "button", class: "btn-icon-close", "data-action": "close-progress-form", "aria-label": "Close progress form" }, ["✕"]);
+  return { errMsg, routingStrip, feedbackBanner, planToggleBtn, actHeadLabel, addActBtn, saveBtn, closeBtn };
+}
+
+function updateFeedbackBanner(elBanner: HTMLElement, statusLabel: string, feedbackNote: string): void {
+  elBanner.textContent = feedbackNote !== "" ? `${statusLabel || "Leadership feedback"}: "${feedbackNote}"` : "";
+  elBanner.hidden = feedbackNote === "";
+}
+
+function bindSiteEvents(form: HTMLFormElement, onSite: (site: string) => void): void {
+  const siteInputEl = form.elements.namedItem("site_name") as HTMLInputElement | null;
+  siteInputEl?.addEventListener("change", () => onSite(siteInputEl.value));
+  siteInputEl?.addEventListener("input", () => onSite(siteInputEl.value));
+}
+
 export function progressFormBlock(
   asOn: string,
   defaultSites: readonly string[],
@@ -270,63 +359,63 @@ export function progressFormBlock(
 } {
   const existingRows = opts.existingRows ?? [];
   const defaultGm = opts.defaultGm ?? DEFAULT_GM_PLANNING;
-  const errMsg = messageLine();
-  const routingStrip = el("div", { class: "autofill-strip", "data-progress-routing": "true" }, [""]);
-  const feedbackBanner = el("div", { class: "feedback-banner", hidden: "" }, [""]);
+  const defaultDate = addDaysIso(asOn, -1);
   const acts = createActivityManager();
   const ref: { form: HTMLFormElement | null } = { form: null };
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
-  let planEditing = false;
-  const planToggleBtn = btn("btn btn-ghost btn-compact", ["Edit plan figures"], () => setPlanEditing(!planEditing), { "data-action": "toggle-plan-edit" });
+  let isDirty = false;
   const setPlanEditing = (next: boolean): void => {
-    planEditing = next;
     ref.form?.classList.toggle("is-plan-editing", next);
-    planToggleBtn.textContent = next ? "Done editing plan" : "Edit plan figures";
+    ui.planToggleBtn.textContent = next ? "Done editing plan" : "Edit plan figures";
   };
-
-  const crSec = buildCrSection();
+  const ui = createProgressChrome(
+    asOn,
+    defaultDate,
+    () => setPlanEditing(!(ref.form?.classList.contains("is-plan-editing") ?? false)),
+    () => {
+      setPlanEditing(true);
+      acts.host.appendChild(acts.addRow({ name: "", unit: "MT", plan_ftm: 0, ach_ftm: 0, ach_day: 0 }, 0).node);
+    },
+  );
+  const crSec = buildCrSection(shortDay(defaultDate, asOn));
   const siteUi = siteControlFor(defaultSites, [...KNOWN_SITES, ...knownSites], () => getForm().elements.namedItem("site_name") as HTMLInputElement, (s) => applyBaseline(s), opts.isAdmin ?? true);
-
-  const applyInput = (data: ProgressReportInput, baseCr?: number, actBases?: ReadonlyArray<{ readonly activity: ProgressActivity; readonly baseFtm: number }>): void => {
-    const f = getForm();
-    const sName = data.site_name || defaultSites[0] || "";
-    setValue(f, "site_name", sName);
-    siteUi.syncChips(sName);
-    const execs = lookupSiteExecs(sName, opts.siteExecMap, defaultGm);
-    routingStrip.textContent = execs !== null ? `Once approved, goes to ${execs.ceo} and ${execs.gm} at 11:11` : `Once approved, goes to ${defaultGm} at 11:11`;
-    setValue(f, "report_date", data.report_date || asOn);
-    setValue(f, "plan_month_cr", String(data.plan_month_cr));
-    setValue(f, "plan_till_date_cr", String(data.plan_till_date_cr));
-    setValue(f, "achieved_till_date_cr", String(data.achieved_till_date_cr));
-    setValue(f, "achieved_day_cr", String(data.achieved_day_cr));
-    setValue(f, "remarks", data.remarks);
-    crSec.setBaseFtm(baseCr ?? Math.max(0, round4(data.achieved_till_date_cr - data.achieved_day_cr)));
-    acts.render(actBases ?? data.activities.map((a) => ({ activity: a, baseFtm: Math.max(0, round4(a.ach_ftm - a.ach_day)) })));
+  const dateUi = buildProgressDateControl(asOn, defaultDate, (newDate) => handleDateChange(newDate));
+  const syncDateUi = (iso: string): void => {
+    const lbl = shortDay(iso, asOn);
+    dateUi.syncChips(iso);
+    crSec.setDateLabel(lbl);
+    ui.actHeadLabel.textContent = `Activities (Enter ${lbl} Qty Only)`;
   };
-
-  const applyBaseline = (site: string): void => {
-    const base = solveBaselineForSite(site, asOn, existingRows);
+  const applyInput = (data: ProgressReportInput, baseCr?: number, actBases?: ReadonlyArray<{ readonly activity: ProgressActivity; readonly baseFtm: number }>): void => {
+    writeProgressFields(getForm(), data, {
+      defaultSite: defaultSites[0] || "", defaultDate, defaultGm, opts, routingStrip: ui.routingStrip, syncSiteChips: siteUi.syncChips, syncDateUi, setBaseFtm: crSec.setBaseFtm, renderActs: acts.render,
+      ...(baseCr === undefined ? {} : { baseCr }),
+      ...(actBases === undefined ? {} : { actBases }),
+    });
+    isDirty = false;
+  };
+  const applyBaseline = (site: string, targetDate?: string): void => {
+    const curDate = ref.form ? valueOf(ref.form, "report_date") : "";
+    const dateToUse = targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate) ? targetDate : (curDate || defaultDate);
+    const base = solveBaselineForSite(site, dateToUse, existingRows);
     applyInput(base.input, base.baseFtmCr, base.activityBases);
     setPlanEditing(base.openPlanEditor);
-    feedbackBanner.textContent = base.feedbackNote !== "" ? `${base.statusLabel || "Leadership feedback"}: "${base.feedbackNote}"` : "";
-    feedbackBanner.hidden = base.feedbackNote === "";
+    updateFeedbackBanner(ui.feedbackBanner, base.statusLabel, base.feedbackNote);
   };
-
-  const addActBtn = btn("btn btn-ghost btn-compact", ["Add activity"], () => {
-    setPlanEditing(true);
-    acts.host.appendChild(acts.addRow({ name: "", unit: "MT", plan_ftm: 0, ach_ftm: 0, ach_day: 0 }, 0).node);
-  });
-  const saveBtn = el("button", { type: "submit", class: "btn btn-main btn-save" }, ["Save and send for approval"]) as HTMLButtonElement;
-  const closeBtn = el("button", { type: "button", class: "btn-icon-close", "data-action": "close-progress-form", "aria-label": "Close progress form" }, ["✕"]);
+  const handleDateChange = (newDate: string): void => {
+    syncDateUi(newDate);
+    if (!isDirty) { applyBaseline(valueOf(getForm(), "site_name"), newDate); return; }
+    const pm = Number(valueOf(getForm(), "plan_month_cr"));
+    if (Number.isFinite(pm) && pm > 0) { setValue(getForm(), "plan_till_date_cr", String(calcProRataPlanTillDate(pm, newDate))); crSec.syncCrPct(); }
+  };
   const form = assembleProgressForm({
-    asOn, closeBtn, routingStrip, feedbackBanner, planToggleBtn, pasteBox: buildPasteImportBox(asOn, (d) => applyInput(d)), siteNode: siteUi.node, crNode: crSec.node, addActBtn, actListHost: acts.host, errMsg, saveBtn,
+    closeBtn: ui.closeBtn, routingStrip: ui.routingStrip, feedbackBanner: ui.feedbackBanner, planToggleBtn: ui.planToggleBtn, pasteBox: buildPasteImportBox(defaultDate, (d) => applyInput(d)), siteNode: siteUi.node, dateNode: dateUi.node, crNode: crSec.node, actHeadLabel: ui.actHeadLabel, addActBtn: ui.addActBtn, actListHost: acts.host, errMsg: ui.errMsg, saveBtn: ui.saveBtn,
   });
   ref.form = form;
-  const siteInputEl = form.elements.namedItem("site_name") as HTMLInputElement | null;
-  siteInputEl?.addEventListener("change", () => applyBaseline(siteInputEl.value));
-  siteInputEl?.addEventListener("input", () => applyBaseline(siteInputEl.value));
-  const { shell, setOpen } = wrapProgressShell(form, closeBtn);
-  applyBaseline(defaultSites[0] || knownSites[0] || "");
-  attachProgressSubmit(form, errMsg, saveBtn, () => acts.refs.map((r) => r.read()), onSave, (saved) => { setOpen(false); onSaved(saved); });
+  bindDirtyTracking(form, () => { isDirty = true; });
+  bindSiteEvents(form, (site) => applyBaseline(site));
+  const { shell, setOpen } = wrapProgressShell(form, ui.closeBtn, asOn, defaultDate);
+  applyBaseline(defaultSites[0] || knownSites[0] || "", defaultDate);
+  attachProgressSubmit(form, ui.errMsg, ui.saveBtn, () => acts.refs.map((r) => r.read()), onSave, (saved) => { setOpen(false); onSaved(saved); });
   return { node: shell, setOpen, prefill: (data) => { applyInput(data); setOpen(true); } };
 }

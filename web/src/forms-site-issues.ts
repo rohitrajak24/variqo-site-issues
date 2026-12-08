@@ -1,6 +1,6 @@
 // Phone-first Daily Site Escalation Issues workspace.
 // - Site team: "checked today" lane bar, issues split into To check / Checked today, big one-tap actions.
-// - Admin: KPI strip + 11:11 AM queue preview (main.ts lifts both into the Overview tab), filters, Hold/Include.
+// - Admin: KPI strip + 10:00 AM queue preview (main.ts lifts both into the Overview tab), filters, Hold/Include.
 // - Issue composer sheet, attachments, Variqo PDF and 11-column Excel export.
 import type { PhotoUploadResult, SiteExecEntry } from "./client";
 import { btn, el, sel } from "./dom";
@@ -130,7 +130,7 @@ function makeHoldHandler(actions: SiteIssuesActions, actionMsg: HTMLElement): (r
     actions
       .toggleHold(row.entry_id, nextHold)
       .then(
-        () => actions.reload(nextHold === 1 ? `Held ${row.site_name} issue from the 11:11 client brief` : `Included ${row.site_name} issue in the 11:11 client brief`),
+        () => actions.reload(nextHold === 1 ? `Held ${row.site_name} issue from the 10:00 client brief` : `Included ${row.site_name} issue in the 10:00 client brief`),
         (err: unknown) => showMessage(actionMsg, errorText(err)),
       );
   };
@@ -213,7 +213,7 @@ function buildCeoQueueStrip(
   return {
     node: el("div", { class: "ceo-queue-strip", "data-card": "ceo-queue-preview" }, [
       el("div", { class: "ceo-queue-head" }, [
-        el("h3", {}, ["11:11 client brief"]),
+        el("h3", {}, ["10:00 client brief"]),
         el("p", {}, ["Tap a recipient to see exactly which issues they will get."]),
       ]),
       el("div", { class: "ceo-queue-chips" }, buttons.map((b) => b.button)),
@@ -367,7 +367,7 @@ function createIssuesEditor(
     list.as_on,
     {
       save: actions.save,
-      onSaved: (verb) => actions.reload(verb === "added" ? "Issue saved. It goes to the 10:00 review and the 11:11 brief." : "Update saved"),
+      onSaved: (verb) => actions.reload(verb === "added" ? "Issue saved. It goes to the 09:30 review and the 10:00 brief." : "Update saved"),
       ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
     },
     defaultSites,

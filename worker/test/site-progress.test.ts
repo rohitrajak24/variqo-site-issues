@@ -170,7 +170,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(msgPayload.template.components[0]?.type).toBe("header");
   });
 
-  it("runs batched 10:00 AM Partner/ED WhatsApp approval, free 24h feedback to site team, resubmission & 11:11 AM approved CEO/GM dispatch", async () => {
+  it("runs 09:00 AM progress-missing nudge, 09:30 AM Partner/ED WhatsApp approval, free 24h feedback, resubmission & 10:00 AM approved CEO/GM dispatch", async () => {
     await seedTestMember("partner@variqo.in", "Partner", "admin", "+919800008801", []);
     await seedTestMember("ed@variqo.in", "ED", "admin", "+919800008802", []);
     await seedTestMember("sab.eng@variqo.in", "SAB Engineer", "editor", "+919800008803", ["SAB"]);
@@ -186,6 +186,20 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const meBody = (await meRes.json()) as { default_gm_planning: string; site_exec_map: Record<string, { ceo: string; gm: string }> };
     expect(meBody.default_gm_planning).toBe("Mr. Rakesh More");
     expect(meBody.site_exec_map["sab"]?.ceo).toBe("Mr. Pawan Saluja");
+
+    // 1b. Omitting report_date defaults to istYesterday(NOW) = 2026-12-06
+    const defaultDateRes = await handleRequest(
+      new Request("http://localhost/api/v2/progress", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...SAMPLE_PROGRESS, site_name: "SAB", report_date: "", greeting: "" }),
+      }),
+      localEnv("sab.eng@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(defaultDateRes.status).toBe(200);
+    const defaultDateBody = (await defaultDateRes.json()) as { report: { report_date: string } };
+    expect(defaultDateBody.report.report_date).toBe("2026-12-06");
 
     // 2. Save SAB and SLB progress for 2026-12-07 -> both start pending
     const saveProgress = async (email: string, site: string) => {
@@ -224,8 +238,15 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
       GM_PLANNING_TARGET: "+919800009999",
     });
 
-    // 3. 10:00 AM cron sends 1 batched PDF review each to Partner & ED
-    await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
+    // 2b. 09:00 AM cron (30 3 * * *) nudges site team when daily progress is missing (seed an extra site NAB with no progress)
+    await seedTestMember("nab.eng@variqo.in", "NAB Engineer", "editor", "+919800008805", ["NAB"]);
+    const beforeNudge = sentPayloads.length;
+    await handleScheduledCron("30 3 * * *", metaEnv, NOW, waFetcher);
+    const nudgeMsgs = sentPayloads.slice(beforeNudge);
+    expect(nudgeMsgs.some((m) => m.to === "919800008805" && m.rawBody.includes("Daily progress not submitted"))).toBe(true);
+
+    // 3. 09:30 AM cron sends 1 batched PDF review each to Partner & ED
+    await handleScheduledCron("0 4 * * *", metaEnv, NOW, waFetcher);
     expect(sentPayloads.some((p) => p.to === "919800008801" && p.template === "variqo_daily_brief_pdf_v1")).toBe(true);
     expect(sentPayloads.some((p) => p.to === "919800008802" && p.template === "variqo_daily_brief_pdf_v1")).toBe(true);
 
@@ -282,12 +303,12 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     );
     expect(forbidRev.status).toBe(403);
 
-    // 8. 11:11 AM cron dispatches ONLY approved SAB to CEO + GM, skips pending SLB, and does not double-send on repeat
-    const before1111 = sentPayloads.length;
-    await handleScheduledCron("41 5 * * *", metaEnv, NOW, waFetcher);
-    const msgs1111 = sentPayloads.slice(before1111);
-    const ceoProgMsg = msgs1111.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
-    const gmProgMsg = msgs1111.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
+    // 8. 10:00 AM cron dispatches ONLY approved SAB to CEO + GM, skips pending SLB, and does not double-send on repeat
+    const before1000 = sentPayloads.length;
+    await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
+    const msgs1000 = sentPayloads.slice(before1000);
+    const ceoProgMsg = msgs1000.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
+    const gmProgMsg = msgs1000.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
     expect(ceoProgMsg?.rawBody).toContain("SAB 35%");
     expect(ceoProgMsg?.rawBody).not.toContain("Approved by");
     expect(ceoProgMsg?.rawBody).not.toContain("Partner");
@@ -295,14 +316,14 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(gmProgMsg?.rawBody).toContain("SAB 35%");
     expect(gmProgMsg?.rawBody).not.toContain("Approved by");
     expect(gmProgMsg?.rawBody).not.toContain("Mr. Rakesh More");
-    expect(msgs1111.some((m) => m.rawBody.includes("SLB 35%"))).toBe(false);
+    expect(msgs1000.some((m) => m.rawBody.includes("SLB 35%"))).toBe(false);
     const sabDb = await TEST_ENV.DB_ISSUES.prepare("SELECT approval_status, reviewed_by, dispatched_to_ceo_at FROM site_progress_reports WHERE report_id = ?1").bind(sabRep.report_id).first<{ approval_status: string; reviewed_by: string; dispatched_to_ceo_at: string }>();
     expect(sabDb?.approval_status).toBe("approved");
     expect(sabDb?.reviewed_by).toBe("Partner");
     expect(sabDb?.dispatched_to_ceo_at).not.toBe("");
 
     const beforeRepeat = sentPayloads.length;
-    await handleScheduledCron("41 5 * * *", metaEnv, NOW, waFetcher);
+    await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
     expect(sentPayloads.slice(beforeRepeat).some((m) => m.rawBody.includes("approved site progress"))).toBe(false);
   });
 });

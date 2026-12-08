@@ -51,7 +51,7 @@ export function loginCard(
   const children: HTMLElement[] = [
     el("div", { class: "login-brand" }, [brand, el("h1", {}, ["Variqo Site Escalation Tracker"])]),
     el("p", { class: "state" }, [
-      "Internal portal for Site Team & Head Office input (CEOs receive automated 11:11 AM WhatsApp briefings).",
+      "Internal portal for Site Team & Head Office input (CEOs receive automated 10:00 AM WhatsApp briefings).",
     ]),
   ];
   if (authError !== null && authError !== "") {
@@ -145,7 +145,7 @@ export function adminMembersCard(
   });
   const table = entryTable(
     "Authorized team members",
-    "Site team members receive 09:30 AM nudges; Admins receive 09:30 AM compliance, 10:00 AM preview, and urgent client reply alerts",
+    "Site team members receive 09:00 AM nudges; Admins receive 09:00 AM compliance, 09:30 AM preview, and urgent client reply alerts",
     ["Email", "Name", "Role", "WhatsApp", "Assigned Sites", "Edit"],
     rows,
   );
@@ -156,8 +156,8 @@ const AUDIT_LABELS: Readonly<Record<string, string>> = {
   issue_created: "Created issue",
   issue_updated: "Updated issue",
   issue_resolved: "Resolved issue",
-  issue_held: "Held from 11:11 AM",
-  issue_released: "Included in 11:11 AM",
+  issue_held: "Held from 10:00 AM",
+  issue_released: "Included in 10:00 AM",
   site_issue_saved: "Saved issue",
   member_saved: "Updated access",
   whatsapp_route_saved: "Updated WA route",

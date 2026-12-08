@@ -12,6 +12,10 @@ export function istToday(now: Date): string {
   return `${ist.getUTCFullYear()}-${two(ist.getUTCMonth() + 1)}-${two(ist.getUTCDate())}`;
 }
 
+export function istYesterday(now: Date): string {
+  return istToday(new Date(now.getTime() - MS_PER_DAY));
+}
+
 function dayNumber(date: string): number | null {
   const parts = date.match(PLAIN_DATE);
   if (parts === null) {

@@ -227,7 +227,7 @@ function updateAutofillStrip(strip: HTMLElement, form: HTMLFormElement, asOn: st
   const gm = valueOf(form, "gm_planning") || defaultGm;
   const days = agingDaysFrom(startedOn, asOn);
   const ageText = days === 0 ? `Started today (${shortDay(startedOn, asOn)})` : `Open ${days} ${days === 1 ? "day" : "days"}, since ${shortDay(startedOn, asOn)}`;
-  const routeText = ceo !== "" ? `Goes to ${ceo} and ${gm} at 11:11` : `Goes to ${gm} at 11:11`;
+  const routeText = ceo !== "" ? `Goes to ${ceo} and ${gm} at 10:00 AM` : `Goes to ${gm} at 10:00 AM`;
   strip.replaceChildren(
     el("span", { class: "autofill-label" }, ["Filled in for you"]),
     el("span", { class: "autofill-item" }, [ageText]),

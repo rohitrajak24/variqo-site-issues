@@ -1,4 +1,4 @@
-// Executive Site Compliance Strip, 11:11 AM Daily Automation Console, and Urgent Client Replies.
+// Executive Site Compliance Strip, 10:00 AM Daily Automation Console, and Urgent Client Replies.
 import type {
   AutomationJobType,
   AutomationState,
@@ -159,9 +159,9 @@ export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): 
 
 function buildScheduleGrid(state: AutomationState, onRun: (job: AutomationJobType, button: HTMLButtonElement) => void): HTMLElement {
   const jobs: ReadonlyArray<{ readonly job: AutomationJobType; readonly title: string; readonly time: string; readonly desc: string }> = [
-    { job: "site_nudge", title: "1. Site & Leadership Nudge", time: state.schedule.site_nudge_ist, desc: "WhatsApp + Email alert to both Site Team & Leadership when a site hasn't updated or has incomplete entries." },
-    { job: "leadership_digest", title: "2. Leadership Pre-Send Review", time: state.schedule.leadership_digest_ist, desc: "Sends Partner, ED, Projects & Rohit the 10:00 AM preview PDF + summary before 11:11 AM delivery." },
-    { job: "daily_client_brief", title: "3. Client CEO & GM Brief", time: state.schedule.daily_client_brief_ist, desc: "Auto-sends isolated CEO & All-Sites GM Variqo PDF + attachments + formatted WhatsApp brief at 11:11 AM IST." },
+    { job: "site_nudge", title: "1. Site & Leadership Nudge", time: state.schedule.site_nudge_ist, desc: "WhatsApp + Email reminder at 09:00 AM to Site Team & Leadership when site issues or daily progress are pending or incomplete." },
+    { job: "leadership_digest", title: "2. Leadership Pre-Send Review", time: state.schedule.leadership_digest_ist, desc: "Sends Partner, ED, Projects & Rohit the 09:30 AM preview PDFs (Issues + Progress) before 10:00 AM delivery." },
+    { job: "daily_client_brief", title: "3. Client CEO & GM Brief", time: state.schedule.daily_client_brief_ist, desc: "Auto-sends isolated CEO & All-Sites GM Site Issue Sheet + approved Progress Sheet PDFs at 10:00 AM IST." },
   ];
   return el(
     "div",
@@ -194,7 +194,7 @@ function buildDispatchesTable(state: AutomationState): HTMLElement {
       el("td", { "data-label": "Note" }, [d.error_detail || d.provider_msg_id || "-"]),
     ]);
   });
-  return entryTable("11:11 AM Brief Dispatches & PDF Archive", "Every CEO brief is isolated to that CEO's sites and archived in R2", ["When (IST)", "Scope", "Recipient", "Issues", "Status", "PDF", "Receipt / Note"], rows);
+  return entryTable("10:00 AM Brief Dispatches & PDF Archive", "Every CEO brief is isolated to that CEO's sites and archived in R2", ["When (IST)", "Scope", "Recipient", "Issues", "Status", "PDF", "Receipt / Note"], rows);
 }
 
 export function automationAdminCard(
@@ -222,7 +222,7 @@ export function automationAdminCard(
   };
   return el("section", { class: "card form-card", "data-card": "admin-automation" }, [
     el("div", { class: "form-toolbar" }, [
-      el("h3", {}, ["11:11 AM Daily Automation & Dispatch Console"]),
+      el("h3", {}, ["10:00 AM Daily Automation & Dispatch Console"]),
       el("div", { class: "auto-transports" }, [
         el("span", { class: "role-badge", "data-auto-wa": state.whatsapp_transport }, [`WhatsApp: ${state.whatsapp_transport}`]),
         el("span", { class: "role-badge", "data-auto-email": state.email_transport }, [`Email: ${state.email_transport}`]),

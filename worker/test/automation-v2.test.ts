@@ -1,4 +1,4 @@
-// End-to-end tests for v2 09:30 / 10:00 / 11:11 AM IST workflow, holdbacks, universal files, Meta Media PDFs & incoming CEO/GM replies.
+// End-to-end tests for v2 09:00 / 09:30 / 10:00 AM IST workflow, holdbacks, universal files, Meta Media PDFs & incoming CEO/GM replies.
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { handleScheduledCron } from "../src/automation";
@@ -44,7 +44,7 @@ async function hmacSha256Hex(secret: string, body: string): Promise<string> {
   return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replies", () => {
+describe("v2 10:00 AM automation, holdbacks, universal files & urgent CEO replies", () => {
   beforeAll(async () => {
     const pair = (await crypto.subtle.generateKey(
       { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
@@ -55,7 +55,7 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
     publicJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
   });
 
-  it("supports universal PDF upload, hold/release toggle, 09:30/10:00/11:11 Meta media crons, and incoming urgent webhook", async () => {
+  it("supports universal PDF upload, hold/release toggle, 09:00/09:30/10:00 Meta media crons, and incoming urgent webhook", async () => {
     const v2Env: WorkerEnv = {
       ...TEST_ENV,
       ACCESS_TEAM_DOMAIN: TEAM_DOMAIN,
@@ -180,7 +180,7 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
     expect(adminHold.status).toBe(200);
     expect(((await adminHold.json()) as { entry: { client_hold: number } }).entry.client_hold).toBe(1);
 
-    // 3) Run 09:30 AM Nudge, 10:00 AM Leadership Review, and 11:11 AM Client Brief with Meta Media API + Resend mocks
+    // 3) Run 09:00 AM Nudge, 09:30 AM Leadership Review, and 10:00 AM Client Brief with Meta Media API + Resend mocks
     const metaUploads: string[] = [];
     const metaMsgs: Array<{ to: string; template: string; wamid: string }> = [];
     const resendEmails: Array<{ to: string[]; subject: string; highPriority: boolean; attachmentCount: number }> = [];
@@ -211,18 +211,18 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
       return new Response("{}", { status: 200 });
     };
 
-    // 09:30 AM Nudge: SLB has 1 incomplete row + LBG not updated today -> notifies BOTH site team (+919811100002) and Partner (+919811100001)
-    await handleScheduledCron("0 4 * * *", v2Env, NOW, mockFetcher);
+    // 09:00 AM Nudge: SLB has 1 incomplete row + LBG not updated today -> notifies BOTH site team (+919811100002) and Partner (+919811100001)
+    await handleScheduledCron("30 3 * * *", v2Env, NOW, mockFetcher);
     expect(metaMsgs.some((m) => m.to === "919811100002" && m.template === "variqo_site_nudge_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919811100001" && m.template === "variqo_site_nudge_v1")).toBe(true);
 
-    // 10:00 AM Leadership Review: sends PDF + preview to Partner on WhatsApp + Email
-    await handleScheduledCron("30 4 * * *", v2Env, NOW, mockFetcher);
+    // 09:30 AM Leadership Review: sends PDF + preview to Partner on WhatsApp + Email
+    await handleScheduledCron("0 4 * * *", v2Env, NOW, mockFetcher);
     expect(metaMsgs.some((m) => m.to === "919811100001" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
-    expect(resendEmails.some((e) => e.subject.includes("10:00 AM Pre-Send Review") && e.attachmentCount === 1)).toBe(true);
+    expect(resendEmails.some((e) => e.subject.includes("09:30 AM Pre-Send Review") && e.attachmentCount === 1)).toBe(true);
 
-    // 11:11 AM Client Brief: uploads Variqo PDF + girder_rfi_12.pdf to Meta Media & Resend; skips held issue
-    await handleScheduledCron("41 5 * * *", v2Env, NOW, mockFetcher);
+    // 10:00 AM Client Brief: uploads Variqo PDF + girder_rfi_12.pdf to Meta Media & Resend; skips held issue
+    await handleScheduledCron("30 4 * * *", v2Env, NOW, mockFetcher);
     expect(metaUploads.length).toBeGreaterThanOrEqual(4);
     expect(metaMsgs.some((m) => m.to === "919822200001" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919822200001" && m.template === "variqo_site_attachment_v1")).toBe(true);
@@ -235,7 +235,13 @@ describe("v2 11:11 AM automation, holdbacks, universal files & urgent CEO replie
       v2Env,
       { now: () => NOW, keyFetcher: mockFetcher },
     );
-    const dashJson = (await dashRes.json()) as { recent_dispatches: Array<{ scope_key: string; pdf_url?: string }> };
+    const dashJson = (await dashRes.json()) as {
+      schedule: { site_nudge_ist: string; leadership_digest_ist: string; daily_client_brief_ist: string };
+      recent_dispatches: Array<{ scope_key: string; pdf_url?: string }>;
+    };
+    expect(dashJson.schedule.site_nudge_ist).toContain("09:00 IST");
+    expect(dashJson.schedule.leadership_digest_ist).toContain("09:30 IST");
+    expect(dashJson.schedule.daily_client_brief_ist).toContain("10:00 IST");
     const ceoPdfUrl = dashJson.recent_dispatches.find((d) => d.scope_key === "ceo_pawan")?.pdf_url;
     expect(ceoPdfUrl).toBeDefined();
     const parsedUrl = new URL(ceoPdfUrl as string);

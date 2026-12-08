@@ -109,7 +109,7 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     expect(pdf.indexOf("Pier P14 reinforcement")).toBeLessThan(pdf.indexOf("Batching plant sensor"));
   });
 
-  it("includes <=48h closed issues in 11:11 AM PDF/message and excludes >48h stale closed issues", async () => {
+  it("includes <=48h closed issues in 10:00 AM PDF/message and excludes >48h stale closed issues", async () => {
     const v2Env: WorkerEnv = {
       ...TEST_ENV,
       WHATSAPP_TRANSPORT: "meta",

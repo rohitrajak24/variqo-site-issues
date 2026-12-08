@@ -10,8 +10,8 @@ import type { SiteIssueRow } from "../src/site-issues";
 import type { WorkerEnv } from "../src/auth";
 
 const TEST_ENV = env as unknown as WorkerEnv;
-const TUE_NOW = new Date("2026-12-08T05:41:00Z"); // Tuesday 11:11 AM IST
-const MON_NOW = new Date("2026-12-07T05:41:00Z"); // Monday 11:11 AM IST
+const TUE_NOW = new Date("2026-12-08T04:30:00Z"); // Tuesday 10:00 AM IST
+const MON_NOW = new Date("2026-12-07T04:30:00Z"); // Monday 10:00 AM IST
 
 const HIGH_ROW: SiteIssueRow = {
   entry_id: "SI_INT_1",
@@ -223,7 +223,7 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
       if (url.endsWith("/messages")) tueWa.push(url);
       return new Response(JSON.stringify({ id: "m_ok", messages: [{ id: "w_ok" }] }), { status: 200 });
     };
-    await handleScheduledCron("41 5 * * *", cardEnv, TUE_NOW, tueFetcher);
+    await handleScheduledCron("30 4 * * *", cardEnv, TUE_NOW, tueFetcher);
     expect(tueWa.length).toBe(0);
 
     const monBodies: string[] = [];
@@ -235,7 +235,7 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
       }
       return new Response("{}", { status: 200 });
     };
-    await handleScheduledCron("41 5 * * *", cardEnv, MON_NOW, monFetcher);
+    await handleScheduledCron("30 4 * * *", cardEnv, MON_NOW, monFetcher);
     expect(monBodies.length).toBeGreaterThanOrEqual(1);
     expect(monBodies[0]).toContain('"type":"image"');
     expect(monBodies[0]).toContain("variqo_ceo_card_v4");

@@ -78,7 +78,7 @@ function buildChannelForm(
     field("Channel Key", el("input", { name: "channel_key", type: "text", required: "", placeholder: "ceo_pawan_saluja" })),
     field("CEO Name", el("input", { name: "ceo_name", type: "text", required: "", placeholder: "Mr. Pawan Saluja" })),
     field("CEO Target (+91... or ...@g.us)", el("input", { name: "ceo_target", type: "text", placeholder: "+9198... or 120363...@g.us" })),
-    field("CEO Email (10:30 AM PDF backup)", el("input", { name: "ceo_email", type: "email", placeholder: "ceo@client.com" })),
+    field("CEO Email (10:00 AM PDF backup)", el("input", { name: "ceo_email", type: "email", placeholder: "ceo@client.com" })),
     field("CC Targets (Name:Target, ...)", el("input", { name: "cc_targets", type: "text", placeholder: "GM Sir:+9198..." })),
     field("Assigned Sites (comma-separated)", el("input", { name: "allowed_sites", type: "text", placeholder: "SLB, LBG, SAB, NAB" })),
     field("Status", activeSel),

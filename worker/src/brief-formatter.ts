@@ -1,4 +1,4 @@
-// Pure executive WhatsApp & Email message formatters for 09:30 AM, 10:00 AM, and 11:11 AM IST briefs.
+// Pure executive WhatsApp & Email message formatters for 09:00 AM, 09:30 AM, and 10:00 AM IST briefs.
 import { ESCALATION_AGING_DAYS, type SiteComplianceItem, type SiteComplianceSummary } from "./compliance";
 import { formatShortDate } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
@@ -85,19 +85,21 @@ export function formatSiteNudgeText(
   site: SiteComplianceItem,
   asOn: string,
   portalUrl: string,
+  progressMissing = false,
 ): { readonly messageText: string; readonly templateParams: readonly string[]; readonly reason: string } {
   const reasons: string[] = [];
-  if (!site.updated_today) reasons.push("No update submitted today");
+  if (!site.updated_today) reasons.push("No issue update submitted today");
+  if (progressMissing) reasons.push("Daily progress not submitted");
   if (site.incomplete_count > 0) reasons.push(`${site.incomplete_count} incomplete issue(s) missing Priority/Responsibility/Current Status/Impact`);
   if (site.stale_count > 0) reasons.push(`${site.stale_count} stale issue(s) >=3d`);
   const reason = reasons.join("; ") || "Update required";
 
   const messageText = [
-    `*VARIQO 09:30 AM SITE UPDATE REMINDER* (${asOn})`,
+    `*VARIQO 09:00 AM SITE UPDATE REMINDER* (${asOn})`,
     `*Site:* ${site.site_name}`,
     `*Action Needed:* ${reason}.`,
     `*Open Issues:* ${site.open_count} (High: ${site.high_count} | Aged 14d+: ${site.aged_14_count})`,
-    `Please update properly on your phone before the 10:00 AM Leadership Review & 11:11 AM Client Brief:`,
+    `Please update site issues & daily progress on your phone before the 09:30 AM Team Review & 10:00 AM CEO Brief:`,
     `${portalUrl}/`,
   ].join("\n");
 
@@ -115,7 +117,7 @@ export function formatLeadershipNudgeText(
   portalUrl: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const lines = [
-    `*VARIQO 09:30 AM LEADERSHIP COMPLIANCE ALERT* (${asOn})`,
+    `*VARIQO 09:00 AM LEADERSHIP COMPLIANCE ALERT* (${asOn})`,
     `*${flagged.length} site(s)* have not updated today or have incomplete entries:`,
     ...flagged.slice(0, 10).map((f) => `• *${f.site.site_name}:* ${f.reason}`),
     `Live tracker: ${portalUrl}/`,
@@ -124,7 +126,7 @@ export function formatLeadershipNudgeText(
   const templateParams = [
     sanitizeParam(`Leadership Compliance Alert (${asOn})`, 100),
     sanitizeParam(`${flagged.length} site(s) pending/incomplete: ${siteCsv}`, 200),
-    sanitizeParam(`Review before 10:00 AM preview: ${portalUrl}/`, 200),
+    sanitizeParam(`Review before 09:30 AM preview: ${portalUrl}/`, 200),
   ];
   return { messageText: lines.join("\n"), templateParams };
 }
@@ -141,18 +143,18 @@ export function formatLeadershipPreviewText(opts: {
   const missing = opts.compliance.sites.filter((s) => !s.updated_today).map((s) => s.site_name);
   const incomplete = opts.compliance.sites.filter((s) => s.incomplete_count > 0).map((s) => `${s.site_name}(${s.incomplete_count})`);
   const lines = [
-    `*VARIQO 10:00 AM PRE-SEND REVIEW (BEFORE 11:11 AM CLIENT BRIEF)* (${opts.asOn})`,
-    `Ready to send at *11:11 AM IST*: *${opts.readyRows.length}* open (${opts.readyRows.filter((r) => r.criticality === "High").length} High) | *Held Back:* ${opts.heldRows.length}`,
+    `*VARIQO 09:30 AM PRE-SEND REVIEW (BEFORE 10:00 AM CLIENT BRIEF)* (${opts.asOn})`,
+    `Ready to send at *10:00 AM IST*: *${opts.readyRows.length}* open (${opts.readyRows.filter((r) => r.criticality === "High").length} High) | *Held Back:* ${opts.heldRows.length}`,
     `Updated today: *${opts.compliance.updated_today_count}/${opts.compliance.total_sites}* sites`,
     `Per-CEO Queue: ${opts.ceoCounts.join(" | ") || "None"}`,
     `Not updated today: ${missing.join(", ") || "None"}`,
     `Incomplete fields: ${incomplete.join(", ") || "None"}`,
-    `Review, edit, or tap *Hold* before 11:11 AM IST: ${opts.portalUrl}/`,
+    `Review, edit, or tap *Hold* before 10:00 AM IST: ${opts.portalUrl}/`,
     ...(opts.pdfUrl !== "" ? [`Preview PDF: ${opts.pdfUrl}`] : []),
   ];
   const templateParams = [
-    sanitizeParam(`10:00 AM Review Queue (${opts.asOn})`, 140),
-    sanitizeParam(`Ready 11:11 AM: ${opts.readyRows.length} | Held: ${opts.heldRows.length} | Updated: ${opts.compliance.updated_today_count}/${opts.compliance.total_sites}`, 220),
+    sanitizeParam(`09:30 AM Review Queue (${opts.asOn})`, 140),
+    sanitizeParam(`Ready 10:00 AM: ${opts.readyRows.length} | Held: ${opts.heldRows.length} | Updated: ${opts.compliance.updated_today_count}/${opts.compliance.total_sites}`, 220),
     sanitizeParam(`Missing: ${missing.join(", ") || "None"} | CEOs: ${opts.ceoCounts.join(" | ")}`, 220),
     sanitizeParam(opts.pdfUrl || `${opts.portalUrl}/`, 220),
   ];

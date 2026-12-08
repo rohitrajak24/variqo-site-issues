@@ -3052,6 +3052,12 @@ form.is-plan-editing .prog-act-plan-fields {
   font-variant-numeric: tabular-nums;
 }
 
+.prog-date-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* ---------- Phone feel (fluid interface pass) ---------- */
 
 /* No 300ms double-tap wait on anything tappable. */

@@ -176,7 +176,7 @@ async function routeSiteIssuesForm(
     return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now), requestId);
   }
   if (request.method === "POST") {
-    // Zero instant CEO/GM WhatsApp alerts on save: issues queue cleanly for 10:00 AM Leadership preview & 11:11 AM Client brief.
+    // Zero instant CEO/GM WhatsApp alerts on save: issues queue cleanly for 09:30 AM Leadership preview & 10:00 AM Client brief.
     return jsonResponse(200, await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
   }
   throw new HttpError(405, "method_not_allowed");

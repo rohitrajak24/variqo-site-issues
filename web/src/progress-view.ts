@@ -1,16 +1,19 @@
 // Executive Daily Site Progress gallery: Zero greeting, approval badges, feedback banners & Admin review actions.
 import type { ProgressAudience, ProgressList, ProgressSendResult, SiteExecEntry } from "./client";
+import { addDaysIso } from "./composer-helpers";
 import { btn, el } from "./dom";
 import { errorText, noData } from "./forms-common";
 import { progressFormBlock } from "./progress-form";
 import {
   calcPct,
+  calcProRataPlanTillDate,
   fmtCompact,
   fmtDateBadge,
   formatProgressWhatsappText,
   type ProgressReportInput,
   type ProgressReportRow,
 } from "./progress-parser";
+import { shortDay } from "./ui-format";
 
 function pctToneClass(pct: number): string {
   if (pct >= 70) return "is-green";
@@ -23,7 +26,7 @@ function approvalBadgeFor(row: ProgressReportRow): { readonly label: string; rea
   if (row.approval_status === "approved") {
     const by = row.reviewed_by ? `Approved by ${row.reviewed_by}` : "Approved";
     if (row.dispatched_to_ceo_at) return { label: `${by} · Sent to CEO`, cls: "badge badge-low" };
-    return { label: `${by} · Queued 11:11 AM`, cls: "badge badge-queued" };
+    return { label: `${by} · Queued 10:00 AM`, cls: "badge badge-queued" };
   }
   if (row.approval_status === "held") {
     return { label: `Held${row.reviewed_by ? ` by ${row.reviewed_by}` : ""}`, cls: "badge badge-held" };
@@ -109,19 +112,24 @@ function buildProgressCardActions(
     }, { "data-action": "copy-progress-text" }),
   );
   if (opts.canEnter) {
-    const isToday = row.report_date === opts.asOn;
+    const defaultDate = addDaysIso(opts.asOn, -1);
+    const isEditableTarget =
+      row.report_date === defaultDate ||
+      row.report_date === opts.asOn ||
+      row.approval_status === "rejected" ||
+      row.approval_status === "held";
     actions.push(
-      btn("btn", [isToday ? "Edit Today" : "Carry Forward"], () => {
+      btn("btn", [isEditableTarget ? `Edit ${shortDay(row.report_date, opts.asOn)}` : "Carry Forward"], () => {
         opts.onCarryForward({
           site_name: row.site_name,
-          report_date: opts.asOn,
+          report_date: isEditableTarget ? row.report_date : defaultDate,
           greeting: "",
           plan_month_cr: row.plan_month_cr,
-          plan_till_date_cr: row.plan_till_date_cr,
+          plan_till_date_cr: isEditableTarget ? row.plan_till_date_cr : calcProRataPlanTillDate(row.plan_month_cr, defaultDate),
           achieved_till_date_cr: row.achieved_till_date_cr,
-          achieved_day_cr: isToday ? row.achieved_day_cr : 0,
-          activities: row.activities.map((a) => ({ ...a, ach_day: isToday ? a.ach_day : 0 })),
-          remarks: isToday ? row.remarks : "",
+          achieved_day_cr: isEditableTarget ? row.achieved_day_cr : 0,
+          activities: row.activities.map((a) => ({ ...a, ach_day: isEditableTarget ? a.ach_day : 0 })),
+          remarks: isEditableTarget ? row.remarks : "",
         });
       }, { "data-action": "carry-forward" }),
     );
@@ -159,7 +167,7 @@ function renderProgressCardTile(
       ]),
       el("div", { class: "progress-bar-track" }, [fill]),
       el("div", { class: "prog-act-summary-nums" }, [
-        `Ach: ${fmtCompact(a.ach_ftm)} / ${fmtCompact(a.plan_ftm)} · Today: ${a.ach_day > 0 ? `+${fmtCompact(a.ach_day)}` : "0"}`,
+        `Ach: ${fmtCompact(a.ach_ftm)} / ${fmtCompact(a.plan_ftm)} · Day: ${a.ach_day > 0 ? `+${fmtCompact(a.ach_day)}` : "0"}`,
       ]),
     ]);
   });
@@ -183,7 +191,7 @@ function renderProgressCardTile(
     el("div", { class: "prog-hero-cr" }, [
       el("div", { class: "prog-hero-cr-nums" }, [el("strong", {}, [`₹${fmtCompact(row.achieved_till_date_cr)} Cr`]), el("span", {}, [` / ₹${fmtCompact(row.plan_month_cr)} Cr Monthly Plan`])]),
       el("div", { class: "progress-bar-track" }, [crFill]),
-      el("div", { class: "prog-hero-sub" }, [el("span", {}, [`Plan Till Date: ₹${fmtCompact(row.plan_till_date_cr)} Cr`]), el("span", {}, [`Today: +₹${fmtCompact(row.achieved_day_cr)} Cr`])]),
+      el("div", { class: "prog-hero-sub" }, [el("span", {}, [`Plan Till Date: ₹${fmtCompact(row.plan_till_date_cr)} Cr`]), el("span", {}, [`On ${shortDay(row.report_date, opts.asOn)}: +₹${fmtCompact(row.achieved_day_cr)} Cr`])]),
     ]),
     el("div", { class: "prog-acts-summary-grid" }, actNodes),
     statusEl,
@@ -228,7 +236,7 @@ export function dailyProgressSection(
   if (formUi !== null && list.rows.length === 0) formUi.setOpen(true);
 
   if (list.rows.length === 0) {
-    gallery.replaceChildren(noData("No progress reports yet. Enter today's quantities, or paste the WhatsApp report and it fills the form."));
+    gallery.replaceChildren(noData("No progress reports yet. Enter yesterday's quantities, or paste the WhatsApp report and it fills the form."));
   } else {
     gallery.replaceChildren(
       ...list.rows.map((row) =>

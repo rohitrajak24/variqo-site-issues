@@ -1,4 +1,5 @@
-// Auto-carry-forward baseline solver and compact 1-line activity row builder for Daily Progress.
+// Auto-carry-forward baseline solver, D-1/D-2 date picker, and compact 1-line activity row builder for Daily Progress.
+import { addDaysIso } from "./composer-helpers";
 import { btn, el } from "./dom";
 import { field } from "./forms-common";
 import {
@@ -10,6 +11,7 @@ import {
   type ProgressReportInput,
   type ProgressReportRow,
 } from "./progress-parser";
+import { shortDay } from "./ui-format";
 
 export interface ActivityBaseline {
   readonly activity: ProgressActivity;
@@ -67,35 +69,82 @@ function sameDayBaseline(latest: ProgressReportRow): ProgressBaseline {
 
 export function solveBaselineForSite(
   siteName: string,
-  asOn: string,
+  targetDate: string,
   existingRows: readonly ProgressReportRow[],
 ): ProgressBaseline {
   const key = siteName.trim().toLowerCase();
-  const latest = key === "" ? undefined : existingRows.find((r) => r.site_name.trim().toLowerCase() === key);
-  if (latest === undefined) return freshBaseline(siteName, asOn, DEFAULT_HIGHWAY_ACTIVITIES, true);
-  if (latest.report_date === asOn) return sameDayBaseline(latest);
-  if (latest.report_date.slice(0, 7) !== asOn.slice(0, 7)) {
-    const resetActs = latest.activities.map((a) => ({ name: a.name, unit: a.unit, plan_ftm: 0, ach_ftm: 0, ach_day: 0 }));
-    return freshBaseline(latest.site_name, asOn, resetActs, true);
+  const siteRows = key === "" ? [] : existingRows.filter((r) => r.site_name.trim().toLowerCase() === key);
+  if (siteRows.length === 0) return freshBaseline(siteName, targetDate, DEFAULT_HIGHWAY_ACTIVITIES, true);
+  const exact = siteRows.find((r) => r.report_date === targetDate);
+  if (exact !== undefined) return sameDayBaseline(exact);
+  const prior = siteRows.find((r) => r.report_date < targetDate) ?? siteRows[0]!;
+  if (prior.report_date.slice(0, 7) !== targetDate.slice(0, 7)) {
+    const resetActs = prior.activities.map((a) => ({ name: a.name, unit: a.unit, plan_ftm: 0, ach_ftm: 0, ach_day: 0 }));
+    return freshBaseline(prior.site_name, targetDate, resetActs, true);
   }
-  const carried = latest.activities.map((a) => ({ ...a, ach_day: 0 }));
+  const carried = prior.activities.map((a) => ({ ...a, ach_day: 0 }));
   return {
     input: {
-      site_name: latest.site_name,
-      report_date: asOn,
+      site_name: prior.site_name,
+      report_date: targetDate,
       greeting: "",
-      plan_month_cr: latest.plan_month_cr,
-      plan_till_date_cr: calcProRataPlanTillDate(latest.plan_month_cr, asOn),
-      achieved_till_date_cr: latest.achieved_till_date_cr,
+      plan_month_cr: prior.plan_month_cr,
+      plan_till_date_cr: calcProRataPlanTillDate(prior.plan_month_cr, targetDate),
+      achieved_till_date_cr: prior.achieved_till_date_cr,
       achieved_day_cr: 0,
       activities: carried,
       remarks: "",
     },
-    baseFtmCr: latest.achieved_till_date_cr,
+    baseFtmCr: prior.achieved_till_date_cr,
     activityBases: carried.map((a) => ({ activity: a, baseFtm: a.ach_ftm })),
     openPlanEditor: false,
     feedbackNote: "",
     statusLabel: "",
+  };
+}
+
+export function buildProgressDateControl(
+  asOn: string,
+  defaultDate: string,
+  onDateChange: (iso: string) => void,
+): {
+  readonly node: HTMLElement;
+  readonly input: HTMLInputElement;
+  readonly syncChips: (iso: string) => void;
+} {
+  const yesterday = addDaysIso(asOn, -1);
+  const dayBefore = addDaysIso(asOn, -2);
+  const dateInput = el("input", { name: "report_date", type: "date", max: asOn, value: defaultDate }) as HTMLInputElement;
+  const presets: ReadonlyArray<readonly [string, string, string]> = [
+    ["-1", yesterday, `Yesterday (${shortDay(yesterday, asOn)})`],
+    ["-2", dayBefore, `Day before (${shortDay(dayBefore, asOn)})`],
+  ];
+  const buttons = presets.map(([offset, iso, label]) => ({
+    iso,
+    button: btn("date-chip", [label], () => {
+      dateInput.value = iso;
+      syncChips(iso);
+      onDateChange(iso);
+    }, { "data-progress-date-offset": offset, "data-progress-date": iso, "aria-pressed": "false" }),
+  }));
+  const syncChips = (iso: string): void => {
+    for (const b of buttons) {
+      const on = b.iso === iso;
+      b.button.classList.toggle("is-active", on);
+      b.button.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+  const onInput = (): void => {
+    syncChips(dateInput.value);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value)) onDateChange(dateInput.value);
+  };
+  dateInput.addEventListener("input", onInput);
+  dateInput.addEventListener("change", onInput);
+  syncChips(defaultDate);
+  return {
+    node: el("div", { class: "prog-date-wrap" }, [el("div", { class: "date-chips" }, buttons.map((b) => b.button)), dateInput]),
+    input: dateInput,
+    syncChips,
   };
 }
 
@@ -156,7 +205,7 @@ export function buildCompactActivityRow(
         metaEl,
         el("div", { class: "progress-bar-track" }, [barFill]),
       ]),
-      el("label", { class: "prog-today-box" }, [el("span", {}, ["Today"]), dayIn]),
+      el("label", { class: "prog-today-box" }, [el("span", {}, ["For day"]), dayIn]),
     ]),
     el("div", { class: "prog-act-plan-fields" }, [
       el("div", { class: "prog-act-top" }, [nameIn, unitIn, rmBtn]),
