@@ -195,8 +195,8 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     }
 
     expect(repliesToCeo).toEqual([
-      "Thank you Mr. Pawan Saluja. Variqo Partner & ED have been alerted immediately for a call and will connect with you shortly.",
-      "Thank you Mr. Pawan Saluja. Noted and recorded. Reply 'PDF' or any site name anytime for an instant update.",
+      "Request noted. Partner & ED have been alerted and will call you shortly.",
+      "Thank you, noted.",
     ]);
     expect(leaderAlerts[0]).toContain("[URGENT CALL REQUEST — PARTNER / ED]");
     expect(leaderAlerts[1]).toContain("[CEO REVIEWED]");

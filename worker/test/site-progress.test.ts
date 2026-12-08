@@ -293,7 +293,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(resubRes.status).toBe(200);
     const slbAfter = (await (await handleRequest(new Request("http://localhost/api/v2/progress"), localEnv("slb.eng@variqo.in"), { now: () => NOW })).json()) as { rows: Array<{ report_id: string; approval_status: string }> };
     expect(slbAfter.rows.find((r) => r.report_id !== slbRep.report_id)?.approval_status).toBe("pending");
-    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "text" && m.textBody?.includes("PROGRESS UPDATED AFTER REJECTED"))).toBe(true);
+    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "text" && m.textBody?.includes("Progress Updated — SLB"))).toBe(true);
 
     // 7. POST /api/v2/progress/review (403 for editor, 200 for admin)
     const forbidRev = await handleRequest(

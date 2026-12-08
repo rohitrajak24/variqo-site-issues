@@ -196,7 +196,7 @@ async function routeProgressEndpoints(
     if (request.method === "POST") {
       const saved = await saveSiteProgress(env, member, await request.text(), now);
       if (saved.resubmitted_from !== undefined) {
-        await notifyPartnerEdOfProgressResubmission(env, saved.report, member.name, saved.resubmitted_from, now, fetcher).catch(() => {});
+        await notifyPartnerEdOfProgressResubmission(env, saved.report, member.name, now, fetcher).catch(() => {});
       }
       return jsonResponse(200, { status: saved.status, report: saved.report }, requestId);
     }

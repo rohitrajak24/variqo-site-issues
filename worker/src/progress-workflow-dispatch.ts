@@ -4,7 +4,7 @@ import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./au
 import { HttpError } from "./http";
 import { listActiveMemberContacts, type MemberRow } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
-import { calcProgressPct, formatCompactNum } from "./progress-card-svg";
+import { calcProgressPct } from "./progress-card-svg";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
 import { toOutReport, type ProgressApprovalStatus, type ProgressReportOut, type RawProgressRow } from "./site-progress";
 import progressListByStatusSql from "./sql/progress_list_by_status.sql";
@@ -46,16 +46,10 @@ export async function listProgressReportsByStatus(
   return res.results.map((r) => toOutReport(r, env));
 }
 
-function summarizeReportLine(r: ProgressReportOut, includeApprover: boolean): string {
-  const pct = calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr);
-  const byTag = includeApprover && r.reviewed_by ? ` _(Approved by ${r.reviewed_by})_` : "";
-  return `• *${r.site_name}* (${formatShortDate(r.report_date)}): *${pct}%* · ₹${formatCompactNum(r.achieved_till_date_cr)}/${formatCompactNum(r.plan_month_cr)} Cr · Day +₹${formatCompactNum(r.achieved_day_cr)} Cr${byTag}`;
-}
-
 export async function notifySiteTeamOfProgressFeedback(
   env: WorkerEnv,
   report: ProgressReportOut,
-  reviewerLabel: string,
+  _reviewerLabel: string,
   decision: "held" | "rejected",
   feedback: string,
   now: Date,
@@ -65,17 +59,16 @@ export async function notifySiteTeamOfProgressFeedback(
   const siteLower = report.site_name.trim().toLowerCase();
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
-  const verb = decision === "rejected" ? "REJECTED" : "HELD";
-  const reasonText = feedback.trim() || "Please review and update today's progress figures.";
+  const verbTitle = decision === "rejected" ? "Rejected" : "Held";
+  const dateLbl = formatShortDate(report.report_date);
+  const reasonText = feedback.trim() || "Please review and update progress figures.";
   const msgText = [
-    `*VARIQO DAILY PROGRESS ${verb} BY ${reviewerLabel.toUpperCase()}*`,
-    `*Site:* ${report.site_name} (${report.report_date})`,
-    `*Feedback:* ${reasonText}`,
-    `Please update on your phone and re-save: ${portalUrl}/`,
+    `*Progress ${verbTitle} — ${report.site_name} (${dateLbl})*`,
+    `Feedback: ${reasonText}. Please update and re-save: ${portalUrl}/`,
   ].join("\n");
   const tplParams = [
-    sanitizeParam(`${report.site_name} (${report.report_date})`, 100),
-    sanitizeParam(`${verb} by ${reviewerLabel}: ${reasonText}`, 200),
+    sanitizeParam(`Progress ${verbTitle} — ${report.site_name} (${dateLbl})`, 100),
+    sanitizeParam(`Feedback: ${reasonText}`, 200),
     sanitizeParam(`Update & re-save: ${portalUrl}/`, 200),
   ];
 
@@ -142,7 +135,6 @@ export async function notifyPartnerEdOfProgressResubmission(
   env: WorkerEnv,
   report: ProgressReportOut,
   actorName: string,
-  prevStatus: ProgressApprovalStatus,
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<void> {
@@ -150,11 +142,10 @@ export async function notifyPartnerEdOfProgressResubmission(
   const reviewers = resolvePartnerEdReviewers(members);
   const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  const pct = calcProgressPct(report.achieved_till_date_cr, report.plan_month_cr);
+  const dateLbl = formatShortDate(report.report_date);
   const msg = [
-    `*${report.site_name} PROGRESS UPDATED AFTER ${prevStatus.toUpperCase()}* (${report.report_date})`,
-    `Updated by ${actorName}: *${pct}%* (₹${formatCompactNum(report.achieved_till_date_cr)}/${formatCompactNum(report.plan_month_cr)} Cr · Today +₹${formatCompactNum(report.achieved_day_cr)} Cr)`,
-    `Reply *Approve ${report.site_name}* to queue for next 10:00 AM CEO send, or *Hold ${report.site_name} <reason>*.`,
+    `*Progress Updated — ${report.site_name} (${dateLbl})*`,
+    `Re-submitted by ${actorName}. Reply *Approve ${report.site_name}* to release for 10:00 AM.`,
   ].join("\n");
   for (const r of reviewers) {
     if (r.phone === "") continue;
@@ -169,9 +160,9 @@ export async function notifyPartnerEdOfProgressResubmission(
         target: r.phone,
         messageText: msg,
         templateParams: [
-          sanitizeParam(`${report.site_name} (${report.report_date})`, 100),
-          sanitizeParam(`Updated by ${actorName} (${pct}%). Reply 'Approve ${report.site_name}' for next 10:00 AM.`, 200),
-          sanitizeParam(portalUrl, 200),
+          sanitizeParam(`Progress Updated — ${report.site_name} (${dateLbl})`, 100),
+          sanitizeParam(`Re-submitted by ${actorName}. Reply Approve ${report.site_name} to release.`, 200),
+          sanitizeParam(`Portal: ${portalUrl}/`, 200),
         ],
         templateName: nudgeTpl,
       },
@@ -187,20 +178,16 @@ function buildReviewPromptPayload(
   portalUrl: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const siteCsv = pending.map((r) => r.site_name).join(", ");
+  const dateLbl = formatShortDate(asOn);
   const messageText = [
-    `*VARIQO 09:30 AM — DAILY PROGRESS APPROVAL* (${asOn})`,
-    `*${pending.length} site(s)* awaiting Partner/ED approval for 10:00 AM CEO send:`,
-    ...pending.slice(0, 10).map((r) => summarizeReportLine(r, true)),
-    "",
-    "Reply in WhatsApp:",
-    "• *Approve All* (or *Approve <Site>*)",
-    "• *Hold <Site> <reason>*  |  *Reject <Site> <reason>*",
+    `*Approval Needed — Progress Sheet (${dateLbl})*`,
+    `Pending: ${siteCsv}. Reply *Approve All*, *Approve <Site>*, or *Hold <Site> <reason>*.`,
   ].join("\n");
   const templateParams = [
-    sanitizeParam(`Daily Progress Review (${asOn})`, 140),
-    sanitizeParam(`${pending.length} site(s) pending: ${siteCsv}`, 220),
-    sanitizeParam("Reply: 'Approve All', 'Approve <Site>', 'Hold <Site> <reason>', or 'Reject <Site> <reason>'", 220),
-    sanitizeParam(`Combined Progress PDF attached above · Portal: ${portalUrl}/`, 220),
+    sanitizeParam(`Approval Needed — Progress Sheet (${dateLbl})`, 140),
+    sanitizeParam(`Sites pending: ${siteCsv}`, 220),
+    sanitizeParam("Reply: Approve All, Approve <Site>, or Hold <Site> <reason>", 220),
+    sanitizeParam(`Portal: ${portalUrl}/`, 220),
   ];
   return { messageText, templateParams };
 }
@@ -305,22 +292,20 @@ function buildProgressBriefPayload(
   asOn: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(asOn);
-  const lines = [
+  const messageText = [
     `*Progress Sheet — ${scopeTitle} (${dateLbl})*`,
-    ...reports.map((r) => summarizeReportLine(r, false)),
-    "",
-    "_Progress Sheet PDF attached above._",
-  ];
+    "Attached is the daily site progress report. Reply here if you have any query.",
+  ].join("\n");
   const siteSummary = reports
     .map((r) => `${r.site_name} ${calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr)}%`)
     .join(" | ");
   return {
-    messageText: lines.join("\n"),
+    messageText,
     templateParams: [
       sanitizeParam(`Progress Sheet (${scopeTitle} · ${dateLbl})`, 140),
-      sanitizeParam(`${reports.length} site(s) updated`, 220),
-      sanitizeParam(siteSummary, 220),
-      sanitizeParam("Progress Sheet PDF attached above.", 220),
+      sanitizeParam(`${reports.length} site(s): ${siteSummary}`, 220),
+      sanitizeParam("Attached is the daily site progress report.", 220),
+      sanitizeParam("Reply here if you have any query.", 220),
     ],
   };
 }

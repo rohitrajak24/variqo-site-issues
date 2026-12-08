@@ -83,7 +83,7 @@ export async function sendScopedPdfOnWhatsapp(
     document: {
       id: pdfUp.mediaId,
       filename: sheetFile,
-      caption: `*Site Issue Sheet — ${scopeLabel} (${formatShortDate(list.as_on)})*\nActive: ${openRows.length} | Closed (48h): ${closedRows.length}`,
+      caption: `*Site Issue Sheet — ${scopeLabel} (${formatShortDate(list.as_on)})*\nOpen: ${openRows.length} | Closed (48h): ${closedRows.length}`,
     },
   });
   if (!ok) return false;
@@ -127,7 +127,7 @@ export async function sendScopedSiteDetailText(
       lines.push(``, `🟢 *Closed Recently:* ${closedRows.slice(0, 3).map((c) => c.issue).join(" | ")}`);
     }
   }
-  lines.push(``, `_Reply 'PDF' for the full Portrait PDF + photos, or 'Call me' if urgent._`);
+  lines.push(``, `_Reply 'PDF' for the full sheet, or 'Call me' if urgent._`);
   return postMetaDirect(env, fetcher, targetPhone, { type: "text", text: { body: lines.join("\n").slice(0, 3900) } });
 }
 

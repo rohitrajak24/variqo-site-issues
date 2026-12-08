@@ -156,7 +156,7 @@ async function handleApproveCommand(
   await replyToReviewerFree(
     env,
     reviewer.phone,
-    `✅ Approved by ${reviewer.label}: ${sitesCsv}. Queued for next 10:00 AM IST CEO & GM send.`,
+    `Approved by ${reviewer.label}: ${sitesCsv}. Queued for 10:00 AM send.`,
     fetcher,
   );
   await notifyOtherReviewers(
@@ -164,8 +164,8 @@ async function handleApproveCommand(
     allReviewers,
     reviewer.phone,
     sitesCsv,
-    `ℹ️ *${reviewer.label} approved* Daily Progress for *${sitesCsv}* (queued for next 10:00 AM IST CEO & GM send).`,
-    `${reviewer.label} approved ${sitesCsv} for 10:00 AM send.`,
+    `${reviewer.label} approved Progress Sheet for ${sitesCsv}.`,
+    `${reviewer.label} approved ${sitesCsv}.`,
     now,
     fetcher,
   );
@@ -183,14 +183,13 @@ async function handleHoldOrRejectCommand(
 ): Promise<void> {
   const nowUtc = now.toISOString();
   await applyReportReviewDb(env.DB_ISSUES, target.report_id, decision, reviewer.label, reason, nowUtc, target.site_name);
-  const icon = decision === "rejected" ? "❌" : "⏸️";
   const verb = decision === "rejected" ? "rejected" : "held";
   if (reason === "") {
     await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "feedback", target.report_id, target.site_name, now);
     await replyToReviewerFree(
       env,
       reviewer.phone,
-      `${icon} ${target.site_name} marked *${verb}* by ${reviewer.label}. Reply with your feedback message to send directly to the ${target.site_name} site team:`,
+      `${target.site_name} marked ${verb}. Reply with feedback for the site team:`,
       fetcher,
     );
     return;
@@ -200,7 +199,7 @@ async function handleHoldOrRejectCommand(
   await replyToReviewerFree(
     env,
     reviewer.phone,
-    `${icon} ${target.site_name} marked *${verb}* by ${reviewer.label}. Feedback sent to ${notified} site team member(s).`,
+    `${target.site_name} marked ${verb}. Feedback sent to ${notified} member(s).`,
     fetcher,
   );
   await notifyOtherReviewers(
@@ -208,7 +207,7 @@ async function handleHoldOrRejectCommand(
     allReviewers,
     reviewer.phone,
     target.site_name,
-    `ℹ️ *${reviewer.label} ${verb}* *${target.site_name}* Daily Progress.\n*Feedback:* ${reason}`,
+    `${reviewer.label} ${verb} ${target.site_name}: ${reason}`,
     `${reviewer.label} ${verb} ${target.site_name}: ${reason}`,
     now,
     fetcher,
@@ -234,7 +233,7 @@ async function handlePendingFeedbackReply(
   await replyToReviewerFree(
     env,
     reviewer.phone,
-    `✅ Feedback saved & sent to ${notified} ${report.site_name} site team member(s).`,
+    `Feedback sent to ${notified} ${report.site_name} member(s).`,
     fetcher,
   );
   await notifyOtherReviewers(
@@ -242,8 +241,8 @@ async function handlePendingFeedbackReply(
     allReviewers,
     reviewer.phone,
     report.site_name,
-    `ℹ️ *${reviewer.label} feedback on ${report.site_name}:* ${feedback} _(Sent to site team)_`,
-    `${reviewer.label} sent feedback on ${report.site_name}: ${feedback}`,
+    `${reviewer.label} feedback on ${report.site_name}: ${feedback}`,
+    `${reviewer.label} feedback on ${report.site_name}: ${feedback}`,
     now,
     fetcher,
   );

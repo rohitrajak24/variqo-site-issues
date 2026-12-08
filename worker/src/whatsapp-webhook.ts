@@ -310,10 +310,10 @@ async function sendButtonConfirmation(
   const version = (env.META_WHATSAPP_API_VERSION ?? "v21.0").trim() || "v21.0";
   const callTail = opts.partnerEdNote !== "" ? ` ${opts.partnerEdNote}` : "";
   const body = opts.isAck
-    ? `Thank you ${opts.senderName}. Noted and recorded. Reply 'PDF' or any site name anytime for an instant update.`
+    ? "Thank you, noted."
     : opts.isCallPartnerEd
-      ? `Thank you ${opts.senderName}. Variqo Partner & ED have been alerted immediately for a call and will connect with you shortly.${callTail}`
-      : `Thank you ${opts.senderName}. Variqo Leadership has been alerted immediately and will reach out to you shortly.`;
+      ? `Request noted. Partner & ED have been alerted and will call you shortly.${callTail}`
+      : "Request noted. Variqo leadership has been alerted and will reach out shortly.";
   try {
     await fetcher(`https://graph.facebook.com/${version}/${phoneId}/messages`, {
       method: "POST",
@@ -336,14 +336,12 @@ function buildReplyAlertPayload(opts: {
   readonly isAck: boolean;
   readonly isCallPartnerEd: boolean;
 }): { readonly urgentText: string; readonly tplParams: readonly string[]; readonly emailSubject: string } {
-  const alertTag = opts.isAck ? "[CEO REVIEWED]" : opts.isCallPartnerEd ? "[URGENT CALL REQUEST — PARTNER / ED]" : "[URGENT HIGH-PRIORITY]";
-  const actionLine = opts.isAck ? "Logged acknowledgement on dashboard." : opts.isCallPartnerEd ? "CEO requested immediate call with Partner / ED." : "Please review & respond promptly.";
+  const alertTag = opts.isAck ? "[CEO REVIEWED]" : opts.isCallPartnerEd ? "[URGENT CALL REQUEST — PARTNER / ED]" : "[CLIENT REPLY]";
   const urgentText = [
-    `*${alertTag} CLIENT MESSAGE RECEIVED*`,
-    `*From:* ${opts.senderName} — ${opts.roleLabel} (${opts.senderPhone})`,
-    `*Message:* ${opts.messageText}`,
-    ...(opts.mediaUrl !== "" ? [`*Attachment (${opts.mediaFilename}):* ${opts.mediaUrl}`] : []),
-    `*Action:* ${actionLine} Dashboard: ${opts.portalUrl}/`,
+    `*${alertTag} ${opts.senderName}* (${opts.roleLabel})`,
+    `"${opts.messageText}"`,
+    ...(opts.mediaUrl !== "" ? [`Attachment (${opts.mediaFilename}): ${opts.mediaUrl}`] : []),
+    `Portal: ${opts.portalUrl}/`,
   ].join("\n");
   const tplParams = [
     sanitizeParam(`${alertTag} ${opts.senderName} (${opts.roleLabel})`, 140),
