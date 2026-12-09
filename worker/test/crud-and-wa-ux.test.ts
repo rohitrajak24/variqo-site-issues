@@ -474,5 +474,12 @@ DBM (MT): 4000 / 1500 / 200`;
     ).first<{ actor: string; detail: string }>();
     expect(respAudit?.actor).toBe("vinay.wa@variqo.in");
     expect(respAudit?.detail).toContain('"responsibility":{"from":"","to":"R. Sharma"}');
+
+    // EMAIL_TRANSPORT=off records 0 email dispatches across all 3 daily jobs
+    await handleScheduledCron("30 3 * * *", waEnv, NOW, fetcher);
+    await handleScheduledCron("0 4 * * *", waEnv, NOW, fetcher);
+    await handleScheduledCron("30 4 * * *", waEnv, NOW, fetcher);
+    const emailRows = await TEST_ENV.DB_ISSUES.prepare("SELECT count(*) as cnt FROM daily_brief_dispatches WHERE channel = 'email'").first<{ cnt: number }>();
+    expect(emailRows?.cnt ?? 0).toBe(0);
   });
 });

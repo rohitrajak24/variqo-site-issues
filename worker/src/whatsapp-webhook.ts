@@ -10,7 +10,7 @@ import {
   sendSingleSiteIssuePdf,
   type WhatsappScopeTarget,
 } from "./ceo-whatsapp-interactive";
-import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
+import { dispatchEmailMessage, normalizeEmailTransport, type EmailAttachment } from "./email-dispatch";
 import { HttpError } from "./http";
 import { createSignedPhotoUrl, storeInboundClientMedia } from "./media";
 import { listActiveMemberContacts, type MemberRow } from "./members";
@@ -528,13 +528,16 @@ async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: Inbound
   const replyKind = classifyReply(m);
   const alert = buildReplyAlertPayload({ senderName: sender.name, roleLabel, senderPhone: m.senderPhone, messageText: m.messageText, mediaFilename: media.filename, mediaUrl, portalUrl, isAck: replyKind.isAck, isCallPartnerEd: replyKind.isCallPartnerEd });
   const attachments: EmailAttachment[] = media.bytes !== undefined ? [{ filename: media.filename, bytes: media.bytes, contentType: media.mime }] : [];
-  const emailOutcome = await dispatchEmailMessage(env, { to: recipients.emails, subject: alert.emailSubject, text: alert.urgentText.replaceAll("*", ""), highPriority: !replyKind.isAck, attachments }, fetcher);
+  const emailStatus =
+    normalizeEmailTransport(env.EMAIL_TRANSPORT) === "off"
+      ? ""
+      : (await dispatchEmailMessage(env, { to: recipients.emails, subject: alert.emailSubject, text: alert.urgentText.replaceAll("*", ""), highPriority: !replyKind.isAck, attachments }, fetcher)).status;
   const partnerEdNote = replyKind.isCallPartnerEd ? formatPartnerEdAvailability(members) : "";
   const waSummary = await forwardInboundAlerts({ env, fetcher, now, waTargets: recipients.waTargets, routedSitesCsv, channelKey: sender.channelKey, urgentTpl, alert, senderPhone: m.senderPhone, senderName: sender.name, senderRole: sender.role, replyKind, partnerEdNote });
   const msgId = `CM${now.toISOString().replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const nowUtc = now.toISOString();
   await env.DB_ISSUES.batch([
-    env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, routedSitesCsv, m.messageType, m.messageText, media.photoKey, media.filename, media.mime, waSummary, emailOutcome.status, nowUtc),
+    env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, routedSitesCsv, m.messageType, m.messageText, media.photoKey, media.filename, media.mime, waSummary, emailStatus, nowUtc),
     env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "client_message_received", msgId, JSON.stringify({ sender_name: sender.name, sender_role: sender.role, matched_sites: matchedSites, text: m.messageText })),
   ]);
 }

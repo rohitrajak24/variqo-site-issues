@@ -55,7 +55,7 @@
     "META_WHATSAPP_ATTACHMENT_TEMPLATE_NAME": "variqo_site_attachment_v1",
     "PUBLIC_BASE_URL": "https://tools.variqo.in/issues",
     "PUBLIC_API_BASE_URL": "https://tools.variqo.in/api/issues",
-    "EMAIL_TRANSPORT": "queue",
+    "EMAIL_TRANSPORT": "off",
     "EMAIL_FROM": "Variqo Site Briefs <briefs@variqo.in>",
     "GM_PLANNING_NAME": "Mr. Rakesh More",
     "GM_PLANNING_TARGET": "",

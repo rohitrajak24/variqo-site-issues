@@ -144,7 +144,7 @@ export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): 
       el("td", { "data-label": "From" }, [`${m.sender_name || m.sender_phone} · ${roleTag}`]),
       el("td", { "data-label": "Message" }, [m.message_text]),
       el("td", { "data-label": "Attachment" }, [mediaCell]),
-      el("td", { "data-label": "Status" }, [`WA: ${m.forwarded_wa_status || "-"} | Email: ${m.forwarded_email_status || "-"}`]),
+      el("td", { "data-label": "Status" }, [m.forwarded_wa_status || "-"]),
     ]);
   });
   return el("section", { class: "card form-card urgent-client-card", "data-card": "client-messages" }, [
@@ -159,7 +159,7 @@ export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): 
 
 function buildScheduleGrid(state: AutomationState, onRun: (job: AutomationJobType, button: HTMLButtonElement) => void): HTMLElement {
   const jobs: ReadonlyArray<{ readonly job: AutomationJobType; readonly title: string; readonly time: string; readonly desc: string }> = [
-    { job: "site_nudge", title: "1. Site & Leadership Nudge", time: state.schedule.site_nudge_ist, desc: "WhatsApp + Email reminder at 09:00 AM to Site Team & Leadership when site issues or daily progress are pending or incomplete." },
+    { job: "site_nudge", title: "1. Site & Leadership Nudge", time: state.schedule.site_nudge_ist, desc: "WhatsApp reminder at 09:00 AM to Site Team & Leadership when site issues or daily progress are pending or incomplete." },
     { job: "leadership_digest", title: "2. Leadership Pre-Send Review", time: state.schedule.leadership_digest_ist, desc: "Sends Partner, ED, Projects & Rohit the 09:30 AM preview PDFs (Issues + Progress) before 10:00 AM delivery." },
     { job: "daily_client_brief", title: "3. Client CEO & GM Brief", time: state.schedule.daily_client_brief_ist, desc: "Auto-sends isolated CEO & All-Sites GM Site Issue Sheet + approved Progress Sheet PDFs at 10:00 AM IST." },
   ];
@@ -178,16 +178,17 @@ function buildScheduleGrid(state: AutomationState, onRun: (job: AutomationJobTyp
 }
 
 function buildDispatchesTable(state: AutomationState): HTMLElement {
-  if (state.recent_dispatches.length === 0) {
+  const waDispatches = state.recent_dispatches.filter((d) => d.channel !== "email");
+  if (waDispatches.length === 0) {
     return noData("No scheduled or manual briefs dispatched yet. Click Run Now above to test.");
   }
-  const rows = state.recent_dispatches.map((d) => {
+  const rows = waDispatches.map((d) => {
     const href = resolveDownloadHref(d.pdf_url ?? "");
     const pdfCell = href !== "" ? el("a", { class: "photo-link-badge", href, target: "_blank", rel: "noopener" }, ["Variqo PDF"]) : el("span", {}, ["-"]);
     return el("tr", {}, [
       el("td", { class: "num-cell", "data-label": "When" }, [fmtIst(d.created_at)]),
       el("td", { "data-label": "Scope" }, [d.scope_label]),
-      el("td", { "data-label": "Recipient" }, [`${d.recipient_name} (${d.channel.toUpperCase()})`]),
+      el("td", { "data-label": "Recipient" }, [d.recipient_name]),
       el("td", { class: "num-cell", "data-label": "Issues" }, [`${d.issue_count} open (${d.high_count}H)`]),
       el("td", { "data-label": "Status" }, [el("span", { class: STATUS_BADGE[d.delivery_status] ?? "badge badge-open" }, [`${d.delivery_status} · ${d.transport}`])]),
       el("td", { "data-label": "PDF" }, [pdfCell]),
@@ -225,7 +226,6 @@ export function automationAdminCard(
       el("h3", {}, ["10:00 AM Daily Automation & Dispatch Console"]),
       el("div", { class: "auto-transports" }, [
         el("span", { class: "role-badge", "data-auto-wa": state.whatsapp_transport }, [`WhatsApp: ${state.whatsapp_transport}`]),
-        el("span", { class: "role-badge", "data-auto-email": state.email_transport }, [`Email: ${state.email_transport}`]),
         el("span", { class: "role-badge" }, [`GM: ${state.gm_planning_name}`]),
       ]),
     ]),

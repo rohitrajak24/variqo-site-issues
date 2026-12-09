@@ -5,7 +5,7 @@ import { collectGmWhatsappTargets, isRecentlyClosed, persistRunAndDispatches } f
 import { buildDispatchRecord, loadSignedAttachmentMap, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { dispatchSingleCeoSite, dispatchSingleGmSite, filterSingleSiteRows, mergeEmailAttachments, siteSlug } from "./automation-site-pdfs";
 import { istToday } from "./dates";
-import { dispatchEmailMessage } from "./email-dispatch";
+import { dispatchEmailMessage, normalizeEmailTransport } from "./email-dispatch";
 import { HttpError } from "./http";
 import { listActiveMemberContacts } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
@@ -135,7 +135,7 @@ async function dispatchCeoAndGmForSite(opts: {
     const otherSites = channels.filter((c) => c.channel_key !== channel.channel_key).flatMap((c) => c.allowed_sites);
     const ceoRes = await dispatchSingleCeoSite({ env, site: siteName, channel, otherSites, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource: "manual", now, fetcher });
     records.push(...ceoRes.records);
-    if (ceoRes.pdf !== undefined && channel.ceo_email.trim() !== "") {
+    if (ceoRes.pdf !== undefined && channel.ceo_email.trim() !== "" && normalizeEmailTransport(env.EMAIL_TRANSPORT) !== "off") {
       const emailRes = await dispatchEmailMessage(env, { to: [channel.ceo_email.trim()], subject: `Site Issue Sheet (${asOn}) - ${siteName}`, text: `Attached is the Site Issue Sheet for ${siteName}.`, attachments: mergeEmailAttachments([ceoRes.pdf], ceoRes.loaded) }, fetcher);
       const scoped = filterSingleSiteRows(readyRows, siteName);
       records.push(buildDispatchRecord(newAutoId("BD", now), { scopeKey: channel.channel_key, scopeLabel: siteName, recipientName: channel.ceo_name, channel: "email", target: channel.ceo_email.trim(), r2Key: "", issueCount: scoped.length, highCount: scoped.filter((r) => r.criticality === "High").length }, emailRes));
