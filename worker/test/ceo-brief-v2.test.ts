@@ -127,6 +127,9 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
       env.DB_ISSUES.prepare(
         "INSERT OR REPLACE INTO site_issue_updates (entry_id, issue_key, site_name, issue, timeline, responsibility, opened_on, criticality, impact, current_status, ceo_name, gm_planning, resolved, supersedes, entered_by, entered_utc, photo_key, client_hold, attachment_name, attachment_mime) VALUES (?1, ?2, ?3, ?4, NULL, 'R. Sharma', '2026-12-01', 'Medium', 'Test', 'Closed last week', 'Mr. Pawan Saluja', 'Mr. Rakesh More', 1, NULL, 'site@variqo.in', '2026-12-02T00:00:00Z', '', 0, '', '')",
       ).bind("SI_CL_OLD", "IK_CL_OLD", "SLB", "Very old closed issue"),
+      env.DB_ISSUES.prepare(
+        "INSERT OR REPLACE INTO site_issue_approvals (site_name, approval_date, status, approved_by, approved_by_name, approved_utc, last_sent_utc, last_sent_by) VALUES ('SLB', '2026-12-07', 'approved', 'partner@variqo.in', 'Partner', ?1, '', '')",
+      ).bind(NOW.toISOString()),
     ]);
 
     const sentTexts: Array<{ to: string; summary: string }> = [];
@@ -145,8 +148,9 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     const summary = JSON.parse(run.summary_json) as { closed_48h: number };
     expect(summary.closed_48h).toBeGreaterThanOrEqual(1);
     const pawanMsg = sentTexts.find((m) => m.to === "919822200011");
-    expect(pawanMsg?.summary).toContain("Closed (48h): 1");
-    expect(pawanMsg?.summary).toContain("SLB — Weekly Site Issues");
+    expect(pawanMsg?.summary).toContain("1 issue was closed in the last 48 hours");
+    expect(pawanMsg?.summary).toContain("SLB — Weekly Site Issue Sheet");
+    expect(pawanMsg?.summary).toContain("attached PDF");
     expect(pawanMsg?.summary).not.toContain("Mr. Pawan Saluja");
 
     const r2Pdf = await env.MEDIA_BUCKET.get(`briefs/2026-12-07/ceo_pawan_c_slb.pdf`);

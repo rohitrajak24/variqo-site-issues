@@ -221,13 +221,28 @@ describe("v2 10:00 AM automation, holdbacks, universal files & urgent CEO replie
     expect(metaMsgs.some((m) => m.to === "919811100001" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
     expect(resendEmails.some((e) => e.subject.includes("09:30 AM Pre-Send Review") && e.attachmentCount >= 2)).toBe(true);
 
-    // 10:00 AM Client Brief: uploads separate site-wise PDFs + girder_rfi_12.pdf to Meta Media & Resend; skips held issue
+    // 10:00 AM Client Brief: does NOT send unapproved sites!
+    const beforeUnapproved = metaMsgs.length;
+    await handleScheduledCron("30 4 * * *", v2Env, NOW, mockFetcher);
+    expect(metaMsgs.slice(beforeUnapproved).filter((m) => m.to === "919822200001" || m.to === "919800000099")).toEqual([]);
+
+    // Once Partner approves SLB for 2026-12-06, 10:00 AM cron uploads PDFs + girder_rfi_12.pdf to CEO & GM; skips held issue
+    await env.DB_ISSUES.prepare(
+      "INSERT OR REPLACE INTO site_issue_approvals (site_name, approval_date, status, approved_by, approved_by_name, approved_utc, last_sent_utc, last_sent_by) VALUES ('SLB', '2026-12-06', 'approved', 'partner@variqo.in', 'Partner', ?1, '', '')",
+    )
+      .bind(NOW.toISOString())
+      .run();
     await handleScheduledCron("30 4 * * *", v2Env, NOW, mockFetcher);
     expect(metaUploads.length).toBeGreaterThanOrEqual(4);
     expect(metaMsgs.some((m) => m.to === "919822200001" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919822200001" && m.template === "variqo_site_attachment_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919800000099" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
     expect(resendEmails.some((e) => e.to.includes("pawan@client.example") && e.attachmentCount === 2)).toBe(true);
+
+    // Running 10:00 AM cron a second time skips SLB because last_sent_utc is already stamped (no double-send!)
+    const beforeRepeat = metaMsgs.length;
+    await handleScheduledCron("30 4 * * *", v2Env, NOW, mockFetcher);
+    expect(metaMsgs.slice(beforeRepeat).filter((m) => m.to === "919822200001" || m.to === "919800000099")).toEqual([]);
 
     // Verify archived PDF contains clickable /Subtype /Link annotation for girder_rfi_12.pdf and excludes held issue
     const dashRes = await handleRequest(

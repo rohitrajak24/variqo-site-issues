@@ -280,7 +280,7 @@ DBM (MT): 4000 / 1500 / 200`;
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: dbmFixId!, title: "DBM" } } });
     const beforeFixSave = sent.length;
     await postWa(waEnv, fetcher, "919800002003", { type: "text", text: { body: "240" } });
-    expect(sent.slice(beforeFixSave).some((m) => m.to === "919800002001" && m.textBody.includes("updated today's progress sheet") && m.buttonIds.some((b) => b.startsWith("adm:approve:")))).toBe(true);
+    expect(sent.slice(beforeFixSave).some((m) => m.to === "919800002001" && m.textBody.includes("updated SLB's progress sheet") && m.buttonIds.some((b) => b.startsWith("adm:approve:")))).toBe(true);
 
     // 6. Direct Site Issues CRUD via WhatsApp: Add new High issue -> pick it -> Update Status -> Mark Resolved -> Add another & Delete
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:issues", title: "Update Issues" } } });

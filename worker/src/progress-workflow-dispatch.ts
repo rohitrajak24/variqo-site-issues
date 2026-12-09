@@ -1,6 +1,7 @@
 // Batched Partner/ED 09:30 AM progress review, site feedback fan-out & 10:00 AM approved CEO/GM dispatch.
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
+import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { HttpError } from "./http";
 import { listActiveMemberContacts, type MemberRow } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
@@ -63,8 +64,8 @@ export async function notifySiteTeamOfProgressFeedback(
   const dateLbl = formatShortDate(report.report_date);
   const reasonText = feedback.trim() || "Please review and update today's figures.";
   const tplParams = [
-    sanitizeParam(`${report.site_name} update needed (${dateLbl})`, 100),
-    sanitizeParam(`${reviewerLabel} (${decision}): ${reasonText}`, 200),
+    sanitizeParam(`${report.site_name} — quick update needed (${dateLbl})`, 100),
+    sanitizeParam(`${reviewerLabel} asked: ${reasonText}`, 200),
     sanitizeParam(`${portalUrl}/`, 200),
   ];
 
@@ -145,7 +146,7 @@ export async function notifyPartnerEdOfProgressResubmission(
   const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const dateLbl = formatShortDate(report.report_date);
-  const msg = `${actorName} (${report.site_name}) updated today's progress sheet (${dateLbl}) as requested.`;
+  const msg = `Hi sir, ${actorName} has updated ${report.site_name}'s progress sheet (${dateLbl}) as requested. Tap below to view the updated PDF or approve.`;
   for (const r of reviewers) {
     if (r.phone === "") continue;
     await sendSmartInteractiveOrTemplate(
@@ -159,8 +160,8 @@ export async function notifyPartnerEdOfProgressResubmission(
         target: r.phone,
         messageText: msg,
         templateParams: [
-          sanitizeParam(`${report.site_name} sheet updated (${dateLbl})`, 100),
-          sanitizeParam(`${actorName} updated today's progress sheet as requested.`, 200),
+          sanitizeParam(`${report.site_name} — updated progress ready (${dateLbl})`, 100),
+          sanitizeParam(`${actorName} updated today's progress sheet as requested. Ready for your review.`, 200),
           sanitizeParam(`${portalUrl}/`, 200),
         ],
         templateName: nudgeTpl,
@@ -186,12 +187,12 @@ function buildSiteProgressReviewPayload(
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(rep.report_date);
   const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
-  const messageText = `${rep.site_name} — Daily Progress for review (${dateLbl}): ${pct}% achieved.`;
+  const messageText = `Good morning sir, please find the attached ${rep.site_name} Daily Progress PDF (${dateLbl}) for your review — ${pct}% achieved.`;
   const templateParams = [
-    sanitizeParam(`${rep.site_name} — Progress Review (${dateLbl})`, 140),
-    sanitizeParam(`${pct}% achieved · Rs.${rep.achieved_till_date_cr}/${rep.plan_month_cr} Cr`, 220),
-    sanitizeParam("Tap Approve All, Hold / Reject Site, or Request Update.", 220),
-    sanitizeParam(`${portalUrl}/`, 220),
+    sanitizeParam(`${rep.site_name} — Daily Progress for Review (${dateLbl})`, 140),
+    sanitizeParam(`Please find the attached PDF above (${pct}% achieved, Rs. ${rep.achieved_till_date_cr}/${rep.plan_month_cr} Cr).`, 220),
+    sanitizeParam("Reply to approve and send to CEO & GM, or request an update.", 220),
+    sanitizeParam(`Open portal: ${portalUrl}/`, 220),
   ];
   return { messageText, templateParams };
 }
@@ -296,18 +297,8 @@ function otherCeoSitesFor(channels: readonly WhatsappChannel[], currentKey: stri
 function buildSiteProgressBriefPayload(
   rep: ProgressReportOut,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
-  const dateLbl = formatShortDate(rep.report_date);
   const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
-  const messageText = `${rep.site_name} — Daily Progress (${dateLbl}): ${pct}% achieved.`;
-  return {
-    messageText,
-    templateParams: [
-      sanitizeParam(`${rep.site_name} — Daily Progress (${dateLbl})`, 140),
-      sanitizeParam(`${rep.site_name} ${pct}% achieved`, 220),
-      sanitizeParam(`Attached is ${rep.site_name}'s daily site progress PDF.`, 220),
-      sanitizeParam("Reply directly if you have any question.", 220),
-    ],
-  };
+  return formatDailyProgressClientBrief(rep.site_name, rep.report_date, pct);
 }
 
 async function dispatchCeoApprovedBatch(opts: {

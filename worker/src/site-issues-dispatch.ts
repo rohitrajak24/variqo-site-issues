@@ -291,6 +291,7 @@ async function sendIssueSelfPreview(opts: {
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn: issuesRes.as_on, rows: readyRows, closedRows, showCeoCol: false, attachmentUrls: signedUrls });
   const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const dateLbl = formatShortDate(issuesRes.as_on);
+  const issueWord = readyRows.length === 1 ? "issue" : "issues";
   const res = await deliverWhatsappDirect(
     env,
     {
@@ -300,8 +301,13 @@ async function sendIssueSelfPreview(opts: {
       recipientName: self?.name ?? actor.name,
       recipientRole: "cc",
       target,
-      messageText: `${siteName} — Site Issue Sheet (${dateLbl}): ${readyRows.length} open`,
-      templateParams: [`${siteName} — Site Issue Sheet (${dateLbl})`, `${readyRows.length} open`, "Self preview PDF attached.", "-"],
+      messageText: `Please find the attached preview PDF for ${siteName}'s Site Issue Sheet (${dateLbl}) — ${readyRows.length} open ${issueWord}.`,
+      templateParams: [
+        `${siteName} — Site Issue Sheet Preview (${dateLbl})`,
+        `Please find the attached preview PDF above for ${siteName}.`,
+        `${readyRows.length} open ${issueWord} included in this sheet.`,
+        "This is a preview sent only to you.",
+      ],
       templateName: tpl,
       otherCeoSites: [],
       mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Site_Issue_Sheet_${siteSlug(siteName)}_${issuesRes.as_on}.pdf`, kind: "document" },

@@ -724,6 +724,11 @@ describe("standalone variqo-site-issues worker", () => {
       });
       return new Response(JSON.stringify({ message_id: "br-1" }), { status: 200, headers: { "content-type": "application/json" } });
     };
+    await env.DB_ISSUES.prepare(
+      "INSERT OR REPLACE INTO site_issue_approvals (site_name, approval_date, status, approved_by, approved_by_name, approved_utc, last_sent_utc, last_sent_by) VALUES ('Site Alpha', '2026-12-04', 'approved', 'partner@variqo.in', 'Partner', ?1, '', '')",
+    )
+      .bind(NOW.toISOString())
+      .run();
     await handleScheduledCron("30 4 * * *", bridgeEnv, NOW, bridgeFetcher);
     // CEO Alpha (+919811110001) is blocked from external send; GM Sir (+919811110099) receives without CEO leak
     expect(bridgeCalls.some((c) => c.body["target"] === "+919811110001")).toBe(false);
@@ -847,6 +852,11 @@ describe("standalone variqo-site-issues worker", () => {
 
     await handleScheduledCron("30 3 * * *", autoEnv, NOW, autoFetcher);
     await handleScheduledCron("0 4 * * *", autoEnv, NOW, autoFetcher);
+    await env.DB_ISSUES.prepare(
+      "INSERT OR REPLACE INTO site_issue_approvals (site_name, approval_date, status, approved_by, approved_by_name, approved_utc, last_sent_utc, last_sent_by) VALUES ('Site Alpha', '2026-12-04', 'approved', 'partner@variqo.in', 'Partner', ?1, '', '')",
+    )
+      .bind(NOW.toISOString())
+      .run();
     await handleScheduledCron("30 4 * * *", autoEnv, NOW, autoFetcher);
 
     expect(resendCalls.some((c) => JSON.stringify(c.to).includes("ceo.alpha@client.example") && Array.isArray(c.attachments))).toBe(true);

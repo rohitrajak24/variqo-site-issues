@@ -1,9 +1,9 @@
 // Daily Site Progress persistence (append-only D1), PNG scorecard R2 cache & WhatsApp dispatch.
 import { type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
+import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { istToday, istYesterday } from "./dates";
 import { HttpError } from "./http";
 import { listActiveMemberContacts } from "./members";
-import { formatShortDate } from "./pdf-card-draw";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
 import {
   calcProgressPct,
@@ -359,15 +359,8 @@ async function dispatchProgressPdfToTargets(opts: {
   const slug = report.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
   const filename = `Progress_Sheet_${slug}_${report.report_date}.pdf`;
   const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
-  const dateLbl = formatShortDate(report.report_date);
   const pct = calcProgressPct(report.achieved_till_date_cr, report.plan_month_cr);
-  const caption = `${report.site_name} — Daily Progress (${dateLbl}): ${pct}% achieved.`;
-  const tplParams = [
-    `${report.site_name} — Daily Progress (${dateLbl})`,
-    `${report.site_name} ${pct}% achieved`,
-    `Attached is ${report.site_name}'s daily site progress PDF.`,
-    "Reply directly if you have any question.",
-  ];
+  const payload = formatDailyProgressClientBrief(report.site_name, report.report_date, pct);
   const results: ProgressSendTargetResult[] = [];
   for (const t of targets) {
     const res = await deliverWhatsappDirect(
@@ -379,8 +372,8 @@ async function dispatchProgressPdfToTargets(opts: {
         recipientName: t.name,
         recipientRole: t.role === "ceo" ? "ceo" : "cc",
         target: t.target,
-        messageText: caption,
-        templateParams: tplParams,
+        messageText: payload.messageText,
+        templateParams: payload.templateParams,
         templateName: tpl,
         otherCeoSites: [],
         mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename, kind: "document" },

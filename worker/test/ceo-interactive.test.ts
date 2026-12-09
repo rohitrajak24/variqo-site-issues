@@ -227,6 +227,15 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
       META_WHATSAPP_BRIEF_TEMPLATE_NAME: "variqo_daily_brief_pdf_v1",
     };
 
+    await env.DB_ISSUES.batch([
+      env.DB_ISSUES.prepare(
+        "INSERT OR REPLACE INTO site_issue_approvals (site_name, approval_date, status, approved_by, approved_by_name, approved_utc, last_sent_utc, last_sent_by) VALUES ('SLB', '2026-12-08', 'approved', 'partner@variqo.in', 'Partner', ?1, '', '')",
+      ).bind(TUE_NOW.toISOString()),
+      env.DB_ISSUES.prepare(
+        "INSERT OR REPLACE INTO site_issue_approvals (site_name, approval_date, status, approved_by, approved_by_name, approved_utc, last_sent_utc, last_sent_by) VALUES ('SLB', '2026-12-07', 'approved', 'partner@variqo.in', 'Partner', ?1, '', '')",
+      ).bind(MON_NOW.toISOString()),
+    ]);
+
     const tueWa: string[] = [];
     const tueFetcher = async (url: string): Promise<Response> => {
       if (url.endsWith("/messages")) tueWa.push(url);

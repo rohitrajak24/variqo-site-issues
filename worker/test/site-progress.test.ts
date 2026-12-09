@@ -265,15 +265,17 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const beforeApprove = sentPayloads.length;
     await postWh("919800008801", "Approve SAB");
     const approveMsgs = sentPayloads.slice(beforeApprove);
-    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Done sir — SAB approved and sent to CEO & GM"))).toBe(true);
+    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Done sir — SAB approved, and the PDF has been sent to CEO & GM"))).toBe(true);
     expect(approveMsgs.some((m) => m.to === "919800008802")).toBe(true);
     const ceoProgMsg = approveMsgs.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
     const gmProgMsg = approveMsgs.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
-    expect(ceoProgMsg?.rawBody).toContain("SAB 35%");
+    expect(ceoProgMsg?.rawBody).toContain("35% achieved");
+    expect(ceoProgMsg?.rawBody).toContain("attached PDF");
     expect(ceoProgMsg?.rawBody).not.toContain("Approved by");
     expect(ceoProgMsg?.rawBody).not.toContain("Partner");
     expect(ceoProgMsg?.rawBody).not.toContain("Mr. Pawan Saluja");
-    expect(gmProgMsg?.rawBody).toContain("SAB 35%");
+    expect(gmProgMsg?.rawBody).toContain("35% achieved");
+    expect(gmProgMsg?.rawBody).toContain("attached PDF");
     expect(gmProgMsg?.rawBody).not.toContain("Approved by");
     expect(gmProgMsg?.rawBody).not.toContain("Mr. Rakesh More");
 
@@ -299,7 +301,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(resubRes.status).toBe(200);
     const slbAfter = (await (await handleRequest(new Request("http://localhost/api/v2/progress"), localEnv("slb.eng@variqo.in"), { now: () => NOW })).json()) as { rows: Array<{ report_id: string; approval_status: string }> };
     expect(slbAfter.rows.find((r) => r.report_id !== slbRep.report_id)?.approval_status).toBe("pending");
-    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "interactive" && m.textBody?.includes("updated today's progress sheet"))).toBe(true);
+    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "interactive" && m.textBody?.includes("updated SLB's progress sheet"))).toBe(true);
 
     // 7. POST /api/v2/progress/review (403 for editor, 200 for Partner/ED)
     const forbidRev = await handleRequest(

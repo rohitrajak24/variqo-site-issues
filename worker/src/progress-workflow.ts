@@ -131,14 +131,14 @@ async function handleApproveCommand(
   }
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
   const sitesCsv = targets.map((t) => t.site_name).join(", ");
-  const statusPhrase = autoSentCount > 0 ? "approved and sent to CEO & GM" : "approved and queued for 10:00 AM";
+  const statusPhrase = autoSentCount > 0 ? "approved, and the PDF has been sent to CEO & GM" : "approved. The PDF will be sent once CEO/GM numbers are added";
   await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${sitesCsv} ${statusPhrase}.`);
   await notifyOtherReviewers(
     env,
     allReviewers,
     reviewer.phone,
     sitesCsv,
-    `${reviewer.label} approved today's ${sitesCsv} sheets${autoSentCount > 0 ? " (sent to CEO & GM)" : ""}.`,
+    `${reviewer.label} approved ${sitesCsv}${autoSentCount > 0 ? " and the PDF has been sent to CEO & GM" : ""}.`,
     `${reviewer.label} approved ${sitesCsv}.`,
     now,
     fetcher,

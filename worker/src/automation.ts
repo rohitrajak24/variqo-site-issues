@@ -1,4 +1,5 @@
 // Daily 09:00 AM / 09:30 AM / 10:00 AM IST automation engine, native PDF/attachment delivery & dashboard.
+import { isFinalApprover } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import {
   buildDispatchRecord,
@@ -34,6 +35,8 @@ import automationRunsRecentSql from "./sql/automation_runs_recent.sql";
 import dailyBriefDispatchInsertSql from "./sql/daily_brief_dispatch_insert.sql";
 import dailyBriefDispatchesRecentSql from "./sql/daily_brief_dispatches_recent.sql";
 import progressListCurrentSql from "./sql/progress_list_current.sql";
+import siteIssueApprovalMarkSentSql from "./sql/site_issue_approval_mark_sent.sql";
+import siteIssueApprovalsByDateSql from "./sql/site_issue_approvals_by_date.sql";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
 import { sendSmartInteractiveOrTemplate } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
@@ -143,6 +146,10 @@ function otherChannelSites(channels: readonly WhatsappChannel[], currentKey: str
   return out;
 }
 
+function hasWaSent(records: readonly PendingDispatchRecord[]): boolean {
+  return records.some((r) => r.channel === "whatsapp" && (r.delivery_status === "sent" || r.delivery_status === "queued"));
+}
+
 async function dispatchCeoScope(
   env: WorkerEnv,
   ctx: {
@@ -151,6 +158,8 @@ async function dispatchCeoScope(
     readonly readyRows: readonly SiteIssueRow[];
     readonly closedRows: readonly SiteIssueRow[];
     readonly signedUrls: ReadonlyMap<string, string>;
+    readonly approvedSites: ReadonlySet<string>;
+    readonly sentSites: Set<string>;
     readonly asOn: string;
     readonly gmName: string;
     readonly triggerSource: "cron" | "manual";
@@ -158,14 +167,16 @@ async function dispatchCeoScope(
     readonly fetcher: KeyFetcher;
   },
 ): Promise<PendingDispatchRecord[]> {
-  const { channel, allChannels, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher } = ctx;
+  const { channel, allChannels, readyRows, closedRows, signedUrls, approvedSites, sentSites, asOn, gmName, triggerSource, now, fetcher } = ctx;
   const otherSites = otherChannelSites(allChannels, channel.channel_key);
   const records: PendingDispatchRecord[] = [];
   const emailPdfs: Array<{ readonly filename: string; readonly bytes: Uint8Array }> = [];
   const emailLoaded: LoadedAttachment[] = [];
   for (const site of channel.allowed_sites) {
+    if (!approvedSites.has(site.trim().toLowerCase())) continue;
     const res = await dispatchSingleCeoSite({ env, site, channel, otherSites, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher });
     records.push(...res.records);
+    if (hasWaSent(res.records)) sentSites.add(site.trim());
     if (res.pdf !== undefined) emailPdfs.push(res.pdf);
     emailLoaded.push(...res.loaded);
   }
@@ -211,6 +222,8 @@ async function dispatchGmScope(
     readonly readyRows: readonly SiteIssueRow[];
     readonly closedRows: readonly SiteIssueRow[];
     readonly signedUrls: ReadonlyMap<string, string>;
+    readonly approvedSites: ReadonlySet<string>;
+    readonly sentSites: Set<string>;
     readonly asOn: string;
     readonly gmName: string;
     readonly triggerSource: "cron" | "manual";
@@ -218,15 +231,16 @@ async function dispatchGmScope(
     readonly fetcher: KeyFetcher;
   },
 ): Promise<PendingDispatchRecord[]> {
-  const { channels, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher } = ctx;
+  const { channels, readyRows, closedRows, signedUrls, approvedSites, sentSites, asOn, gmName, triggerSource, now, fetcher } = ctx;
   const gmTargets = collectGmWhatsappTargets(env, channels);
-  const allSites = collectDistinctSites(channels, readyRows, closedRows);
+  const allSites = collectDistinctSites(channels, readyRows, closedRows).filter((s) => approvedSites.has(s.trim().toLowerCase()));
   const records: PendingDispatchRecord[] = [];
   const emailPdfs: Array<{ readonly filename: string; readonly bytes: Uint8Array }> = [];
   const emailLoaded: LoadedAttachment[] = [];
   for (const site of allSites) {
     const res = await dispatchSingleGmSite({ env, site, gmTargets, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher });
     records.push(...res.records);
+    if (hasWaSent(res.records)) sentSites.add(site.trim());
     if (res.pdf !== undefined) emailPdfs.push(res.pdf);
     emailLoaded.push(...res.loaded);
   }
@@ -387,6 +401,30 @@ export async function runLeadershipDigestJob(
   return { run, dispatches };
 }
 
+interface SiteApprovalBriefRow {
+  readonly site_name: string;
+  readonly status: string;
+  readonly approved_by: string;
+  readonly last_sent_utc: string;
+}
+
+async function loadApprovedUnsentIssueSites(
+  db: D1Database,
+  asOn: string,
+): Promise<{ readonly approved: ReadonlySet<string>; readonly alreadySent: ReadonlySet<string> }> {
+  const res = await db.prepare(siteIssueApprovalsByDateSql).bind(asOn).all<SiteApprovalBriefRow>();
+  const approved = new Set<string>();
+  const alreadySent = new Set<string>();
+  for (const row of res.results) {
+    if (row.status !== "approved" || !isFinalApprover({ email: row.approved_by })) continue;
+    const key = row.site_name.trim().toLowerCase();
+    if (key === "") continue;
+    if ((row.last_sent_utc ?? "").trim() !== "") alreadySent.add(key);
+    else approved.add(key);
+  }
+  return { approved, alreadySent };
+}
+
 export async function runDailyClientBriefJob(
   env: WorkerEnv,
   triggerSource: "cron" | "manual",
@@ -394,18 +432,25 @@ export async function runDailyClientBriefJob(
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
   const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), fetchAllChannels(env.DB_ISSUES)]);
+  const { approved: approvedIssueSites, alreadySent: alreadySentIssueSites } = await loadApprovedUnsentIssueSites(env.DB_ISSUES, issuesRes.as_on);
   const readyRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
   const heldCount = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 1).length;
   const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
   const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
   const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
   const dispatches: PendingDispatchRecord[] = [];
+  const sentIssueSites = new Set<string>();
 
   for (const ch of channels) {
     if (ch.active !== 1) continue;
-    dispatches.push(...(await dispatchCeoScope(env, { channel: ch, allChannels: channels, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, triggerSource, now, fetcher })));
+    dispatches.push(...(await dispatchCeoScope(env, { channel: ch, allChannels: channels, readyRows, closedRows, signedUrls, approvedSites: approvedIssueSites, sentSites: sentIssueSites, asOn: issuesRes.as_on, gmName, triggerSource, now, fetcher })));
   }
-  dispatches.push(...(await dispatchGmScope(env, { channels, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, triggerSource, now, fetcher })));
+  dispatches.push(...(await dispatchGmScope(env, { channels, readyRows, closedRows, signedUrls, approvedSites: approvedIssueSites, sentSites: sentIssueSites, asOn: issuesRes.as_on, gmName, triggerSource, now, fetcher })));
+  if (sentIssueSites.size > 0 && normalizeTransport(env.WHATSAPP_TRANSPORT) !== "off") {
+    const sentBy = triggerSource === "cron" ? "10:00 AM cron" : "manual brief";
+    const nowUtc = now.toISOString();
+    await env.DB_ISSUES.batch([...sentIssueSites].map((site) => env.DB_ISSUES.prepare(siteIssueApprovalMarkSentSql).bind(nowUtc, sentBy, site, issuesRes.as_on)));
+  }
   dispatches.push(...(await dispatchApprovedProgressAt1000(env, issuesRes.as_on, now, fetcher)));
 
   const run = await persistRunAndDispatches(env.DB_ISSUES, {
@@ -413,7 +458,15 @@ export async function runDailyClientBriefJob(
     runType: "daily_client_brief",
     asOn: issuesRes.as_on,
     triggerSource,
-    summary: { ceo_channels: channels.filter((c) => c.active === 1).length, ready_issues: readyRows.length, closed_48h: closedRows.length, held_skipped: heldCount, dispatch_count: dispatches.length },
+    summary: {
+      ceo_channels: channels.filter((c) => c.active === 1).length,
+      approved_unsent_sites: approvedIssueSites.size,
+      already_sent_skipped: alreadySentIssueSites.size,
+      ready_issues: readyRows.length,
+      closed_48h: closedRows.length,
+      held_skipped: heldCount,
+      dispatch_count: dispatches.length,
+    },
     dispatches,
     nowUtc: now.toISOString(),
   });
