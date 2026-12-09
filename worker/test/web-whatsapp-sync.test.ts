@@ -379,4 +379,91 @@ DBM (MT): 4000 / 1500 / 200`;
     expect(webProg3.rows[0]?.reviewed_by).toBe("Prasoon Sir");
     expect(webProg3.rows[0]?.dispatched_to_ceo_at).not.toBe("");
   });
+
+async function seedMultiSiteCronRoster(): Promise<string> {
+  const nowUtc = NOW.toISOString();
+  const princePhone = "+919811100007";
+  await TEST_ENV.DB_ISSUES.batch([
+    TEST_ENV.DB_ISSUES.prepare(
+      "INSERT INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES ('projects@variqo.in', 'Prince Sir', 'editor', 1, ?1, ?2) ON CONFLICT(email) DO UPDATE SET name = excluded.name, role = 'editor', active = 1, whatsapp_phone = excluded.whatsapp_phone",
+    ).bind(princePhone, nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("DELETE FROM member_sites WHERE email IN ('projects@variqo.in', 'rohit.rajak@variqo.in')"),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO member_sites (email, site_name, created_at) VALUES ('projects@variqo.in', 'NAB', ?1)").bind(nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO member_sites (email, site_name, created_at) VALUES ('projects@variqo.in', 'SAB', ?1)").bind(nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO member_sites (email, site_name, created_at) VALUES ('rohit.rajak@variqo.in', 'LBG', ?1)").bind(nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES ('ceo_pawan_multi', 'Mr. Pawan Saluja', '', '', '[]', 1, ?1, 'partner@variqo.in') ON CONFLICT(channel_key) DO UPDATE SET active = 1").bind(nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("DELETE FROM whatsapp_site_routes WHERE site_name IN ('NAB', 'SAB', 'LBG')"),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('NAB', 'ceo_pawan_multi', ?1)").bind(nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('SAB', 'ceo_pawan_multi', ?1)").bind(nowUtc),
+    TEST_ENV.DB_ISSUES.prepare("INSERT INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('LBG', 'ceo_pawan_multi', ?1)").bind(nowUtc),
+  ]);
+  return princePhone;
+}
+
+  it("supports multi-site editors on WhatsApp, protects admin issue sessions from review hijack, and eliminates 09:00/09:30 cron spam", async () => {
+    await resetMutableSyncTables();
+    await seedRoster();
+    const princePhone = await seedMultiSiteCronRoster();
+    const { sent, fetcher } = makeWaCapture();
+    const waEnv = localEnv("partner@variqo.in");
+
+    // 1. Multi-site editor (Prince Sir: NAB & SAB) sees iss_new_pick, adds an issue on SAB, and uses site:submit_pick to submit SAB
+    await postWa(waEnv, fetcher, princePhone, waBtn("site:issues", "Update Issues"));
+    expect(sent.at(-1)?.listIds[0]).toBe("iss_new_pick");
+    await postWa(waEnv, fetcher, princePhone, waList("iss_new_pick", "+ Add New Issue"));
+    expect(sent.at(-1)?.listIds).toEqual(expect.arrayContaining(["iss_new:NAB", "iss_new:SAB"]));
+    await postWa(waEnv, fetcher, princePhone, waList("iss_new:SAB", "SAB"));
+    await postWa(waEnv, fetcher, princePhone, waBtn("iss_new_p:High", "High"));
+    await postWa(waEnv, fetcher, princePhone, waTxt("SAB batching plant calibration"));
+
+    await postWa(waEnv, fetcher, princePhone, waBtn("site:issues", "Update Issues"));
+    expect(sent.at(-1)?.listIds).toContain("site:submit_pick");
+    await postWa(waEnv, fetcher, princePhone, waList("site:submit_pick", "Send for Approval"));
+    expect(sent.at(-1)?.listIds).toContain("site:submit_issues:SAB");
+    await postWa(waEnv, fetcher, princePhone, waList("site:submit_issues:SAB", "SAB"));
+    expect(sent.at(-1)?.textBody).toContain("Sent SAB Site Issue Sheet PDF");
+
+    // 2. Multi-site editor with progress sheets on BOTH NAB & SAB sees interactive sheet picker on Fix Progress
+    const saveProg = (site: string) =>
+      apiJson("/api/v2/progress", "projects@variqo.in", {
+        method: "POST",
+        body: { site_name: site, report_date: "2026-12-08", plan_month_cr: 20, plan_till_date_cr: 6, achieved_till_date_cr: 5, achieved_day_cr: 0.4, activities: [{ name: "WMM", unit: "MT", plan_ftm: 500, ach_ftm: 200, ach_day: 20 }] },
+      });
+    const nabProgId = ((await (await saveProg("NAB")).json()) as { report: { report_id: string } }).report.report_id;
+    const sabProgId = ((await (await saveProg("SAB")).json()) as { report: { report_id: string } }).report.report_id;
+    await postWa(waEnv, fetcher, princePhone, waBtn("site:prog_menu", "Fix Progress"));
+    expect(sent.at(-1)?.listIds).toEqual(expect.arrayContaining([`prog_pick:${nabProgId}`, `prog_pick:${sabProgId}`]));
+
+    // 3. Vinay Sir starting an issue on WhatsApp typing "Hold crane..." is NOT hijacked by parseReviewCommand
+    await postWa(waEnv, fetcher, PHONES.vinay, waBtn("adm:issues_menu", "Manage Issues"));
+    await postWa(waEnv, fetcher, PHONES.vinay, waList("iss_new_pick", "+ Add New Issue"));
+    await postWa(waEnv, fetcher, PHONES.vinay, waList("iss_new:SLB", "SLB"));
+    await postWa(waEnv, fetcher, PHONES.vinay, waBtn("iss_new_p:High", "High"));
+    await postWa(waEnv, fetcher, PHONES.vinay, waTxt("Hold crane shifting due to rain"));
+    const slbAfter = (await (await apiJson("/api/v2/forms/site_issues?site=SLB", "partner@variqo.in")).json()) as { rows: Array<{ issue: string }> };
+    expect(slbAfter.rows.some((r) => r.issue === "Hold crane shifting due to rain")).toBe(true);
+    const nabAfter = (await (await apiJson("/api/v2/progress", "partner@variqo.in")).json()) as { rows: Array<{ report_id: string; approval_status: string }> };
+    expect(nabAfter.rows.find((r) => r.report_id === nabProgId)?.approval_status).toBe("pending");
+
+    // 4. 09:00 AM cron skips per-site nudges to Rohit (admin in member_sites) and sends leadership_nudge only
+    const before0900 = sent.length;
+    await handleScheduledCron("30 3 * * *", waEnv, NOW, fetcher);
+    const batch0900 = sent.slice(before0900).filter((m) => m.to === stripPhone(PHONES.rohit));
+    expect(batch0900.some((m) => m.textBody.includes("pending updates") || m.textBody.includes("haven't shared today's site update"))).toBe(true);
+    expect(batch0900.some((m) => m.textBody.includes("LBG update due"))).toBe(false);
+
+    // 5. 09:30 AM cron skips 0-issue sites (LBG, NAB) & already-approved sites (SAB), sending only active unapproved sites (SLB)
+    await apiJson("/api/v2/admin/issues/approve", "partner@variqo.in", {
+      method: "POST",
+      fetcher,
+      env: localEnv("partner@variqo.in", { GM_PLANNING_TARGET: "" }),
+      body: { site_name: "SAB", decision: "approved" },
+    });
+    const before0930 = sent.length;
+    await handleScheduledCron("0 4 * * *", waEnv, new Date("2026-12-09T04:00:00Z"), fetcher);
+    const vinay0930 = sent.slice(before0930).filter((m) => m.to === stripPhone(PHONES.vinay)).map((m) => m.textBody).join("\n");
+    expect(vinay0930).toContain("SLB");
+    expect(vinay0930).not.toContain("LBG");
+    expect(vinay0930).not.toContain("SAB — Site Issue Sheet");
+  });
 });

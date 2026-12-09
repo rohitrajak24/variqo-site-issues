@@ -1,4 +1,5 @@
 // Direct WhatsApp CRUD for Site Issues (list, create, update status, resolve, attach photo, soft-delete).
+import { isFinalApprover } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { istToday } from "./dates";
 import { storeInboundClientMedia } from "./media";
@@ -40,16 +41,20 @@ export async function sendSiteIssuesMenu(
   allSites: readonly string[] = [],
 ): Promise<void> {
   const list = await listSiteIssuesForMember(env.DB_ISSUES, actor, null, false, now);
-  const newRow =
-    defaultSite !== ""
-      ? { id: `iss_new:${defaultSite}`, title: "+ Add New Issue", description: `Log a new issue on ${defaultSite}`.slice(0, 72) }
-      : { id: "iss_new_pick", title: "+ Add New Issue", description: `Pick from ${allSites.length || "tracked"} sites`.slice(0, 72) };
+  const isSingleSite = actor.role !== "admin" && allSites.length <= 1 && defaultSite !== "";
+  const newRow = isSingleSite
+    ? { id: `iss_new:${defaultSite}`, title: "+ Add New Issue", description: `Log a new issue on ${defaultSite}`.slice(0, 72) }
+    : { id: "iss_new_pick", title: "+ Add New Issue", description: `Pick from ${allSites.length || "tracked"} sites`.slice(0, 72) };
+  const canSubmit = list.rows.length > 0 && (actor.role !== "admin" || !isFinalApprover(actor));
+  const submitRow = !canSubmit
+    ? null
+    : isSingleSite
+      ? { id: `site:submit_issues:${defaultSite}`, title: "Send for Approval", description: `Send ${defaultSite} Site Issue Sheet PDF for final approval`.slice(0, 72) }
+      : { id: "site:submit_pick", title: "Send for Approval", description: "Pick a site PDF to send for final approval" };
   const rows = [
     newRow,
-    ...(defaultSite !== "" && list.rows.length > 0
-      ? [{ id: `site:submit_issues:${defaultSite}`, title: "Send for Approval", description: `Send ${defaultSite} Site Issue Sheet PDF for final approval`.slice(0, 72) }]
-      : []),
-    ...list.rows.slice(0, 8).map((r) => ({
+    ...(submitRow === null ? [] : [submitRow]),
+    ...list.rows.slice(0, submitRow === null ? 9 : 8).map((r) => ({
       id: `iss_pick:${r.entry_id}`,
       title: `${r.site_name}: ${r.issue}`.slice(0, 24),
       description: `${r.criticality || "Open"} · ${r.aging_days}d · ${r.current_status || "Pending"}`.slice(0, 72),
@@ -59,8 +64,43 @@ export async function sendSiteIssuesMenu(
     header: "Site Issues",
     body: list.rows.length === 0 ? "No open issues right now. Tap below to add one:" : "Select an issue to edit, update, resolve, or delete:",
     buttonText: "Choose Issue",
-    sectionTitle: defaultSite || "All Sites",
+    sectionTitle: isSingleSite ? defaultSite : "All Sites",
     rows,
+  });
+}
+
+export async function sendSubmitApprovalSitePicker(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  now: Date,
+): Promise<void> {
+  const list = await listSiteIssuesForMember(env.DB_ISSUES, actor, null, false, now);
+  const counts = new Map<string, { site: string; count: number }>();
+  for (const r of list.rows) {
+    if (r.resolved !== 0 || r.client_hold !== 0) continue;
+    const clean = r.site_name.trim();
+    const key = clean.toLowerCase();
+    const prev = counts.get(key);
+    counts.set(key, { site: prev?.site ?? clean, count: (prev?.count ?? 0) + 1 });
+  }
+  const fallback = actor.allowedSites.map((s) => ({ site: s.trim(), count: 0 })).filter((x) => x.site !== "");
+  const entries = (counts.size > 0 ? [...counts.values()] : fallback).slice(0, 10);
+  if (entries.length === 0) {
+    await sendNativeText(env, fetcher, phone, "No open site issues available to send for approval.");
+    return;
+  }
+  await sendInteractiveList(env, fetcher, phone, {
+    header: "Send for Approval",
+    body: "Pick which site's Site Issue Sheet PDF to send for Vinay Sir & Prasoon Sir approval:",
+    buttonText: "Pick Site",
+    sectionTitle: "Sites",
+    rows: entries.map((e) => ({
+      id: `site:submit_issues:${e.site}`,
+      title: e.site.slice(0, 24),
+      description: `${e.count} open issue${e.count === 1 ? "" : "s"} · send for approval`.slice(0, 72),
+    })),
   });
 }
 

@@ -755,6 +755,11 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
 
     // 13. 09:30 AM cron sends default Approve + Hold / Feedback buttons under Site Issue Review PDFs inside 24h window,
     //     and Meta Template Quick-Reply button taps (type="button" + context.id) resolve the exact PDF with zero typing!
+    await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/approve", { method: "POST", body: JSON.stringify({ site_name: "SAB", decision: "revoked" }) }),
+      localEnv("partner@variqo.in", metaEnvBase),
+      { now: () => new Date(NOW.getTime() + 6500), keyFetcher: mockMeta },
+    );
     const before0930 = waBodies.length;
     await handleScheduledCron("0 4 * * *", localEnv("partner@variqo.in", gmEnvBase), new Date(NOW.getTime() + 7000), mockMeta);
     const slice0930 = waBodies.slice(before0930);

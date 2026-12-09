@@ -269,6 +269,53 @@ async function loadSitesWithLatestProgress(db: D1Database, asOn: string, yesterd
   return out;
 }
 
+async function nudgeSingleFlaggedSite(opts: {
+  readonly env: WorkerEnv;
+  readonly item: { readonly site: SiteComplianceSummary["sites"][number]; readonly fmt: ReturnType<typeof formatSiteNudgeText> };
+  readonly memberByEmail: ReadonlyMap<string, import("./members").MemberRow>;
+  readonly nudgeTpl: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+  readonly dispatches: PendingDispatchRecord[];
+}): Promise<void> {
+  const { env, item, memberByEmail, nudgeTpl, now, fetcher, dispatches } = opts;
+  const scopeKey = `site_${item.site.site_name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "_")}`;
+  await maybeRecordEmailDispatch({
+    env,
+    req: { to: item.site.site_team_emails, subject: `[Variqo 9:00 AM Reminder] Update ${item.site.site_name}`, text: item.fmt.messageText.replaceAll("*", "") },
+    meta: { scopeKey, scopeLabel: `09:00 AM Nudge - ${item.site.site_name}`, recipientName: `${item.site.site_name} Site Team`, target: item.site.site_team_emails.join(", "), r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count },
+    now,
+    fetcher,
+    records: dispatches,
+  });
+  for (const email of item.site.site_team_emails) {
+    const m = memberByEmail.get(email.toLowerCase());
+    if (m === undefined || m.whatsapp_phone === "" || m.role === "admin") continue;
+    const waId = newAutoId("BD", now);
+    const waRes = await sendSmartInteractiveOrTemplate(
+      env,
+      {
+        refId: waId,
+        siteName: item.site.site_name,
+        channelKey: scopeKey,
+        recipientName: m.name,
+        recipientRole: "internal",
+        target: m.whatsapp_phone,
+        messageText: item.fmt.messageText,
+        templateParams: item.fmt.templateParams,
+        templateName: nudgeTpl,
+        buttons: [
+          { id: "site:issues", title: "Update Issues" },
+          { id: "site:no_issues", title: "No New Issues Today" },
+        ],
+      },
+      fetcher,
+      now,
+    );
+    dispatches.push(buildDispatchRecord(waId, { scopeKey, scopeLabel: `09:00 AM Nudge - ${item.site.site_name}`, recipientName: m.name, channel: "whatsapp", target: m.whatsapp_phone, r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count }, waRes));
+  }
+}
+
 export async function runSiteNudgeJob(
   env: WorkerEnv,
   triggerSource: "cron" | "manual",
@@ -287,43 +334,7 @@ export async function runSiteNudgeJob(
   const memberByEmail = new Map(members.map((m) => [m.email.toLowerCase(), m]));
 
   for (const item of flagged) {
-    const scopeKey = `site_${item.site.site_name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "_")}`;
-    await maybeRecordEmailDispatch({
-      env,
-      req: { to: item.site.site_team_emails, subject: `[Variqo 9:00 AM Reminder] Update ${item.site.site_name}`, text: item.fmt.messageText.replaceAll("*", "") },
-      meta: { scopeKey, scopeLabel: `09:00 AM Nudge - ${item.site.site_name}`, recipientName: `${item.site.site_name} Site Team`, target: item.site.site_team_emails.join(", "), r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count },
-      now,
-      fetcher,
-      records: dispatches,
-    });
-
-    for (const email of item.site.site_team_emails) {
-      const m = memberByEmail.get(email.toLowerCase());
-      const waTarget = m?.whatsapp_phone ?? "";
-      if (waTarget === "") continue;
-      const waId = newAutoId("BD", now);
-      const waRes = await sendSmartInteractiveOrTemplate(
-        env,
-        {
-          refId: waId,
-          siteName: item.site.site_name,
-          channelKey: scopeKey,
-          recipientName: m?.name ?? email,
-          recipientRole: "internal",
-          target: waTarget,
-          messageText: item.fmt.messageText,
-          templateParams: item.fmt.templateParams,
-          templateName: nudgeTpl,
-          buttons: [
-            { id: "site:issues", title: "Update Issues" },
-            { id: "site:no_issues", title: "No New Issues Today" },
-          ],
-        },
-        fetcher,
-        now,
-      );
-      dispatches.push(buildDispatchRecord(waId, { scopeKey, scopeLabel: `09:00 AM Nudge - ${item.site.site_name}`, recipientName: m?.name ?? email, channel: "whatsapp", target: waTarget, r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count }, waRes));
-    }
+    await nudgeSingleFlaggedSite({ env, item, memberByEmail, nudgeTpl, now, fetcher, dispatches });
   }
 
   if (flagged.length > 0) {
@@ -367,6 +378,8 @@ export async function runLeadershipDigestJob(
   const reviewSites = collectDistinctSites(channels, readyRows, heldRows, closedRows);
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const leadership = resolveLeadershipContacts(env, members);
+  const { approved: approvedMap, alreadySent: sentMap } = await loadApprovedUnsentIssueSites(env.DB_ISSUES, compliance.as_on);
+  const skipWaReviewSites = new Set([...approvedMap.keys(), ...sentMap]);
   const reviewRes = await dispatchLeadershipSiteReviewPdfs({
     env,
     sites: reviewSites,
@@ -378,6 +391,7 @@ export async function runLeadershipDigestJob(
     portalUrl,
     waTargets: leadership.waTargets,
     approverPhones: new Set(resolvePartnerEdReviewers(members).map((r) => r.phone).filter((p) => p !== "")),
+    approvedSites: skipWaReviewSites,
     now,
     fetcher,
   });

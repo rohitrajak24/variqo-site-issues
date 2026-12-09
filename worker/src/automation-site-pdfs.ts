@@ -272,6 +272,7 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
   readonly portalUrl: string;
   readonly waTargets: ReadonlyArray<{ readonly name: string; readonly target: string }>;
   readonly approverPhones?: ReadonlySet<string>;
+  readonly approvedSites?: ReadonlySet<string>;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<{
@@ -279,7 +280,7 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
   readonly emailPdfs: EmailAttachment[];
   readonly firstR2Key: string;
 }> {
-  const { env, sites, readyRows, heldRows, closedRows, signedUrls, asOn, portalUrl, waTargets, approverPhones, now, fetcher } = opts;
+  const { env, sites, readyRows, heldRows, closedRows, signedUrls, asOn, portalUrl, waTargets, approverPhones, approvedSites, now, fetcher } = opts;
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const records: PendingDispatchRecord[] = [];
   const emailPdfs: EmailAttachment[] = [];
@@ -294,6 +295,9 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
     const r2Key = await storeSitePdfArchive(env, `briefs/${asOn}/review_${siteSlugLower(site)}.pdf`, pdfBytes, `${site} Review`, asOn);
     if (firstR2Key === "" && r2Key !== "") firstR2Key = r2Key;
     emailPdfs.push({ filename: pdfFilename, bytes: pdfBytes, contentType: "application/pdf" });
+    const hasActivity = siteReady.length > 0 || siteHeld.length > 0 || siteClosed.length > 0;
+    const alreadyApproved = approvedSites?.has(site.trim().toLowerCase()) ?? false;
+    if (!hasActivity || alreadyApproved) continue;
     const fmt = formatSiteLeadershipReviewBrief(site, asOn, siteReady.length, siteHeld.length, portalUrl);
     const highCount = siteReady.filter((r) => r.criticality === "High").length;
     for (const leader of waTargets) {

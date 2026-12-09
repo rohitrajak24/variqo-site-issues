@@ -20,7 +20,7 @@ import {
 } from "./whatsapp-interactive-ui";
 import type { WhatsappChannel } from "./whatsapp-routes";
 import { getWhatsappSession, normalizePhoneE164, setWhatsappSessionPending, type WhatsappSessionRow } from "./whatsapp-session";
-import { sendSiteIssuesMenu, tryHandleSiteIssueAction, type SiteInboundMsg } from "./whatsapp-site-issues-flow";
+import { sendSiteIssuesMenu, sendSubmitApprovalSitePicker, tryHandleSiteIssueAction, type SiteInboundMsg } from "./whatsapp-site-issues-flow";
 
 function memberToTeamMember(m: MemberRow): TeamMember {
   return {
@@ -85,7 +85,7 @@ async function sendSiteProgressMenu(
     await sendNativeText(env, fetcher, phone, "No progress sheet found yet. Paste today's progress summary text to submit.");
     return;
   }
-  if (actor.role === "admin" && list.rows.length > 1) {
+  if (list.rows.length > 1) {
     await sendInteractiveList(env, fetcher, phone, {
       header: "Daily Progress",
       body: "Select a site progress sheet to fix or delete:",
@@ -322,6 +322,10 @@ async function handleSiteCommonControls(opts: {
     await sendSiteProgressMenu(env, fetcher, actor, msg.senderPhone, now);
     return true;
   }
+  if (id === "site:submit_pick") {
+    await sendSubmitApprovalSitePicker(env, fetcher, actor, msg.senderPhone, now);
+    return true;
+  }
   if (id.startsWith("site:submit_issues:")) {
     return submitIssuesButtonAction(env, fetcher, actor, msg.senderPhone, id.slice(19).trim() || defaultSite, now);
   }
@@ -423,6 +427,10 @@ export async function tryHandleAdminIssueSubmitAndProgress(opts: {
   if ((msg.buttonId === "site:cancel" || /^cancel$/i.test(txt)) && isProgSess) {
     await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "", "", "", now, "");
     await sendNativeText(env, fetcher, msg.senderPhone, "Cancelled.");
+    return true;
+  }
+  if (msg.buttonId === "site:submit_pick") {
+    await sendSubmitApprovalSitePicker(env, fetcher, actor, msg.senderPhone, now);
     return true;
   }
   if (msg.buttonId.startsWith("site:submit_issues:")) {

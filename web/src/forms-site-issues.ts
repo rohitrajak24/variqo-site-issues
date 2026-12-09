@@ -432,7 +432,14 @@ function createIssuesEditor(
     list.as_on,
     {
       save: actions.save,
-      onSaved: (verb) => actions.reload(verb === "added" ? "Issue saved. Tap 'Send for Approval' when ready to send to Vinay Sir & Prasoon Sir." : "Update saved"),
+      onSaved: (verb) =>
+        actions.reload(
+          verb !== "added"
+            ? "Update saved"
+            : actions.isFinalApprover === true
+              ? "Issue saved. Tap 'Approve & Send PDF' when ready."
+              : "Issue saved. Tap 'Send for Approval' when ready to notify admins for Vinay Sir & Prasoon Sir approval.",
+        ),
       ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
     },
     defaultSites,

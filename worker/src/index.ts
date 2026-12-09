@@ -84,6 +84,8 @@ async function routeAuth(
           role: res.member.role,
           allowed_sites: res.member.role === "admin" ? null : res.member.allowedSites,
           assigned_sites: res.member.allowedSites,
+          whatsapp_phone: res.member.whatsappPhone ?? "",
+          is_final_approver: isFinalApprover(res.member),
         },
       },
       requestId,

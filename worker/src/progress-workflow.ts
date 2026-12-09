@@ -476,6 +476,10 @@ export async function tryHandleProgressReviewWebhook(
   ]);
   const reviewables = [...pending, ...held];
   if (await handleAdminButtonAction({ msg, reviewer, members, reviewables, env, now, fetcher })) return true;
+  const pend = session?.pending_action ?? "";
+  if (pend.startsWith("site_iss_") || pend === "site_prog_fix" || pend === "prog_confirm") {
+    return false;
+  }
   if (await tryHandleSessionOrIssueText({ msg, reviewer, members, reviewables, session, senderPhone, env, now, fetcher })) return true;
 
   const cmd = parseReviewCommand(msg.messageText, reviewables);

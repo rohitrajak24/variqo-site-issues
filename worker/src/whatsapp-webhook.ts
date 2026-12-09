@@ -115,7 +115,7 @@ function extractButtonMeta(m: Record<string, unknown>): { readonly title: string
   if (btnTitle !== "") return { title: btnTitle, id: strField(btnReplyObj, "id") };
   const listReplyObj = typeof interObj["list_reply"] === "object" ? (interObj["list_reply"] as Record<string, unknown> | null) : null;
   const listId = strField(listReplyObj, "id");
-  const listTitle = listId.startsWith("site:") && !listId.startsWith("site:issues") && !listId.startsWith("site:no_issues") && !listId.startsWith("site:prog_menu") && !listId.startsWith("site:reply_admin") && !listId.startsWith("site:cancel")
+  const listTitle = listId.startsWith("site:") && !listId.startsWith("site:submit_") && !listId.startsWith("site:issues") && !listId.startsWith("site:no_issues") && !listId.startsWith("site:prog_menu") && !listId.startsWith("site:reply_admin") && !listId.startsWith("site:cancel")
     ? listId.slice(5)
     : strField(listReplyObj, "title");
   return { title: listTitle, id: listId };
