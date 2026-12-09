@@ -5,6 +5,7 @@ import {
   parseIssueApproveResponse,
   parseIssueApprovalsList,
   parseIssuePdfSendResult,
+  parseIssueSubmitReviewResult,
   type ClientWhatsappMessage,
   type IssueAudience,
   type IssuePdfSendResult,
@@ -244,6 +245,7 @@ export interface SiteIssuesApi {
   readonly listIssueApprovals?: () => Promise<{ readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] }>;
   readonly approveIssuePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
   readonly sendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
+  readonly submitIssueForApproval?: (siteName: string) => Promise<IssuePdfSendResult>;
 }
 
 function parseSitesField(raw: unknown): readonly string[] | null {
@@ -605,5 +607,7 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       callApi(fetcher, "/admin/issues/approve", "POST", parseIssueApproveResponse, { site_name: siteName, decision }),
     sendIssuePdf: (siteName: string, audience: IssueAudience) =>
       callApi(fetcher, "/admin/issues/send", "POST", parseIssuePdfSendResult, { site_name: siteName, audience }),
+    submitIssueForApproval: (siteName: string) =>
+      callApi(fetcher, "/forms/site_issues/submit-review", "POST", parseIssueSubmitReviewResult, { site_name: siteName }),
   };
 }

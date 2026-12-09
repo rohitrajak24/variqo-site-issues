@@ -8,7 +8,7 @@ import { haptic } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, showMessage } from "./forms-common";
 import { renderGroups, buildCheckinHeader, type CardOpts } from "./issue-cards";
 import { issueComposerBlock } from "./issue-composer";
-import { buildIssuePdfDispatchBar } from "./issue-dispatch-bar";
+import { buildIssuePdfDispatchBar, buildSiteSubmitApprovalBar } from "./issue-dispatch-bar";
 import { ICONS, svgIcon } from "./mobile-nav";
 import { buildVariqoIssuesPdfBytes, downloadVariqoIssuesPdf } from "./pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
@@ -29,6 +29,7 @@ export interface SiteIssuesActions {
   readonly issueApprovals?: readonly SiteIssueApprovalRow[];
   readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
   readonly onSendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
+  readonly onSubmitApproval?: (siteName: string) => Promise<IssuePdfSendResult>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
   readonly trackedSites?: readonly string[];
@@ -308,20 +309,29 @@ function maybeBuildDispatchBar(
   targetSite: () => string,
   scopeSel: HTMLSelectElement | null,
 ): { readonly node: HTMLElement; readonly sync: () => void } | null {
-  if (allowedSites !== null) return null;
-  if (actions.onApprovePdf === undefined && actions.onSendIssuePdf === undefined && actions.isFinalApprover !== true) return null;
+  if (allowedSites !== null) {
+    if (actions.onSubmitApproval === undefined) return null;
+    const submitBar = buildSiteSubmitApprovalBar({
+      sites: pdfSites,
+      getTargetSite: targetSite,
+      onPickSite: (site) => { if (scopeSel !== null) selectSiteOption(scopeSel, site); submitBar.sync(); },
+      onSubmitApproval: actions.onSubmitApproval,
+      onReload: actions.reload,
+    });
+    scopeSel?.addEventListener("change", () => submitBar.sync());
+    return submitBar;
+  }
+  if (actions.onApprovePdf === undefined && actions.onSendIssuePdf === undefined && actions.onSubmitApproval === undefined && actions.isFinalApprover !== true) return null;
   const dispatchBar = buildIssuePdfDispatchBar({
     isFinalApprover: actions.isFinalApprover === true,
     approvals: actions.issueApprovals ?? [],
     sites: pdfSites,
     getTargetSite: targetSite,
-    onPickSite: (site) => {
-      if (scopeSel !== null) selectSiteOption(scopeSel, site);
-      dispatchBar.sync();
-    },
+    onPickSite: (site) => { if (scopeSel !== null) selectSiteOption(scopeSel, site); dispatchBar.sync(); },
     onReload: actions.reload,
     ...(actions.onApprovePdf === undefined ? {} : { onApprove: actions.onApprovePdf }),
     ...(actions.onSendIssuePdf === undefined ? {} : { onSend: actions.onSendIssuePdf }),
+    ...(actions.onSubmitApproval === undefined ? {} : { onSubmitApproval: actions.onSubmitApproval }),
   });
   scopeSel?.addEventListener("change", () => dispatchBar.sync());
   return dispatchBar;
@@ -422,7 +432,7 @@ function createIssuesEditor(
     list.as_on,
     {
       save: actions.save,
-      onSaved: (verb) => actions.reload(verb === "added" ? "Issue saved. It goes to the 09:30 review and the 10:00 brief." : "Update saved"),
+      onSaved: (verb) => actions.reload(verb === "added" ? "Issue saved. Tap 'Send for Approval' when ready to send to Vinay Sir & Prasoon Sir." : "Update saved"),
       ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
     },
     defaultSites,

@@ -126,3 +126,23 @@ export function parseIssuePdfSendResult(body: unknown): IssuePdfSendResult {
     results,
   };
 }
+
+export function parseIssueSubmitReviewResult(body: unknown): IssuePdfSendResult {
+  const root = record(body, "issue_sub");
+  const results = list(root, "results", "issue_sub").map((r) => {
+    const obj = record(r, "issue_sub_item");
+    return {
+      recipient_name: text(obj, "recipient_name", "issue_sub_item"),
+      target: text(obj, "target", "issue_sub_item"),
+      status: text(obj, "status", "issue_sub_item"),
+      error_detail: optText(obj, "error_detail", "issue_sub_item") ?? "",
+    };
+  });
+  return {
+    status: text(root, "status", "issue_sub"),
+    site_name: text(root, "site_name", "issue_sub"),
+    audience: optText(root, "audience", "issue_sub") ?? "approvers",
+    transport: text(root, "transport", "issue_sub"),
+    results,
+  };
+}

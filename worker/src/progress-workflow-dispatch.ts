@@ -1,9 +1,11 @@
 // Batched Partner/ED 09:30 AM progress review, site feedback fan-out & 10:00 AM approved CEO/GM dispatch.
+import { resolvePartnerEdReviewers, type PartnerEdReviewer } from "./approval-gate";
+import { notifyApproversOfProgressSubmission } from "./approver-notify";
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { HttpError } from "./http";
-import { listActiveMemberContacts, type MemberRow } from "./members";
+import { listActiveMemberContacts } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
 import { calcProgressPct } from "./progress-card-svg";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
@@ -16,28 +18,7 @@ import { firstName, sendInteractiveButtons, sendSmartInteractiveOrTemplate } fro
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
 
-export interface PartnerEdReviewer {
-  readonly email: string;
-  readonly name: string;
-  readonly label: string;
-  readonly phone: string;
-}
-
-export function resolvePartnerEdReviewers(members: readonly MemberRow[]): PartnerEdReviewer[] {
-  const out: PartnerEdReviewer[] = [];
-  for (const m of members) {
-    if (m.role !== "admin") continue;
-    const em = m.email.trim().toLowerCase();
-    const nm = m.name.trim().toLowerCase();
-    const phone = normalizePhoneE164(m.whatsapp_phone);
-    if (em === "partner@variqo.in" || nm === "partner" || nm === "partner sir") {
-      out.push({ email: m.email, name: m.name, label: m.name.trim() || "Partner", phone });
-    } else if (em === "ed@variqo.in" || nm === "ed" || nm === "ed sir") {
-      out.push({ email: m.email, name: m.name, label: m.name.trim() || "ED", phone });
-    }
-  }
-  return out;
-}
+export { resolvePartnerEdReviewers, type PartnerEdReviewer };
 
 export async function listProgressReportsByStatus(
   db: D1Database,
@@ -142,39 +123,15 @@ export async function notifyPartnerEdOfProgressResubmission(
   fetcher: KeyFetcher,
 ): Promise<void> {
   const members = await listActiveMemberContacts(env.DB_ISSUES);
-  const reviewers = resolvePartnerEdReviewers(members);
-  const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
-  const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  const dateLbl = formatShortDate(report.report_date);
-  const msg = `Hi sir, ${actorName} has updated ${report.site_name}'s progress sheet (${dateLbl}) as requested. Tap below to view the updated PDF or approve.`;
-  for (const r of reviewers) {
-    if (r.phone === "") continue;
-    await sendSmartInteractiveOrTemplate(
-      env,
-      {
-        refId: newAutoId("PRU", now),
-        siteName: report.site_name,
-        channelKey: "progress_resubmit",
-        recipientName: r.name,
-        recipientRole: "internal",
-        target: r.phone,
-        messageText: msg,
-        templateParams: [
-          sanitizeParam(`${report.site_name} — updated progress ready (${dateLbl})`, 100),
-          sanitizeParam(`${actorName} updated today's progress sheet as requested. Ready for your review.`, 200),
-          sanitizeParam(`${portalUrl}/`, 200),
-        ],
-        templateName: nudgeTpl,
-        buttons: [
-          { id: `adm:approve:${report.report_id}`, title: `Approve ${report.site_name}`.slice(0, 20) },
-          { id: `adm:pdf:${report.report_id}`, title: "View Updated PDF" },
-          { id: `adm:ask:${report.report_id}`, title: "Ask Again" },
-        ],
-      },
-      fetcher,
-      now,
-    );
-  }
+  await notifyApproversOfProgressSubmission({
+    env,
+    members,
+    report,
+    actorName,
+    isResubmission: true,
+    now,
+    fetcher,
+  });
 }
 
 function siteSlug(site: string): string {

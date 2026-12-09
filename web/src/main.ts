@@ -371,6 +371,26 @@ function createTabController(startTab: WorkspaceTab, isAdmin: boolean, state: Da
   };
 }
 
+function optionalIssueActions(
+  api: SiteIssuesApi,
+  member: MemberInfo,
+  canEnter: boolean,
+  trackedSites?: readonly string[],
+): Partial<import("./forms-site-issues").SiteIssuesActions> {
+  const isAdmin = member.role === "admin";
+  return {
+    ...(isAdmin && api.approveIssuePdf !== undefined ? { onApprovePdf: api.approveIssuePdf } : {}),
+    ...(isAdmin && api.sendIssuePdf !== undefined ? { onSendIssuePdf: api.sendIssuePdf } : {}),
+    ...(canEnter && api.submitIssueForApproval !== undefined ? { onSubmitApproval: api.submitIssueForApproval } : {}),
+    ...(api.uploadPhoto !== undefined ? { uploadPhoto: api.uploadPhoto } : {}),
+    ...(api.deleteIssue !== undefined ? { deleteIssue: api.deleteIssue } : {}),
+    ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
+    ...(member.siteExecMap !== undefined ? { siteExecMap: member.siteExecMap } : {}),
+    ...(member.defaultGmPlanning !== undefined ? { defaultGm: member.defaultGmPlanning } : {}),
+    ...(isAdmin && trackedSites !== undefined ? { trackedSites } : {}),
+  };
+}
+
 function buildIssuesCardFor(
   api: SiteIssuesApi,
   member: MemberInfo,
@@ -389,14 +409,7 @@ function buildIssuesCardFor(
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
     isFinalApprover: member.isFinalApprover === true,
     ...(issueApprovals === undefined ? {} : { issueApprovals }),
-    ...(isAdmin && api.approveIssuePdf !== undefined ? { onApprovePdf: api.approveIssuePdf } : {}),
-    ...(isAdmin && api.sendIssuePdf !== undefined ? { onSendIssuePdf: api.sendIssuePdf } : {}),
-    ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
-    ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
-    ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
-    ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
-    ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
-    ...(isAdmin && trackedSites !== undefined ? { trackedSites } : {}),
+    ...optionalIssueActions(api, member, canEnter, trackedSites),
   }, isAdmin ? null : member.allowedSites, defaultSitesFor(member));
 }
 

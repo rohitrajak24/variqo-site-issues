@@ -1,9 +1,10 @@
 // Site-wise Site Issue Sheet PDF serving, Partner/ED final approval gate & instant/manual CEO+GM PDF dispatch.
 import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
+import { notifyApproversOfSiteIssueSubmission, sendApproverCopyPdf } from "./approver-notify";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { collectGmWhatsappTargets, isRecentlyClosed, persistRunAndDispatches } from "./automation";
 import { buildDispatchRecord, loadSignedAttachmentMap, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
-import { dispatchSingleCeoSite, dispatchSingleGmSite, filterSingleSiteRows, mergeEmailAttachments, siteSlug } from "./automation-site-pdfs";
+import { dispatchSingleCeoSite, dispatchSingleGmSite, filterSingleSiteRows, mergeEmailAttachments, siteSlug, siteSlugLower } from "./automation-site-pdfs";
 import { istToday } from "./dates";
 import { dispatchEmailMessage, normalizeEmailTransport } from "./email-dispatch";
 import { HttpError } from "./http";
@@ -162,6 +163,53 @@ function validateAudienceTargets(
   return null;
 }
 
+async function appendIssueApproverCopies(opts: {
+  readonly env: WorkerEnv;
+  readonly members: readonly import("./members").MemberRow[];
+  readonly siteName: string;
+  readonly asOn: string;
+  readonly approvedByName: string;
+  readonly audience: IssueDispatchAudience;
+  readonly readyRows: readonly SiteIssueRow[];
+  readonly closedRows: readonly SiteIssueRow[];
+  readonly signedUrls: ReadonlyMap<string, string>;
+  readonly records: PendingDispatchRecord[];
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<void> {
+  const { env, members, siteName, asOn, approvedByName, audience, readyRows, closedRows, signedUrls, records, now, fetcher } = opts;
+  const externalSent = records.some((r) => r.channel === "whatsapp" && (r.delivery_status === "sent" || r.delivery_status === "queued"));
+  if (!externalSent) return;
+  const siteReady = filterSingleSiteRows(readyRows, siteName);
+  const siteClosed = filterSingleSiteRows(closedRows, siteName);
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn, rows: siteReady, closedRows: siteClosed, showCeoCol: false, attachmentUrls: signedUrls });
+  const audLabel = audience === "ceo_only" ? "CEO" : audience === "gm_only" ? "GM" : "CEO & GM";
+  const copies = await sendApproverCopyPdf({
+    env,
+    members,
+    siteName,
+    asOn,
+    sheetTitle: "Site Issue Sheet",
+    approvedByName,
+    audienceLabel: audLabel,
+    pdfBytes,
+    filename: `Site_Issue_Sheet_${siteSlug(siteName)}_${asOn}.pdf`,
+    excludePhones: records.map((r) => r.target),
+    now,
+    fetcher,
+  });
+  const highCount = siteReady.filter((r) => r.criticality === "High").length;
+  for (const c of copies) {
+    records.push(
+      buildDispatchRecord(
+        newAutoId("APC", now),
+        { scopeKey: `approver_copy_${siteSlugLower(siteName)}`, scopeLabel: `${siteName} (Approver Copy)`, recipientName: c.recipient_name, channel: "whatsapp", target: c.target, r2Key: "", issueCount: siteReady.length, highCount },
+        { status: c.status, transport: c.transport, providerMsgId: c.providerMsgId, errorDetail: c.error_detail },
+      ),
+    );
+  }
+}
+
 async function dispatchApprovedIssueForSite(opts: {
   readonly env: WorkerEnv;
   readonly actor: TeamMember;
@@ -174,7 +222,11 @@ async function dispatchApprovedIssueForSite(opts: {
   readonly fetcher: KeyFetcher;
 }): Promise<IssueAutoDispatchOutcome> {
   const { env, actor, siteName, approvedByName, audience, auditAction, throwIfUnconfigured, now, fetcher } = opts;
-  const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), fetchAllChannels(env.DB_ISSUES)]);
+  const [issuesRes, channels, members] = await Promise.all([
+    listSiteIssues(env.DB_ISSUES, null, true, now),
+    fetchAllChannels(env.DB_ISSUES),
+    listActiveMemberContacts(env.DB_ISSUES),
+  ]);
   const channel = audience === "gm_only" ? undefined : findChannelForSite(channels, siteName);
   const gmTargets = audience === "ceo_only" ? [] : collectGmWhatsappTargets(env, channels).filter((g) => g.target.trim() !== "");
   const missingReason = validateAudienceTargets(audience, siteName, channel, gmTargets);
@@ -188,6 +240,7 @@ async function dispatchApprovedIssueForSite(opts: {
   const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
   const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
   const records = await dispatchCeoAndGmForSite({ env, siteName, channel, channels, gmTargets, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher });
+  await appendIssueApproverCopies({ env, members, siteName, asOn: issuesRes.as_on, approvedByName, audience, readyRows, closedRows, signedUrls, records, now, fetcher });
   const nowUtc = now.toISOString();
   await persistRunAndDispatches(env.DB_ISSUES, {
     runId: newAutoId("AR", now),
@@ -381,4 +434,37 @@ export async function sendSiteIssuePdfManual(
     approved_by: approval.approved_by_name,
     results: out.results,
   };
+}
+
+export async function submitSiteIssueForApproval(
+  env: WorkerEnv,
+  actor: TeamMember,
+  rawBody: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<{
+  readonly status: "submitted";
+  readonly site_name: string;
+  readonly as_on: string;
+  readonly transport: string;
+  readonly results: readonly IssueSendTargetResult[];
+}> {
+  if (actor.role === "viewer") throw new HttpError(403, "forbidden", "Read-only members cannot submit issues for approval");
+  const body = parseJsonObj(rawBody);
+  const siteName = strField(body, "site_name");
+  if (siteName === "") throw new HttpError(400, "bad_entry", "site_name is required");
+  if (!canMemberReadSite(actor, siteName)) throw new HttpError(403, "forbidden", "Site outside your scope");
+
+  const [issuesRes, members] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), listActiveMemberContacts(env.DB_ISSUES)]);
+  const readyRows = filterSingleSiteRows(issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), siteName);
+  const closedRows = filterSingleSiteRows(issuesRes.rows.filter((r) => isRecentlyClosed(r, now)), siteName);
+  const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn: issuesRes.as_on, rows: readyRows, closedRows, showCeoCol: false, attachmentUrls: signedUrls });
+  const filename = `Site_Issue_Sheet_${siteSlug(siteName)}_${issuesRes.as_on}.pdf`;
+  const actorName = actor.name.trim() || actor.email;
+  const results = await notifyApproversOfSiteIssueSubmission({ env, members, siteName, asOn: issuesRes.as_on, actorName, openCount: readyRows.length, pdfBytes, filename, now, fetcher });
+  await env.DB_ISSUES.prepare(auditLogInsertSql)
+    .bind(now.toISOString(), actor.email, "issue_sheet_submitted_for_approval", `${siteName}/${issuesRes.as_on}`, JSON.stringify({ site_name: siteName, open_count: readyRows.length, notified: results.length }))
+    .run();
+  return { status: "submitted", site_name: siteName, as_on: issuesRes.as_on, transport: normalizeTransport(env.WHATSAPP_TRANSPORT), results };
 }

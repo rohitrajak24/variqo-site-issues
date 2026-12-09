@@ -1,11 +1,12 @@
 // Site-team WhatsApp entrypoint: 1-tap check-in, direct Progress submit/fix, Issues CRUD & Virtual Group relay.
+import { isFinalApprover } from "./approval-gate";
+import { notifyApproversOfProgressSubmission } from "./approver-notify";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { recordSiteNoIssuesCheckin } from "./compliance";
 import { istYesterday } from "./dates";
 import { HttpError } from "./http";
-import type { MemberRow } from "./members";
+import { listActiveMemberContacts, type MemberRow } from "./members";
 import { applyQuickProgressEdit, looksLikeProgressText, parseRawProgressText, type ProgressReportInput } from "./progress-parser";
-import { notifyPartnerEdOfProgressResubmission } from "./progress-workflow-dispatch";
 import { listSiteProgressForMember, saveSiteProgress } from "./site-progress";
 import { deleteSiteProgress } from "./site-progress-delete";
 import {
@@ -114,8 +115,17 @@ async function handleProgressConfirm(
   await setWhatsappSessionPending(env.DB_ISSUES, phone, "", "", "", now, "");
   try {
     const saved = await saveSiteProgress(env, actor, session.pending_payload_json, now);
-    if (saved.resubmitted_from !== undefined) {
-      await notifyPartnerEdOfProgressResubmission(env, saved.report, actor.name, now, fetcher).catch(() => {});
+    if (saved.resubmitted_from !== undefined || !isFinalApprover(actor)) {
+      const members = await listActiveMemberContacts(env.DB_ISSUES).catch(() => []);
+      await notifyApproversOfProgressSubmission({
+        env,
+        members,
+        report: saved.report,
+        actorName: actor.name,
+        isResubmission: saved.resubmitted_from !== undefined,
+        now,
+        fetcher,
+      }).catch(() => {});
     }
     await sendNativeText(env, fetcher, phone, `Submitted ${saved.report.site_name} progress for review.`);
   } catch {
@@ -153,8 +163,17 @@ async function handleProgressQuickFixReply(
   }
   await setWhatsappSessionPending(env.DB_ISSUES, phone, "", "", "", now, "");
   const saved = await saveSiteProgress(env, actor, JSON.stringify(edited.updated), now);
-  if (saved.resubmitted_from !== undefined) {
-    await notifyPartnerEdOfProgressResubmission(env, saved.report, actor.name, now, fetcher).catch(() => {});
+  if (saved.resubmitted_from !== undefined || !isFinalApprover(actor)) {
+    const members = await listActiveMemberContacts(env.DB_ISSUES).catch(() => []);
+    await notifyApproversOfProgressSubmission({
+      env,
+      members,
+      report: saved.report,
+      actorName: actor.name,
+      isResubmission: saved.resubmitted_from !== undefined,
+      now,
+      fetcher,
+    }).catch(() => {});
   }
   await sendNativeText(env, fetcher, phone, `Updated ${report.site_name} (${edited.summary}) and sent for review.`);
   return true;

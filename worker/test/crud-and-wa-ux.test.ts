@@ -242,15 +242,17 @@ DBM (MT): 4000 / 1500 / 200`;
     // Seed a second pending sheet (LBG) so site picker list triggers cleanly
     await seedMember("ravi.lbg@variqo.in", "Ravi", "editor", "+919800002005", ["LBG"]);
     await seedChannel("ceo_pawan_ux", "Mr. Pawan Saluja", "+919800002099", ["SLB", "LBG"]);
+    const beforeLbgSave = sent.length;
     const lbgSaveRes = await handleRequest(
       new Request("http://localhost/api/v2/progress", {
         method: "POST",
         body: JSON.stringify({ site_name: "LBG", report_date: "2026-12-08", plan_month_cr: 10, plan_till_date_cr: 3, achieved_till_date_cr: 2, achieved_day_cr: 0.2, activities: [{ name: "EW", unit: "Cum Lacs", plan_ftm: 5, ach_ftm: 2, ach_day: 0.2 }] }),
       }),
       localEnv("ravi.lbg@variqo.in"),
-      { now: () => NOW },
+      { now: () => NOW, keyFetcher: fetcher },
     );
     expect(lbgSaveRes.status).toBe(200);
+    expect(sent.slice(beforeLbgSave).some((m) => m.to === "919800002001")).toBe(true);
 
     // 3. 09:30 AM cron sends Partner/ED review inside 24h free window -> interactive buttons!
     await postWa(waEnv, fetcher, "919800002001", { type: "text", text: { body: "hi" } });

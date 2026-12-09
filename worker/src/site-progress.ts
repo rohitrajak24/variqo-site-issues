@@ -1,4 +1,5 @@
 // Daily Site Progress persistence (append-only D1), PNG scorecard R2 cache & WhatsApp dispatch.
+import { sendApproverCopyPdf } from "./approver-notify";
 import { type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { istToday, istYesterday } from "./dates";
@@ -395,6 +396,41 @@ export interface ProgressAutoDispatchOutcome {
   readonly skipped_reason?: string;
 }
 
+async function appendProgressApproverCopies(opts: {
+  readonly env: WorkerEnv;
+  readonly report: ProgressReportOut;
+  readonly approvedByName: string;
+  readonly audienceLabel: string;
+  readonly excludePhones: readonly string[];
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<ProgressSendTargetResult[]> {
+  const { env, report, approvedByName, audienceLabel, excludePhones, now, fetcher } = opts;
+  const members = await listActiveMemberContacts(env.DB_ISSUES);
+  const slug = report.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
+  const pdfBytes = buildProgressPdfBytes([report], report.report_date);
+  const copies = await sendApproverCopyPdf({
+    env,
+    members,
+    siteName: report.site_name,
+    asOn: report.report_date,
+    sheetTitle: "Daily Progress",
+    approvedByName,
+    audienceLabel,
+    pdfBytes,
+    filename: `Progress_Sheet_${slug}_${report.report_date}.pdf`,
+    excludePhones,
+    now,
+    fetcher,
+  });
+  return copies.map((c) => ({
+    recipient_name: c.recipient_name,
+    target: c.target,
+    status: c.status,
+    error_detail: c.error_detail,
+  }));
+}
+
 export async function autoDispatchApprovedProgressReport(
   env: WorkerEnv,
   actorEmail: string,
@@ -415,7 +451,12 @@ export async function autoDispatchApprovedProgressReport(
   if (out.length === 0) {
     return { attempted: false, sent_count: 0, total_count: 0, transport, results: [], skipped_reason: `No CEO or GM WhatsApp number configured for ${report.site_name} yet.` };
   }
-  const results = await dispatchProgressPdfToTargets({ env, report, targets: out, audience: "ceo_gm", now, fetcher });
+  const baseResults = await dispatchProgressPdfToTargets({ env, report, targets: out, audience: "ceo_gm", now, fetcher });
+  const baseSent = baseResults.some((r) => r.status === "sent" || r.status === "queued");
+  const copyResults = baseSent
+    ? await appendProgressApproverCopies({ env, report, approvedByName: report.reviewed_by || "Partner/ED", audienceLabel: "CEO & GM", excludePhones: [...seen], now, fetcher })
+    : [];
+  const results = [...baseResults, ...copyResults];
   const sentCount = results.filter((r) => r.status === "sent" || r.status === "queued").length;
   const auditDetail = JSON.stringify({ site_name: report.site_name, audience: "ceo_gm", approved_by: report.reviewed_by, sent_count: sentCount, count: results.length });
   const stmts = [
@@ -445,6 +486,14 @@ function parseSendProgressReq(rawBody: string): {
   return { reportId, audience };
 }
 
+const EXTERNAL_AUDIENCES = new Set<ProgressDispatchAudience>(["ceo", "ceo_only", "gm_only", "ceo_gm", "both"]);
+
+function progressAudienceLabel(audience: ProgressDispatchAudience): string {
+  if (audience === "ceo_only") return "CEO";
+  if (audience === "gm_only") return "GM";
+  return "CEO & GM";
+}
+
 export async function sendSiteProgressWhatsapp(
   env: WorkerEnv,
   member: TeamMember,
@@ -463,7 +512,7 @@ export async function sendSiteProgressWhatsapp(
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   const report = toOutReport(raw, env);
-  const toExternal = audience === "ceo" || audience === "ceo_only" || audience === "gm_only" || audience === "ceo_gm" || audience === "both";
+  const toExternal = EXTERNAL_AUDIENCES.has(audience);
   if (toExternal && report.approval_status !== "approved") {
     throw new HttpError(409, "approval_required", "Final approval from Vinay Sir or Prasoon Sir is required before sending to CEO.");
   }
@@ -471,7 +520,12 @@ export async function sendSiteProgressWhatsapp(
   if (toExternal && targets.length === 0) {
     throw new HttpError(400, "bad_entry", `No CEO or GM WhatsApp number configured for ${report.site_name}.`);
   }
-  const results = await dispatchProgressPdfToTargets({ env, report, targets, audience, now, fetcher });
+  const baseResults = await dispatchProgressPdfToTargets({ env, report, targets, audience, now, fetcher });
+  const baseSent = toExternal && baseResults.some((r) => r.status === "sent" || r.status === "queued");
+  const copyResults = baseSent
+    ? await appendProgressApproverCopies({ env, report, approvedByName: report.reviewed_by || "Partner/ED", audienceLabel: progressAudienceLabel(audience), excludePhones: targets.map((t) => t.target), now, fetcher })
+    : [];
+  const results = [...baseResults, ...copyResults];
   const auditDetail = JSON.stringify({ site_name: report.site_name, audience, approved_by: report.reviewed_by, count: results.length });
   const stmts = [
     env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), member.email, toExternal ? "progress_manual_send_ceo" : "progress_whatsapp_sent", report.report_id, auditDetail),

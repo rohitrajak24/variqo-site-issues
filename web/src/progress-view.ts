@@ -55,7 +55,7 @@ function appendReviewButtons(
   const triggerReview = (decision: "approved" | "held" | "rejected", b: HTMLButtonElement): void => {
     let fb = "";
     if (decision === "approved") {
-      const msg = `Approve ${row.site_name} Daily Progress and automatically send PDF to CEO & GM now?`;
+      const msg = `Approve ${row.site_name} Daily Progress and automatically send PDF to CEO & GM now (with copy to Vinay Sir & Prasoon Sir)?`;
       if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
     } else if (typeof window !== "undefined" && typeof window.prompt === "function") {
       fb = (window.prompt(`Enter feedback for ${row.site_name} site team (${decision}):`, row.review_feedback ?? "") ?? "").trim();
@@ -105,7 +105,7 @@ function appendProgressSendButtons(
     if (!isApproved) return;
     const aud = (audSel.value || "ceo") as ProgressAudience;
     const audLabel = PROGRESS_AUD_LABELS[aud] ?? "CEO & GM";
-    const msg = `Send ${row.site_name} Daily Progress PDF (approved by ${row.reviewed_by || "Partner/ED"}) to ${audLabel} on WhatsApp now?`;
+    const msg = `Send ${row.site_name} Daily Progress PDF (approved by ${row.reviewed_by || "Partner/ED"}) to ${audLabel} on WhatsApp now (with copy to Vinay Sir & Prasoon Sir)?`;
     if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
     ceoBtn.disabled = true;
     void opts.onSendWa(row.report_id, aud).then(
@@ -318,7 +318,7 @@ export function dailyProgressSection(
   const toastEl = el("div", { class: "toast-ok", role: "status", hidden: "" });
   const showToast = (m: string): void => { toastEl.textContent = m; toastEl.hidden = false; };
   const formUi = canEnter
-    ? progressFormBlock(list.as_on, defaultSites, knownSites, actions.save, (saved) => actions.reload(`Saved ${saved.site_name} daily progress (${saved.financial_pct}%) — sent for Partner/ED approval`), {
+    ? progressFormBlock(list.as_on, defaultSites, knownSites, actions.save, (saved) => actions.reload(`Saved ${saved.site_name} daily progress (${saved.financial_pct}%) — sent to Vinay Sir & Prasoon Sir for final approval`), {
         existingRows: list.rows,
         isAdmin,
         ...(actions.siteExecMap === undefined ? {} : { siteExecMap: actions.siteExecMap }),

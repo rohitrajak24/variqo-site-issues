@@ -1025,4 +1025,42 @@ function handleMockWaAdmin(
     expect(pdfRaw).not.toContain("Not assigned yet");
     expect(pdfRaw).not.toContain("Opened today");
   });
+
+  it("shows Send for Approval button for site-team editor and submits the selected site", async () => {
+    const submittedSites: string[] = [];
+    const notices: Array<string | undefined> = [];
+    const editorCard = siteIssuesCard(
+      LIST,
+      true,
+      {
+        save: async (entry) => ({ ...ROW_1, ...entry, entry_id: "SI_ED" }) as SiteIssueRow,
+        reload: (notice) => notices.push(notice),
+        onSubmitApproval: async (siteName) => {
+          submittedSites.push(siteName);
+          return {
+            status: "submitted",
+            site_name: siteName,
+            audience: "approvers",
+            transport: "meta",
+            results: [{ recipient_name: "Vinay Sir", target: "+919800007701", status: "sent", error_detail: "" }],
+          };
+        },
+      },
+      ["Site Alpha"],
+      ["Site Alpha"],
+    );
+    const submitBtn = editorCard.querySelector('button[data-action="submit-issue-approval"]') as HTMLButtonElement;
+    expect(submitBtn).not.toBeNull();
+    expect(submitBtn.textContent).toBe("Send for Approval");
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      submitBtn.click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.confirm = prevConfirm;
+    }
+    expect(submittedSites).toEqual(["Site Alpha"]);
+    expect(notices[0]).toContain("Vinay Sir & Prasoon Sir");
+  });
 });

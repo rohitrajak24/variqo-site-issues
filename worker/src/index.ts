@@ -1,5 +1,6 @@
 // Standalone Cloudflare Worker entrypoint for Variqo Daily Site Escalation Issues.
 import { isFinalApprover } from "./approval-gate";
+import { notifyApproversOfProgressSubmission } from "./approver-notify";
 import {
   JwksKeyRing,
   authenticatePerson,
@@ -13,12 +14,11 @@ import {
 import { getAutomationDashboard, handleScheduledCron, runManualAutomationJob } from "./automation";
 import { errorResponse, HttpError, jsonResponse } from "./http";
 import { serveArchivedBriefPdf, serveSiteAttachment, uploadSitePhoto } from "./media";
-import { listActiveMembers, listAuditLogs, saveMember } from "./members";
+import { listActiveMemberContacts, listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { reviewSiteProgress } from "./progress-workflow";
-import { notifyPartnerEdOfProgressResubmission } from "./progress-workflow-dispatch";
 import { deleteSiteIssue } from "./site-issues-delete";
-import { listSiteIssueApprovals, sendSiteIssuePdfManual, serveSiteIssuesPdf, setSiteIssueApproval } from "./site-issues-dispatch";
+import { listSiteIssueApprovals, sendSiteIssuePdfManual, serveSiteIssuesPdf, setSiteIssueApproval, submitSiteIssueForApproval } from "./site-issues-dispatch";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
 import { deleteSiteProgress } from "./site-progress-delete";
 import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressPdf } from "./site-progress";
@@ -228,8 +228,20 @@ async function handleProgressCollection(
   if (request.method === "GET") return jsonResponse(200, await listSiteProgressForMember(env.DB_ISSUES, member, env, now), requestId);
   if (request.method === "POST") {
     const saved = await saveSiteProgress(env, member, await request.text(), now);
-    if (saved.resubmitted_from !== undefined) {
-      await notifyPartnerEdOfProgressResubmission(env, saved.report, member.name, now, fetcher).catch(() => {});
+    if (saved.resubmitted_from !== undefined || !isFinalApprover(member)) {
+      await listActiveMemberContacts(env.DB_ISSUES)
+        .then((members) =>
+          notifyApproversOfProgressSubmission({
+            env,
+            members,
+            report: saved.report,
+            actorName: member.name,
+            isResubmission: saved.resubmitted_from !== undefined,
+            now,
+            fetcher,
+          }),
+        )
+        .catch(() => {});
     }
     return jsonResponse(200, { status: saved.status, report: saved.report }, requestId);
   }
@@ -309,6 +321,28 @@ async function buildAuthMeResponse(
   );
 }
 
+async function routeSiteIssueEndpoints(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  fetcher: KeyFetcher,
+  requestId: string,
+  url: URL,
+): Promise<Response | null> {
+  if (url.pathname === "/api/v2/forms/site_issues") return routeSiteIssuesForm(request, env, member, now, requestId, url);
+  if (url.pathname === "/api/v2/forms/site_issues/submit-review" && request.method === "POST") {
+    return jsonResponse(200, await submitSiteIssueForApproval(env, member, await request.text(), now, fetcher), requestId);
+  }
+  if (url.pathname === "/api/v2/forms/site_issues/pdf" && request.method === "GET") {
+    return serveSiteIssuesPdf(env, member, url.searchParams.get("site") ?? "", now);
+  }
+  if (url.pathname === "/api/v2/forms/site_issues/delete" && request.method === "POST") {
+    return jsonResponse(200, await deleteSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
+  }
+  return null;
+}
+
 async function routePersonEndpoints(
   request: Request,
   env: WorkerEnv,
@@ -326,13 +360,8 @@ async function routePersonEndpoints(
   if (adminRes !== null) return adminRes;
   const progressRes = await routeProgressEndpoints(request, env, member, now, fetcher, requestId, url);
   if (progressRes !== null) return progressRes;
-  if (url.pathname === "/api/v2/forms/site_issues") return routeSiteIssuesForm(request, env, member, now, requestId, url);
-  if (url.pathname === "/api/v2/forms/site_issues/pdf" && request.method === "GET") {
-    return serveSiteIssuesPdf(env, member, url.searchParams.get("site") ?? "", now);
-  }
-  if (url.pathname === "/api/v2/forms/site_issues/delete" && request.method === "POST") {
-    return jsonResponse(200, await deleteSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
-  }
+  const issuesRes = await routeSiteIssueEndpoints(request, env, member, now, fetcher, requestId, url);
+  if (issuesRes !== null) return issuesRes;
   if ((url.pathname === "/api/v2/photos" || url.pathname === "/api/v2/attachments") && request.method === "POST") {
     return jsonResponse(200, await uploadSitePhoto(request, env, member, now), requestId);
   }
