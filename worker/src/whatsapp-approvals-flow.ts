@@ -184,25 +184,30 @@ export async function promptIssueChangesRequired(
   await sendNativeText(env, fetcher, reviewer.phone, `Please describe what should be changed for ${cleanSite}'s Site Issue Sheet, sir (you can type or send a voice note):`);
 }
 
-export async function handleIssueChangesFeedbackReply(opts: {
+export interface IssueChangesMedia {
+  readonly bytes: Uint8Array;
+  readonly mimeType: string;
+  readonly filename: string;
+}
+
+export async function dispatchIssueChangesFeedback(opts: {
   readonly env: WorkerEnv;
   readonly fetcher: KeyFetcher;
   readonly members: readonly MemberRow[];
   readonly reviewer: PartnerEdReviewer;
   readonly siteName: string;
-  readonly msg: AdminInboundMsg;
+  readonly feedback: string;
+  readonly media: IssueChangesMedia | null;
   readonly now: Date;
-}): Promise<boolean> {
-  const { env, fetcher, members, reviewer, siteName, msg, now } = opts;
-  await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
+}): Promise<{ readonly notified: number; readonly feedback: string }> {
+  const { env, fetcher, members, reviewer, siteName, media, now } = opts;
   const asOn = istToday(now);
   const nowUtc = now.toISOString();
-  const feedback = msg.messageText.trim().slice(0, 400) || "Please review and update today's issues.";
+  const feedback = opts.feedback.trim().slice(0, 400) || "Please review and update today's issues.";
   await env.DB_ISSUES.batch([
     env.DB_ISSUES.prepare(siteIssueApprovalInvalidateSql).bind(siteName, asOn),
     env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, reviewer.email, "issue_sheet_changes_requested", `${siteName}/${asOn}`, JSON.stringify({ site_name: siteName, reviewer: reviewer.label, feedback })),
   ]);
-  const media = msg.mediaId !== "" ? await fetchMetaMediaBytes(env, fetcher, msg.mediaId, msg.mediaFilename, msg.mediaMime) : null;
   const siteLower = siteName.trim().toLowerCase();
   const dateLbl = formatShortDate(asOn);
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
@@ -236,7 +241,6 @@ export async function handleIssueChangesFeedbackReply(opts: {
     );
     if (res.status === "sent" || res.status === "queued") notified += 1;
   }
-  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — your requested changes for ${siteName} have been sent to the site team (${notified}).`);
   await notifyAllOtherAdmins({
     env,
     members,
@@ -247,6 +251,32 @@ export async function handleIssueChangesFeedbackReply(opts: {
     now,
     fetcher,
   });
+  return { notified, feedback };
+}
+
+export async function handleIssueChangesFeedbackReply(opts: {
+  readonly env: WorkerEnv;
+  readonly fetcher: KeyFetcher;
+  readonly members: readonly MemberRow[];
+  readonly reviewer: PartnerEdReviewer;
+  readonly siteName: string;
+  readonly msg: AdminInboundMsg;
+  readonly now: Date;
+}): Promise<boolean> {
+  const { env, fetcher, members, reviewer, siteName, msg, now } = opts;
+  await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
+  const media = msg.mediaId !== "" ? await fetchMetaMediaBytes(env, fetcher, msg.mediaId, msg.mediaFilename, msg.mediaMime) : null;
+  const { notified } = await dispatchIssueChangesFeedback({
+    env,
+    fetcher,
+    members,
+    reviewer,
+    siteName,
+    feedback: msg.messageText,
+    media,
+    now,
+  });
+  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — your requested changes for ${siteName} have been sent to the site team (${notified}).`);
   return true;
 }
 

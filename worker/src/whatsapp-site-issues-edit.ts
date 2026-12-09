@@ -35,7 +35,7 @@ export const EDITABLE_FIELD_PROMPTS: Readonly<Record<EditableIssueField, string>
   criticality: "Pick the priority:",
   responsibility: "Send who is responsible (name/role):",
   impact: "Send the impact on work (or 'none' to clear):",
-  opened_on: "Send the start date (DD.MM.YYYY or YYYY-MM-DD):",
+  opened_on: "Send the start date (DD.MM.YYYY or YYYY-MM-DD, or 'none' to clear):",
   site_name: "Pick the site for this issue:",
 };
 
@@ -128,7 +128,7 @@ function buildUpdatedPayload(
     base["impact"] = "";
   } else if (field === "opened_on") {
     base["opened_on"] = value;
-    base["timeline"] = value;
+    base["timeline"] = value === "" ? null : value;
   } else if (field === "site_name") {
     base["site_name"] = value;
     const routedCeo = findCeoNameForSite(channels, value);
@@ -168,6 +168,7 @@ export async function saveEditedIssueField(opts: {
     body: `Updated ${EDITABLE_FIELD_LABELS[field]} on ${saved.entry.site_name}.`,
     buttons: [
       { id: `iss_edit_menu:${saved.entry.entry_id}`, title: "Edit More" },
+      { id: `site:submit_issues:${saved.entry.site_name}`, title: "Send for Approval" },
       { id: "site:issues", title: "All Issues" },
     ],
   });
@@ -222,6 +223,21 @@ function isEditableField(val: string): val is EditableIssueField {
   return val in EDITABLE_FIELD_LABELS;
 }
 
+function parseEditFieldPayload(rawJson: string): EditableIssueField {
+  try {
+    const parsed = JSON.parse(rawJson) as { field?: string };
+    return typeof parsed.field === "string" && isEditableField(parsed.field) ? parsed.field : "issue";
+  } catch {
+    return "issue";
+  }
+}
+
+function resolveEditedFieldValue(field: EditableIssueField, messageText: string, todayIso: string): string | null {
+  if (field !== "opened_on") return messageText;
+  if (/^(none|clear)$/i.test(messageText.trim())) return "";
+  return parseUserDate(messageText, todayIso);
+}
+
 export async function tryHandleIssueFieldEdit(opts: {
   readonly env: WorkerEnv;
   readonly fetcher: KeyFetcher;
@@ -249,37 +265,21 @@ export async function tryHandleIssueFieldEdit(opts: {
     const colon = rest.indexOf(":");
     const entryId = rest.slice(0, colon);
     const field = rest.slice(colon + 1);
-    if (!isEditableField(field)) return false;
-    return handleFieldPickerTap({ env, fetcher, actor, allSites, phone, entryId, field, now });
+    return isEditableField(field) ? handleFieldPickerTap({ env, fetcher, actor, allSites, phone, entryId, field, now }) : false;
   }
-  if (buttonId.startsWith("iss_set_p:")) {
-    const rest = buttonId.slice(10);
+  if (buttonId.startsWith("iss_set_p:") || buttonId.startsWith("iss_set_site:")) {
+    const isPrio = buttonId.startsWith("iss_set_p:");
+    const rest = buttonId.slice(isPrio ? 10 : 13);
     const colon = rest.indexOf(":");
-    await saveEditedIssueField({ env, fetcher, actor, channels, phone, entryId: rest.slice(0, colon), field: "criticality", value: rest.slice(colon + 1), now });
-    return true;
-  }
-  if (buttonId.startsWith("iss_set_site:")) {
-    const rest = buttonId.slice(13);
-    const colon = rest.indexOf(":");
-    await saveEditedIssueField({ env, fetcher, actor, channels, phone, entryId: rest.slice(0, colon), field: "site_name", value: rest.slice(colon + 1), now });
+    await saveEditedIssueField({ env, fetcher, actor, channels, phone, entryId: rest.slice(0, colon), field: isPrio ? "criticality" : "site_name", value: rest.slice(colon + 1), now });
     return true;
   }
   if (session?.pending_action === "site_iss_field" && session.pending_ref_id !== "") {
-    let field: EditableIssueField = "issue";
-    try {
-      const parsed = JSON.parse(session.pending_payload_json) as { field?: string };
-      if (typeof parsed.field === "string" && isEditableField(parsed.field)) field = parsed.field;
-    } catch {
-      field = "issue";
-    }
-    let val = messageText;
-    if (field === "opened_on") {
-      const parsedDate = parseUserDate(messageText, istToday(now));
-      if (parsedDate === null) {
-        await sendNativeText(env, fetcher, phone, "Please send date as DD.MM.YYYY or YYYY-MM-DD (not in future), or type Cancel:");
-        return true;
-      }
-      val = parsedDate;
+    const field = parseEditFieldPayload(session.pending_payload_json);
+    const val = resolveEditedFieldValue(field, messageText, istToday(now));
+    if (val === null) {
+      await sendNativeText(env, fetcher, phone, "Please send date as DD.MM.YYYY or YYYY-MM-DD (or 'none' to clear), or type Cancel:");
+      return true;
     }
     await saveEditedIssueField({ env, fetcher, actor, channels, phone, entryId: session.pending_ref_id, field, value: val, now });
     return true;

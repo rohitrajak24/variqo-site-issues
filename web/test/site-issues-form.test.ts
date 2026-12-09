@@ -835,10 +835,10 @@ function handleMockWaAdmin(
   });
 
   it("gates Site Issue PDF Approve button to Prasoon/Vinay and enables Send PDF to CEO only after approval", async () => {
-    const approvedCalls: Array<{ site: string; decision: string }> = [];
+    const approvedCalls: Array<{ site: string; decision: string; feedback?: string }> = [];
     const sentCalls: Array<{ site: string; audience: string }> = [];
 
-    // Non-approver admin sees awaiting badge, no Approve button, and disabled Send-to-CEO button
+    // Non-approver admin sees awaiting badge, no Approve/Feedback buttons, and disabled Send-to-CEO button
     const nonApprover = siteIssuesCard(
       LIST,
       true,
@@ -847,9 +847,9 @@ function handleMockWaAdmin(
         reload: () => {},
         isFinalApprover: false,
         issueApprovals: [],
-        onApprovePdf: async (site, decision) => {
-          approvedCalls.push({ site, decision });
-          return { site_name: site, approval_date: "2026-12-04", status: decision, approved_by: "partner@variqo.in", approved_by_name: "Vinay Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
+        onApprovePdf: async (site, decision, feedback) => {
+          approvedCalls.push(feedback === undefined ? { site, decision } : { site, decision, feedback });
+          return { site_name: site, approval_date: "2026-12-04", status: decision === "approved" ? "approved" : "revoked", approved_by: "partner@variqo.in", approved_by_name: "Vinay Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
         },
         onSendIssuePdf: async (site, audience) => {
           sentCalls.push({ site, audience });
@@ -861,9 +861,10 @@ function handleMockWaAdmin(
     );
     expect(nonApprover.querySelector('[data-issue-approval-badge]')?.textContent).toContain("Awaiting Vinay Sir / Prasoon Sir approval");
     expect((nonApprover.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement).hidden).toBe(true);
+    expect((nonApprover.querySelector('button[data-action="feedback-issue-pdf"]') as HTMLButtonElement).hidden).toBe(true);
     expect((nonApprover.querySelector('button[data-action="send-issue-ceo"]') as HTMLButtonElement).disabled).toBe(true);
 
-    // Vinay Sir / Prasoon Sir sees Approve button while pending
+    // Vinay Sir / Prasoon Sir sees Approve + Hold / Feedback buttons while pending
     const approverPending = siteIssuesCard(
       LIST,
       true,
@@ -872,9 +873,9 @@ function handleMockWaAdmin(
         reload: () => {},
         isFinalApprover: true,
         issueApprovals: [],
-        onApprovePdf: async (site, decision) => {
-          approvedCalls.push({ site, decision });
-          return { site_name: site, approval_date: "2026-12-04", status: decision, approved_by: "ed@variqo.in", approved_by_name: "Prasoon Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
+        onApprovePdf: async (site, decision, feedback) => {
+          approvedCalls.push(feedback === undefined ? { site, decision } : { site, decision, feedback });
+          return { site_name: site, approval_date: "2026-12-04", status: decision === "approved" ? "approved" : "revoked", approved_by: "ed@variqo.in", approved_by_name: "Prasoon Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
         },
         onSendIssuePdf: async (site, audience) => {
           sentCalls.push({ site, audience });
@@ -888,7 +889,17 @@ function handleMockWaAdmin(
     expect(approverPending.querySelector('.issues-section-head > [data-card="issue-pdf-dispatch"]')).not.toBeNull();
 
     const appBtn = approverPending.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement;
+    const fbBtn = approverPending.querySelector('button[data-action="feedback-issue-pdf"]') as HTMLButtonElement;
     expect(appBtn.hidden).toBe(false);
+    expect(fbBtn.hidden).toBe(false);
+    const prevPromptFb = window.prompt;
+    window.prompt = () => "Update pier cap ETA";
+    try {
+      fbBtn.click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.prompt = prevPromptFb;
+    }
     const prevConfirmApp = window.confirm;
     window.confirm = () => true;
     try {
@@ -897,7 +908,10 @@ function handleMockWaAdmin(
     } finally {
       window.confirm = prevConfirmApp;
     }
-    expect(approvedCalls).toEqual([{ site: "Jaipur Corridor", decision: "approved" }]);
+    expect(approvedCalls).toEqual([
+      { site: "Jaipur Corridor", decision: "feedback", feedback: "Update pier cap ETA" },
+      { site: "Jaipur Corridor", decision: "approved" },
+    ]);
 
     // Once approved, any admin can send/resend to Both (CEO + GM), CEO only, or GM only
     const approvedCard = siteIssuesCard(
@@ -1061,6 +1075,6 @@ function handleMockWaAdmin(
       window.confirm = prevConfirm;
     }
     expect(submittedSites).toEqual(["Site Alpha"]);
-    expect(notices[0]).toContain("Vinay Sir & Prasoon Sir");
+    expect(notices[0]).toContain("admin team");
   });
 });

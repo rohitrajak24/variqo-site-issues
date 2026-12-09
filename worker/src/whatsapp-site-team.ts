@@ -48,19 +48,12 @@ async function handleNoIssuesCheckin(
   return true;
 }
 
-async function sendSiteProgressMenu(
+async function sendReportFieldPicker(
   env: WorkerEnv,
   fetcher: KeyFetcher,
-  actor: TeamMember,
   phone: string,
-  now: Date,
+  report: import("./site-progress").ProgressReportOut,
 ): Promise<void> {
-  const list = await listSiteProgressForMember(env.DB_ISSUES, actor, env, now);
-  const report = list.rows[0];
-  if (report === undefined) {
-    await sendNativeText(env, fetcher, phone, "No progress sheet found yet. Paste today's progress summary text to submit.");
-    return;
-  }
   const rows = [
     { id: `prog_fix:${report.report_id}:financial`, title: "Financial (Cr)", description: `Achieved ${report.achieved_till_date_cr}/${report.plan_month_cr} Cr (${report.financial_pct}%)`.slice(0, 72) },
     ...report.activities.slice(0, 7).map((a, idx) => ({
@@ -80,17 +73,48 @@ async function sendSiteProgressMenu(
   });
 }
 
+async function sendSiteProgressMenu(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  now: Date,
+): Promise<void> {
+  const list = await listSiteProgressForMember(env.DB_ISSUES, actor, env, now);
+  if (list.rows.length === 0) {
+    await sendNativeText(env, fetcher, phone, "No progress sheet found yet. Paste today's progress summary text to submit.");
+    return;
+  }
+  if (actor.role === "admin" && list.rows.length > 1) {
+    await sendInteractiveList(env, fetcher, phone, {
+      header: "Daily Progress",
+      body: "Select a site progress sheet to fix or delete:",
+      buttonText: "Pick Sheet",
+      sectionTitle: "Recent Sheets",
+      rows: list.rows.slice(0, 10).map((r) => ({
+        id: `prog_pick:${r.report_id}`,
+        title: `${r.site_name} (${r.report_date})`.slice(0, 24),
+        description: `${r.financial_pct}% achieved · ${r.approval_status}`.slice(0, 72),
+      })),
+    });
+    return;
+  }
+  await sendReportFieldPicker(env, fetcher, phone, list.rows[0]!);
+}
+
 async function handleProgressPastedText(
   env: WorkerEnv,
   fetcher: KeyFetcher,
   actor: TeamMember,
   phone: string,
-  defaultSite: string,
+  knownSites: readonly string[],
   rawText: string,
   now: Date,
 ): Promise<boolean> {
-  const parsed = parseRawProgressText(rawText, defaultSite, istYesterday(now));
-  const targetSite = actor.allowedSites.find((s) => s.toLowerCase() === parsed.input.site_name.toLowerCase()) ?? defaultSite;
+  const fallbackSite = knownSites[0] ?? actor.allowedSites[0] ?? "";
+  const parsed = parseRawProgressText(rawText, fallbackSite, istYesterday(now));
+  const pool = knownSites.length > 0 ? knownSites : actor.allowedSites;
+  const targetSite = pool.find((s) => s.trim().toLowerCase() === parsed.input.site_name.trim().toLowerCase()) ?? parsed.input.site_name ?? fallbackSite;
   const draft: ProgressReportInput = { ...parsed.input, site_name: targetSite };
   await setWhatsappSessionPending(env.DB_ISSUES, phone, "prog_confirm", "", targetSite, now, JSON.stringify(draft));
   const pct = draft.plan_month_cr > 0 ? Math.round((draft.achieved_till_date_cr / draft.plan_month_cr) * 100) : 0;
@@ -188,6 +212,17 @@ async function handleProgressButton(
   id: string,
   now: Date,
 ): Promise<boolean> {
+  if (id.startsWith("prog_pick:")) {
+    const rid = id.slice(10);
+    const list = await listSiteProgressForMember(env.DB_ISSUES, actor, env, now);
+    const hit = list.rows.find((r) => r.report_id === rid);
+    if (hit === undefined) {
+      await sendNativeText(env, fetcher, phone, "Progress sheet not found.");
+      return true;
+    }
+    await sendReportFieldPicker(env, fetcher, phone, hit);
+    return true;
+  }
   if (id.startsWith("prog_fix:")) {
     const rest = id.slice(9);
     const colon = rest.indexOf(":");
@@ -247,14 +282,16 @@ async function relayVirtualSiteGroupMessage(opts: {
     if (m.role === "admin") {
       if (media !== null) await sendNativeMedia(env, fetcher, target, media, body);
       const btns = [{ id: `adm:reply_site:${defaultSite}`, title: `Reply to ${defaultSite}`.slice(0, 20) }];
-      if (pendingProg !== undefined) btns.push({ id: `adm:approve:${pendingProg.report_id}`, title: `Approve ${defaultSite}`.slice(0, 20) });
+      if (pendingProg !== undefined && isFinalApprover(m)) {
+        btns.push({ id: `adm:approve:${pendingProg.report_id}`, title: `Approve ${defaultSite}`.slice(0, 20) });
+      }
       await sendInteractiveButtons(env, fetcher, target, { body, buttons: btns });
     } else if (m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) {
       if (media !== null) await sendNativeMedia(env, fetcher, target, media, body);
       await sendNativeText(env, fetcher, target, body);
     }
   }
-  await sendNativeText(env, fetcher, msg.senderPhone, "Shared with Vinay & Prasoon sir.");
+  await sendNativeText(env, fetcher, msg.senderPhone, "Shared with the admin team.");
   return true;
 }
 
@@ -286,15 +323,7 @@ async function handleSiteCommonControls(opts: {
     return true;
   }
   if (id.startsWith("site:submit_issues:")) {
-    const targetSite = id.slice(19).trim() || defaultSite;
-    try {
-      const res = await submitSiteIssueForApproval(env, actor, JSON.stringify({ site_name: targetSite }), now, fetcher);
-      const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-      await sendNativeText(env, fetcher, msg.senderPhone, `Sent ${res.site_name} Site Issue Sheet PDF to Vinay Sir & Prasoon Sir for final approval (${okCount}/${res.results.length}).`);
-    } catch {
-      await sendNativeText(env, fetcher, msg.senderPhone, `Could not send ${targetSite} for approval right now.`);
-    }
-    return true;
+    return submitIssuesButtonAction(env, fetcher, actor, msg.senderPhone, id.slice(19).trim() || defaultSite, now);
   }
   if (id === "site:reply_admin") {
     await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "site_reply_admin", "", defaultSite, now, "");
@@ -333,6 +362,39 @@ export async function tryHandleSiteTeamWebhook(
 
   if (await handleSiteCommonControls({ msg, actor, defaultSite, env, now, fetcher })) return true;
   if (await tryHandleSiteIssueAction({ msg, actor, channels, session, defaultSite, allSites: actor.allowedSites, env, now, fetcher })) return true;
+  if (await tryHandleSharedProgressFlow({ msg, actor, session, knownSites: actor.allowedSites, env, now, fetcher })) return true;
+  return relayVirtualSiteGroupMessage({ env, fetcher, actor, members, defaultSite, msg, now });
+}
+
+async function submitIssuesButtonAction(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  targetSite: string,
+  now: Date,
+): Promise<boolean> {
+  try {
+    const res = await submitSiteIssueForApproval(env, actor, JSON.stringify({ site_name: targetSite }), now, fetcher);
+    const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
+    await sendNativeText(env, fetcher, phone, `Sent ${res.site_name} Site Issue Sheet PDF to the admin team for Vinay Sir & Prasoon Sir approval (${okCount}/${res.results.length}).`);
+  } catch {
+    await sendNativeText(env, fetcher, phone, `Could not send ${targetSite} for approval right now.`);
+  }
+  return true;
+}
+
+async function tryHandleSharedProgressFlow(opts: {
+  readonly msg: SiteInboundMsg;
+  readonly actor: TeamMember;
+  readonly session: WhatsappSessionRow | null;
+  readonly knownSites: readonly string[];
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<boolean> {
+  const { msg, actor, session, knownSites, env, now, fetcher } = opts;
+  const senderPhone = normalizePhoneE164(msg.senderPhone);
   if (msg.buttonId === "prog_ok" && session?.pending_action === "prog_confirm") {
     return handleProgressConfirm(env, fetcher, actor, senderPhone, session, now);
   }
@@ -341,7 +403,34 @@ export async function tryHandleSiteTeamWebhook(
     return handleProgressQuickFixReply(env, fetcher, actor, senderPhone, session, msg.messageText, now);
   }
   if (looksLikeProgressText(msg.messageText)) {
-    return handleProgressPastedText(env, fetcher, actor, senderPhone, defaultSite, msg.messageText, now);
+    return handleProgressPastedText(env, fetcher, actor, senderPhone, knownSites, msg.messageText, now);
   }
-  return relayVirtualSiteGroupMessage({ env, fetcher, actor, members, defaultSite, msg, now });
+  return false;
+}
+
+export async function tryHandleAdminIssueSubmitAndProgress(opts: {
+  readonly msg: SiteInboundMsg;
+  readonly actor: TeamMember;
+  readonly session: WhatsappSessionRow | null;
+  readonly allSites: readonly string[];
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<boolean> {
+  const { msg, actor, session, allSites, env, now, fetcher } = opts;
+  const txt = msg.messageText.trim();
+  const isProgSess = session?.pending_action === "prog_confirm" || session?.pending_action === "site_prog_fix";
+  if ((msg.buttonId === "site:cancel" || /^cancel$/i.test(txt)) && isProgSess) {
+    await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "", "", "", now, "");
+    await sendNativeText(env, fetcher, msg.senderPhone, "Cancelled.");
+    return true;
+  }
+  if (msg.buttonId.startsWith("site:submit_issues:")) {
+    return submitIssuesButtonAction(env, fetcher, actor, msg.senderPhone, msg.buttonId.slice(19).trim() || allSites[0] || "", now);
+  }
+  if (msg.buttonId === "site:prog_menu" || /^(progress|fix progress|edit progress|update progress)$/i.test(txt)) {
+    await sendSiteProgressMenu(env, fetcher, actor, msg.senderPhone, now);
+    return true;
+  }
+  return tryHandleSharedProgressFlow({ msg, actor, session, knownSites: allSites, env, now, fetcher });
 }

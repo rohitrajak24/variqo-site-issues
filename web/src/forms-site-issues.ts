@@ -27,7 +27,7 @@ export interface SiteIssuesActions {
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
   readonly isFinalApprover?: boolean;
   readonly issueApprovals?: readonly SiteIssueApprovalRow[];
-  readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
+  readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string) => Promise<SiteIssueApprovalRow>;
   readonly onSendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
   readonly onSubmitApproval?: (siteName: string) => Promise<IssuePdfSendResult>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;

@@ -25,7 +25,7 @@ import { firstName, sendInteractiveButtons, sendNativeText } from "./whatsapp-in
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 import { getWhatsappSession, recordInboundSession, setWhatsappSessionPending } from "./whatsapp-session";
 import { sendSiteIssuesMenu, tryHandleSiteIssueAction } from "./whatsapp-site-issues-flow";
-import { tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
+import { tryHandleAdminIssueSubmitAndProgress, tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
 
 export interface ClientWhatsappMessageRow {
   readonly msg_id: string;
@@ -426,6 +426,9 @@ async function tryHandleAdminIssues(
     /^(issues|manage issues|edit issues|update issues)$/i.test(txt)
   ) {
     await sendSiteIssuesMenu(ctx.env, ctx.fetcher, actor, m.senderPhone, "", ctx.now, allSites);
+    return true;
+  }
+  if (await tryHandleAdminIssueSubmitAndProgress({ msg: m, actor, session, allSites, env: ctx.env, now: ctx.now, fetcher: ctx.fetcher })) {
     return true;
   }
   if (m.buttonId.startsWith("iss_") || hasPendingIssue) {

@@ -57,6 +57,7 @@ export interface SiteIssueApprovalRow {
   readonly last_sent_utc: string;
   readonly last_sent_by: string;
   readonly dispatch_summary?: string;
+  readonly feedback_notified?: number;
 }
 
 export interface IssuePdfSendResult {
@@ -102,16 +103,18 @@ export function formatSendTargetsSummary(
 export function parseIssueApproveResponse(body: unknown): SiteIssueApprovalRow {
   const root = record(body, "issue_app_wrap");
   const row = parseIssueApprovalRow(root["approval"]);
+  const fbNotified = typeof root["feedback_notified"] === "number" ? root["feedback_notified"] : undefined;
+  const base = fbNotified === undefined ? row : { ...row, feedback_notified: fbNotified };
   const rawDisp = root["dispatch"];
-  if (typeof rawDisp !== "object" || rawDisp === null || Array.isArray(rawDisp)) return row;
+  if (typeof rawDisp !== "object" || rawDisp === null || Array.isArray(rawDisp)) return base;
   const disp = rawDisp as Record<string, unknown>;
   if (disp["attempted"] === true && Array.isArray(disp["results"])) {
     const res = disp["results"] as Array<{ recipient_name?: unknown; status?: unknown; error_detail?: unknown }>;
     const tr = typeof disp["transport"] === "string" ? disp["transport"] : "meta";
-    return { ...row, dispatch_summary: formatSendTargetsSummary(res, "Sent to CEO & GM + approver copy", tr) };
+    return { ...base, dispatch_summary: formatSendTargetsSummary(res, "Sent to CEO & GM + admin copy", tr) };
   }
   const skipped = typeof disp["skipped_reason"] === "string" ? disp["skipped_reason"] : "";
-  return skipped !== "" ? { ...row, dispatch_summary: skipped } : row;
+  return skipped !== "" ? { ...base, dispatch_summary: skipped } : base;
 }
 
 export function parseIssueApprovalsList(body: unknown): { readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] } {

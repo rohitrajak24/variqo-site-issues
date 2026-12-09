@@ -46,7 +46,10 @@ export async function sendSiteIssuesMenu(
       : { id: "iss_new_pick", title: "+ Add New Issue", description: `Pick from ${allSites.length || "tracked"} sites`.slice(0, 72) };
   const rows = [
     newRow,
-    ...list.rows.slice(0, 9).map((r) => ({
+    ...(defaultSite !== "" && list.rows.length > 0
+      ? [{ id: `site:submit_issues:${defaultSite}`, title: "Send for Approval", description: `Send ${defaultSite} Site Issue Sheet PDF for final approval`.slice(0, 72) }]
+      : []),
+    ...list.rows.slice(0, 8).map((r) => ({
       id: `iss_pick:${r.entry_id}`,
       title: `${r.site_name}: ${r.issue}`.slice(0, 24),
       description: `${r.criticality || "Open"} · ${r.aging_days}d · ${r.current_status || "Pending"}`.slice(0, 72),

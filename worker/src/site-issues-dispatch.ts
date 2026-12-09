@@ -1,6 +1,6 @@
 // Site-wise Site Issue Sheet PDF serving, Partner/ED final approval gate & instant/manual CEO+GM PDF dispatch.
 import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
-import { notifyApproversOfSiteIssueSubmission, sendApproverCopyPdf } from "./approver-notify";
+import { notifyAllOtherAdmins, notifyApproversOfSiteIssueSubmission, sendApproverCopyPdf } from "./approver-notify";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { collectGmWhatsappTargets, isRecentlyClosed, persistRunAndDispatches } from "./automation";
 import { buildDispatchRecord, loadSignedAttachmentMap, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
@@ -18,7 +18,9 @@ import siteIssueApprovalMarkSentSql from "./sql/site_issue_approval_mark_sent.sq
 import siteIssueApprovalsByDateSql from "./sql/site_issue_approvals_by_date.sql";
 import siteIssueApprovalUpsertSql from "./sql/site_issue_approval_upsert.sql";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import { dispatchIssueChangesFeedback } from "./whatsapp-approvals-flow";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
+import { normalizePhoneE164 } from "./whatsapp-session";
 
 export type IssueDispatchAudience = "both" | "ceo_only" | "gm_only";
 
@@ -280,13 +282,61 @@ export async function resolveCanonicalIssueSite(
   return partials.length === 1 ? partials[0]! : null;
 }
 
-export async function setSiteIssueApproval(
+async function handleWebIssueFeedbackDecision(opts: {
+  readonly env: WorkerEnv;
+  readonly actor: TeamMember;
+  readonly actorName: string;
+  readonly siteName: string;
+  readonly feedback: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<{ readonly status: "saved"; readonly approval: SiteIssueApprovalRow; readonly feedback_notified: number }> {
+  const { env, actor, actorName, siteName, feedback, now, fetcher } = opts;
+  const members = await listActiveMemberContacts(env.DB_ISSUES);
+  const selfPhone = members.find((m) => m.email.toLowerCase() === actor.email.toLowerCase())?.whatsapp_phone ?? actor.whatsappPhone ?? "";
+  const fbRes = await dispatchIssueChangesFeedback({
+    env,
+    fetcher,
+    members,
+    reviewer: { email: actor.email, name: actorName, label: actorName, phone: normalizePhoneE164(selfPhone) },
+    siteName,
+    feedback,
+    media: null,
+    now,
+  });
+  const asOn = istToday(now);
+  const row = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
+  const fallback: SiteIssueApprovalRow = { site_name: siteName, approval_date: asOn, status: "revoked", approved_by: "", approved_by_name: "", approved_utc: "", last_sent_utc: "", last_sent_by: "" };
+  return { status: "saved", approval: row ?? fallback, feedback_notified: fbRes.notified };
+}
+
+async function notifyAdminsIfNoExternalDispatch(opts: {
+  readonly env: WorkerEnv;
+  readonly actor: TeamMember;
+  readonly actorName: string;
+  readonly siteName: string;
+  readonly decision: "approved" | "revoked";
+  readonly dispatch: IssueAutoDispatchOutcome | undefined;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<void> {
+  const { env, actor, actorName, siteName, decision, dispatch, now, fetcher } = opts;
+  const anyExternalSent = dispatch?.attempted === true && dispatch.results.some((r) => r.status === "sent" || r.status === "queued");
+  if (anyExternalSent) return;
+  const members = await listActiveMemberContacts(env.DB_ISSUES).catch(() => []);
+  const selfPhone = members.find((m) => m.email.toLowerCase() === actor.email.toLowerCase())?.whatsapp_phone ?? actor.whatsappPhone ?? "";
+  const msg = decision === "approved"
+    ? `${actorName} approved ${siteName}'s Site Issue Sheet.`
+    : `${actorName} revoked today's approval for ${siteName}'s Site Issue Sheet.`;
+  await notifyAllOtherAdmins({ env, members, actorPhone: selfPhone, siteName, messageText: msg, summaryParam: msg, now, fetcher }).catch(() => {});
+}
+
+async function resolveApprovalDecisionInput(
   env: WorkerEnv,
   actor: TeamMember,
   rawBody: string,
   now: Date,
-  fetcher: KeyFetcher,
-): Promise<{ readonly status: "saved"; readonly approval: SiteIssueApprovalRow; readonly dispatch?: IssueAutoDispatchOutcome }> {
+): Promise<{ readonly siteName: string; readonly decision: "approved" | "revoked" | "feedback"; readonly feedback: string }> {
   if (!isFinalApprover(actor)) {
     throw new HttpError(403, "forbidden", `Only ${FINAL_APPROVER_LABEL} can grant final approval.`);
   }
@@ -296,41 +346,46 @@ export async function setSiteIssueApproval(
   const matched = await resolveCanonicalIssueSite(env, rawSiteName, now).catch(() => null);
   const siteName = matched !== null && matched.toLowerCase() === rawSiteName.toLowerCase() ? matched : rawSiteName;
   const rawDecision = strField(body, "decision") || "approved";
-  if (rawDecision !== "approved" && rawDecision !== "revoked") {
-    throw new HttpError(400, "bad_entry", "decision must be 'approved' or 'revoked'");
+  if (rawDecision !== "approved" && rawDecision !== "revoked" && rawDecision !== "feedback") {
+    throw new HttpError(400, "bad_entry", "decision must be 'approved', 'revoked', or 'feedback'");
+  }
+  return { siteName, decision: rawDecision, feedback: strField(body, "feedback") };
+}
+
+export async function setSiteIssueApproval(
+  env: WorkerEnv,
+  actor: TeamMember,
+  rawBody: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<{ readonly status: "saved"; readonly approval: SiteIssueApprovalRow; readonly dispatch?: IssueAutoDispatchOutcome; readonly feedback_notified?: number }> {
+  const { siteName, decision, feedback } = await resolveApprovalDecisionInput(env, actor, rawBody, now);
+  const actorName = actor.name.trim() || actor.email;
+  if (decision === "feedback") {
+    return handleWebIssueFeedbackDecision({ env, actor, actorName, siteName, feedback, now, fetcher });
   }
   const asOn = istToday(now);
   const nowUtc = now.toISOString();
-  const actorName = actor.name.trim() || actor.email;
   await env.DB_ISSUES.batch([
-    env.DB_ISSUES.prepare(siteIssueApprovalUpsertSql).bind(siteName, asOn, rawDecision, actor.email, actorName, nowUtc),
+    env.DB_ISSUES.prepare(siteIssueApprovalUpsertSql).bind(siteName, asOn, decision, actor.email, actorName, nowUtc),
     env.DB_ISSUES.prepare(auditLogInsertSql).bind(
       nowUtc,
       actor.email,
-      rawDecision === "approved" ? "issue_sheet_approved" : "issue_sheet_revoked",
+      decision === "approved" ? "issue_sheet_approved" : "issue_sheet_revoked",
       `${siteName}/${asOn}`,
-      JSON.stringify({ site_name: siteName, decision: rawDecision, actor_name: actorName }),
+      JSON.stringify({ site_name: siteName, decision, actor_name: actorName }),
     ),
   ]);
   const dispatch =
-    rawDecision === "approved"
-      ? await dispatchApprovedIssueForSite({
-          env,
-          actor,
-          siteName,
-          approvedByName: actorName,
-          audience: "both",
-          auditAction: "issue_pdf_auto_send",
-          throwIfUnconfigured: false,
-          now,
-          fetcher,
-        })
+    decision === "approved"
+      ? await dispatchApprovedIssueForSite({ env, actor, siteName, approvedByName: actorName, audience: "both", auditAction: "issue_pdf_auto_send", throwIfUnconfigured: false, now, fetcher })
       : undefined;
+  await notifyAdminsIfNoExternalDispatch({ env, actor, actorName, siteName, decision, dispatch, now, fetcher });
   const row = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
   const fallback: SiteIssueApprovalRow = {
     site_name: siteName,
     approval_date: asOn,
-    status: rawDecision,
+    status: decision,
     approved_by: actor.email,
     approved_by_name: actorName,
     approved_utc: nowUtc,

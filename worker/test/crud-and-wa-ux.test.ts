@@ -509,7 +509,7 @@ DBM (MT): 4000 / 1500 / 200`;
     await postWa(waEnv, fetcher, "919800005003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:submit_issues:SLB", title: "Send for Approval" } } });
     expect(sent.some((m) => m.to === "919800005001")).toBe(true);
     expect(sent.some((m) => m.to === "919800005002")).toBe(true);
-    expect(sent.at(-1)?.textBody).toContain("Sent SLB Site Issue Sheet PDF to Vinay Sir & Prasoon Sir");
+    expect(sent.at(-1)?.textBody).toContain("Sent SLB Site Issue Sheet PDF to the admin team");
 
     // 2. Updating status on WhatsApp preserves blank optional criticality: ""
     await postWa(waEnv, fetcher, "919800005003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `iss_upd:${blankEntryId}`, title: "Update Status" } } });

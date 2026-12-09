@@ -4,7 +4,10 @@ import { notifyAllOtherAdmins } from "./approver-notify";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { resolveCanonicalIssueSite, setSiteIssueApproval } from "./site-issues-dispatch";
 import { HttpError } from "./http";
-import type { MemberRow } from "./members";
+import {
+  listActiveMemberContacts,
+  type MemberRow,
+} from "./members";
 import {
   notifySiteFeedbackAndConfirm,
   promptAdminFeedbackWithQuickButtons,
@@ -233,9 +236,7 @@ async function handleApproveIssueFromWhatsapp(
   const sent = (res.dispatch?.results ?? []).filter((r) => r.status === "sent" || r.status === "queued").length;
   const tail = sent > 0 ? ", and the PDF has been sent to CEO & GM (with copy to admins)" : ". The PDF will be sent once CEO/GM numbers are added";
   await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${canonical} Site Issue Sheet approved${tail}.`);
-  if (sent === 0) {
-    await notifyAllOtherAdmins({ env, members, actorPhone: reviewer.phone, siteName: canonical, messageText: `${reviewer.label} approved ${canonical} Site Issue Sheet.`, summaryParam: `${reviewer.label} approved ${canonical} issues.`, now, fetcher });
-  }
+  void members;
 }
 
 async function handleApprovalCardButton(
@@ -525,10 +526,14 @@ export async function reviewSiteProgress(
   fetcher: KeyFetcher,
 ): Promise<{ readonly status: "reviewed"; readonly report: ProgressReportOut; readonly dispatch?: ProgressAutoDispatchOutcome }> {
   const { reportId, decision, feedback } = parseReviewRequest(actor, rawBody);
-  const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
+  const [raw, members] = await Promise.all([
+    env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>(),
+    listActiveMemberContacts(env.DB_ISSUES).catch(() => [] as MemberRow[]),
+  ]);
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   const nowUtc = now.toISOString();
   const reviewerLabel = actor.name.trim() || actor.email;
+  const selfPhone = members.find((m) => m.email.toLowerCase() === actor.email.toLowerCase())?.whatsapp_phone ?? "";
   await applyReportReviewDb(env.DB_ISSUES, reportId, decision, reviewerLabel, decision === "approved" ? "" : feedback, nowUtc, raw.site_name);
   const baseUpdated = toOutReport(
     { ...raw, approval_status: decision, reviewed_by: reviewerLabel, reviewed_at: nowUtc, review_feedback: decision === "approved" ? "" : feedback },
@@ -536,11 +541,18 @@ export async function reviewSiteProgress(
   );
   if (decision === "approved") {
     const dispatch = await autoDispatchApprovedProgressReport(env, actor.email, baseUpdated, now, fetcher);
+    if (dispatch.sent_count === 0) {
+      const msg = `${reviewerLabel} approved ${baseUpdated.site_name}'s Daily Progress (${baseUpdated.financial_pct}%).`;
+      await notifyAllOtherAdmins({ env, members, actorPhone: selfPhone, siteName: baseUpdated.site_name, messageText: msg, summaryParam: msg, now, fetcher }).catch(() => {});
+    }
     const updated = dispatch.sent_count > 0 ? { ...baseUpdated, dispatched_to_ceo_at: nowUtc } : baseUpdated;
     return { status: "reviewed", report: updated, dispatch };
   }
   if (feedback !== "") {
     await notifySiteTeamOfProgressFeedback(env, baseUpdated, reviewerLabel, decision, feedback, now, fetcher);
   }
+  const verb = decision === "held" ? "put on hold" : "rejected";
+  const adminMsg = `${reviewerLabel} ${verb} ${baseUpdated.site_name}'s Daily Progress${feedback ? `: "${feedback}"` : "."}`;
+  await notifyAllOtherAdmins({ env, members, actorPhone: selfPhone, siteName: baseUpdated.site_name, messageText: adminMsg, summaryParam: adminMsg, now, fetcher }).catch(() => {});
   return { status: "reviewed", report: baseUpdated };
 }
