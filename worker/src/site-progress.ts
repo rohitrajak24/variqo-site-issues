@@ -3,7 +3,7 @@ import { type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { istToday, istYesterday } from "./dates";
 import { HttpError } from "./http";
 import { listActiveMemberContacts } from "./members";
-import { renderProgressCardPng } from "./progress-card-png";
+import { formatShortDate } from "./pdf-card-draw";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
 import {
   calcProgressPct,
@@ -233,27 +233,7 @@ export async function saveSiteProgress(
   const prevStatus = normalizeApprovalStatus(existing?.approval_status);
   const reportId = newProgressId(now);
   const enteredUtc = now.toISOString();
-  const reportData: ProgressReportData = {
-    report_id: reportId,
-    site_name: parsed.siteName,
-    report_date: parsed.reportDate,
-    greeting: parsed.greeting,
-    plan_month_cr: parsed.planMonthCr,
-    plan_till_date_cr: parsed.planTillDateCr,
-    achieved_till_date_cr: parsed.achievedTillDateCr,
-    achieved_day_cr: parsed.achievedDayCr,
-    activities: parsed.activities,
-    remarks: parsed.remarks,
-    entered_by: member.email,
-    entered_utc: enteredUtc,
-  };
-  let cardR2Key = "";
-  if (env.MEDIA_BUCKET !== undefined) {
-    const png = await renderProgressCardPng(reportData);
-    const slug = parsed.siteName.toLowerCase().replaceAll(/[^a-z0-9]+/g, "_");
-    cardR2Key = `progress/${parsed.reportDate}/${slug}_${reportId}.png`;
-    await env.MEDIA_BUCKET.put(cardR2Key, png, { httpMetadata: { contentType: "image/png" } });
-  }
+  const cardR2Key = "";
   const actsJson = JSON.stringify(parsed.activities);
   const stmts = [
     ...(existing !== null ? [env.DB_ISSUES.prepare(progressMarkSupersededSql).bind(existing.report_id)] : []),
@@ -277,45 +257,16 @@ export async function saveSiteProgress(
   return out;
 }
 
-export async function serveProgressCardPng(reportId: string, env: WorkerEnv, member: TeamMember): Promise<Response> {
+export async function serveProgressPdf(reportId: string, env: WorkerEnv, member: TeamMember): Promise<Response> {
   const cleanId = reportId.trim();
   if (cleanId === "") throw bad("report id is required");
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(cleanId).first<RawProgressRow>();
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   if (!canAccessSite(member, raw.site_name)) throw new HttpError(403, "forbidden", "Site outside your scope");
-
-  if (env.MEDIA_BUCKET !== undefined && raw.card_r2_key !== "") {
-    const obj = await env.MEDIA_BUCKET.get(raw.card_r2_key);
-    if (obj !== null) {
-      return new Response(obj.body, { headers: { "content-type": "image/png", "cache-control": "private, max-age=300" } });
-    }
-  }
-  const png = await renderProgressCardPng(toOutReport(raw, env));
-  const copy = new Uint8Array(png.byteLength);
-  copy.set(png);
-  return new Response(copy.buffer, { headers: { "content-type": "image/png", "cache-control": "private, max-age=300" } });
-}
-
-export async function serveProgressPdf(reportId: string, env: WorkerEnv, member: TeamMember, now: Date): Promise<Response> {
-  const cleanId = reportId.trim();
-  let reports: ProgressReportOut[];
-  let filename: string;
-  let asOn: string;
-  if (cleanId !== "") {
-    const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(cleanId).first<RawProgressRow>();
-    if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
-    if (!canAccessSite(member, raw.site_name)) throw new HttpError(403, "forbidden", "Site outside your scope");
-    reports = [toOutReport(raw, env)];
-    asOn = raw.report_date;
-    const slug = raw.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
-    filename = `Progress_Sheet_${slug}_${raw.report_date}.pdf`;
-  } else {
-    const list = await listSiteProgressForMember(env.DB_ISSUES, member, env, now);
-    reports = [...list.rows];
-    asOn = list.as_on;
-    filename = `Progress_Sheet_${asOn}.pdf`;
-  }
-  const pdf = buildProgressPdfBytes(reports, asOn);
+  const reports = [toOutReport(raw, env)];
+  const slug = raw.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
+  const filename = `Progress_Sheet_${slug}_${raw.report_date}.pdf`;
+  const pdf = buildProgressPdfBytes(reports, raw.report_date);
   const copy = new Uint8Array(pdf.byteLength);
   copy.set(pdf);
   return new Response(copy.buffer, {
@@ -404,12 +355,20 @@ export async function sendSiteProgressWhatsapp(
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   const report = toOutReport(raw, env);
-  const png = await renderProgressCardPng(report);
-  const msg = formatProgressWhatsappMessage(report);
+  const pdfBytes = buildProgressPdfBytes([report], report.report_date);
   const targets = await resolveProgressTargets(env, member, report.site_name, audience);
   const slug = report.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
-  const filename = `Variqo_Progress_${slug}_${report.report_date}.png`;
-  const tpl = "variqo_ceo_card_v4";
+  const filename = `Progress_Sheet_${slug}_${report.report_date}.pdf`;
+  const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
+  const dateLbl = formatShortDate(report.report_date);
+  const pct = calcProgressPct(report.achieved_till_date_cr, report.plan_month_cr);
+  const caption = `${report.site_name} — Daily Progress (${dateLbl}): ${pct}% achieved.`;
+  const tplParams = [
+    `${report.site_name} — Daily Progress (${dateLbl})`,
+    `${report.site_name} ${pct}% achieved`,
+    `Attached is ${report.site_name}'s daily site progress PDF.`,
+    "Reply directly if you have any question.",
+  ];
 
   const results: Array<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }> = [];
   for (const t of targets) {
@@ -422,11 +381,11 @@ export async function sendSiteProgressWhatsapp(
         recipientName: t.name,
         recipientRole: t.role === "ceo" ? "ceo" : "cc",
         target: t.target,
-        messageText: msg.messageText,
-        templateParams: msg.templateParams,
+        messageText: caption,
+        templateParams: tplParams,
         templateName: tpl,
         otherCeoSites: [],
-        mediaAttachment: { bytes: png, mimeType: "image/png", filename, kind: "image" },
+        mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename, kind: "document" },
       },
       fetcher,
       now,

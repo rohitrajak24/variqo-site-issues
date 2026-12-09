@@ -216,12 +216,12 @@ describe("v2 10:00 AM automation, holdbacks, universal files & urgent CEO replie
     expect(metaMsgs.some((m) => m.to === "919811100002" && m.template === "variqo_site_nudge_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919811100001" && m.template === "variqo_site_nudge_v1")).toBe(true);
 
-    // 09:30 AM Leadership Review: sends PDF + preview to Partner on WhatsApp + Email
+    // 09:30 AM Leadership Review: sends separate site-wise PDFs to Partner on WhatsApp + Email
     await handleScheduledCron("0 4 * * *", v2Env, NOW, mockFetcher);
     expect(metaMsgs.some((m) => m.to === "919811100001" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
-    expect(resendEmails.some((e) => e.subject.includes("09:30 AM Pre-Send Review") && e.attachmentCount === 1)).toBe(true);
+    expect(resendEmails.some((e) => e.subject.includes("09:30 AM Pre-Send Review") && e.attachmentCount >= 2)).toBe(true);
 
-    // 10:00 AM Client Brief: uploads Variqo PDF + girder_rfi_12.pdf to Meta Media & Resend; skips held issue
+    // 10:00 AM Client Brief: uploads separate site-wise PDFs + girder_rfi_12.pdf to Meta Media & Resend; skips held issue
     await handleScheduledCron("30 4 * * *", v2Env, NOW, mockFetcher);
     expect(metaUploads.length).toBeGreaterThanOrEqual(4);
     expect(metaMsgs.some((m) => m.to === "919822200001" && m.template === "variqo_daily_brief_pdf_v1")).toBe(true);
@@ -242,7 +242,7 @@ describe("v2 10:00 AM automation, holdbacks, universal files & urgent CEO replie
     expect(dashJson.schedule.site_nudge_ist).toContain("09:00 IST");
     expect(dashJson.schedule.leadership_digest_ist).toContain("09:30 IST");
     expect(dashJson.schedule.daily_client_brief_ist).toContain("10:00 IST");
-    const ceoPdfUrl = dashJson.recent_dispatches.find((d) => d.scope_key === "ceo_pawan")?.pdf_url;
+    const ceoPdfUrl = dashJson.recent_dispatches.find((d) => d.scope_key === "ceo_pawan_slb")?.pdf_url;
     expect(ceoPdfUrl).toBeDefined();
     const parsedUrl = new URL(ceoPdfUrl as string);
     const pdfStream = await handleRequest(

@@ -176,17 +176,20 @@ export async function notifyPartnerEdOfProgressResubmission(
   }
 }
 
-function buildReviewPromptPayload(
-  pending: readonly ProgressReportOut[],
-  asOn: string,
+function siteSlug(site: string): string {
+  return site.trim().replaceAll(/[^A-Za-z0-9_-]+/g, "_") || "site";
+}
+
+function buildSiteProgressReviewPayload(
+  rep: ProgressReportOut,
   portalUrl: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
-  const siteCsv = pending.map((r) => r.site_name).join(", ");
-  const dateLbl = formatShortDate(asOn);
-  const messageText = `Good morning, today's progress sheets for ${siteCsv} (${dateLbl}) are ready for your review.`;
+  const dateLbl = formatShortDate(rep.report_date);
+  const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
+  const messageText = `${rep.site_name} — Daily Progress for review (${dateLbl}): ${pct}% achieved.`;
   const templateParams = [
-    sanitizeParam(`Progress Review (${dateLbl})`, 140),
-    sanitizeParam(`Ready for review: ${siteCsv}`, 220),
+    sanitizeParam(`${rep.site_name} — Progress Review (${dateLbl})`, 140),
+    sanitizeParam(`${pct}% achieved · Rs.${rep.achieved_till_date_cr}/${rep.plan_month_cr} Cr`, 220),
     sanitizeParam("Tap Approve All, Hold / Reject Site, or Request Update.", 220),
     sanitizeParam(`${portalUrl}/`, 220),
   ];
@@ -195,7 +198,7 @@ function buildReviewPromptPayload(
 
 export async function sendBatchedProgressReviewToPartnerEd(
   env: WorkerEnv,
-  asOn: string,
+  _asOn: string,
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<PendingDispatchRecord[]> {
@@ -205,32 +208,48 @@ export async function sendBatchedProgressReviewToPartnerEd(
   const reviewers = resolvePartnerEdReviewers(members).filter((r) => r.phone !== "");
   if (reviewers.length === 0) return [];
 
-  const pdfBytes = buildProgressPdfBytes(pending, asOn);
-  const pdfFilename = `Progress_Sheet_Review_${asOn}.pdf`;
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  const prompt = buildReviewPromptPayload(pending, asOn, portalUrl);
   const records: PendingDispatchRecord[] = [];
   for (const rev of reviewers) {
-    const refId = newAutoId("PRV", now);
-    const out = await sendSmartWhatsapp(
-      env,
-      {
-        refId,
-        siteName: "PROGRESS-REVIEW",
-        channelKey: "progress_partner_ed_review",
-        recipientName: rev.name,
-        recipientRole: "internal",
-        target: rev.phone,
-        messageText: prompt.messageText,
-        templateParams: prompt.templateParams,
-        templateName: briefTpl,
-        mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" },
-      },
-      fetcher,
-      now,
-    );
-    if (out.usedFreeWindow) {
+    let anyFree = false;
+    for (const rep of pending) {
+      const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
+      const pdfFilename = `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`;
+      const prompt = buildSiteProgressReviewPayload(rep, portalUrl);
+      const refId = newAutoId("PRV", now);
+      const out = await sendSmartWhatsapp(
+        env,
+        {
+          refId,
+          siteName: rep.site_name,
+          channelKey: "progress_partner_ed_review",
+          recipientName: rev.name,
+          recipientRole: "internal",
+          target: rev.phone,
+          messageText: prompt.messageText,
+          templateParams: prompt.templateParams,
+          templateName: briefTpl,
+          mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" },
+        },
+        fetcher,
+        now,
+      );
+      if (out.usedFreeWindow) anyFree = true;
+      if (out.providerMsgId !== "") {
+        await env.DB_ISSUES.prepare(progressReviewMsgInsertSql)
+          .bind(out.providerMsgId, rep.report_id, rep.site_name, rev.phone, now.toISOString())
+          .run();
+      }
+      records.push(
+        buildDispatchRecord(
+          refId,
+          { scopeKey: `progress_review_${siteSlug(rep.site_name).toLowerCase()}`, scopeLabel: `09:30 AM Progress Review - ${rep.site_name} (${rev.label})`, recipientName: rev.name, channel: "whatsapp", target: rev.phone, r2Key: "", issueCount: 1, highCount: 0 },
+          out,
+        ),
+      );
+    }
+    if (anyFree) {
       await sendInteractiveButtons(env, fetcher, rev.phone, {
         body: `Review ${pending.map((r) => r.site_name).join(", ")}:`,
         buttons: [
@@ -240,29 +259,6 @@ export async function sendBatchedProgressReviewToPartnerEd(
         ],
       });
     }
-    if (out.providerMsgId !== "") {
-      const targetSite = pending.length === 1 ? (pending[0]?.site_name ?? "") : "";
-      const targetId = pending.length === 1 ? (pending[0]?.report_id ?? "") : "";
-      await env.DB_ISSUES.prepare(progressReviewMsgInsertSql)
-        .bind(out.providerMsgId, targetId, targetSite, rev.phone, now.toISOString())
-        .run();
-    }
-    records.push(
-      buildDispatchRecord(
-        refId,
-        {
-          scopeKey: "progress_review",
-          scopeLabel: `09:30 AM Progress Review (${rev.label})`,
-          recipientName: rev.name,
-          channel: "whatsapp",
-          target: rev.phone,
-          r2Key: "",
-          issueCount: pending.length,
-          highCount: 0,
-        },
-        out,
-      ),
-    );
   }
   return records;
 }
@@ -297,22 +293,18 @@ function otherCeoSitesFor(channels: readonly WhatsappChannel[], currentKey: stri
   return out;
 }
 
-function buildProgressBriefPayload(
-  scopeTitle: string,
-  reports: readonly ProgressReportOut[],
-  asOn: string,
+function buildSiteProgressBriefPayload(
+  rep: ProgressReportOut,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
-  const dateLbl = formatShortDate(asOn);
-  const messageText = `Attached is today's ${scopeTitle} progress sheet (${dateLbl}).`;
-  const siteSummary = reports
-    .map((r) => `${r.site_name} ${calcProgressPct(r.achieved_till_date_cr, r.plan_month_cr)}%`)
-    .join(" | ");
+  const dateLbl = formatShortDate(rep.report_date);
+  const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
+  const messageText = `${rep.site_name} — Daily Progress (${dateLbl}): ${pct}% achieved.`;
   return {
     messageText,
     templateParams: [
-      sanitizeParam(`Progress Sheet — ${scopeTitle} (${dateLbl})`, 140),
-      sanitizeParam(`${reports.length} site(s): ${siteSummary}`, 220),
-      sanitizeParam("Attached is today's daily site progress report.", 220),
+      sanitizeParam(`${rep.site_name} — Daily Progress (${dateLbl})`, 140),
+      sanitizeParam(`${rep.site_name} ${pct}% achieved`, 220),
+      sanitizeParam(`Attached is ${rep.site_name}'s daily site progress PDF.`, 220),
       sanitizeParam("Reply directly if you have any question.", 220),
     ],
   };
@@ -323,106 +315,46 @@ async function dispatchCeoApprovedBatch(opts: {
   readonly ch: WhatsappChannel;
   readonly allChannels: readonly WhatsappChannel[];
   readonly unsent: readonly ProgressReportOut[];
-  readonly asOn: string;
   readonly briefTpl: string;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
   readonly dispatchedIds: Set<string>;
-}): Promise<PendingDispatchRecord | null> {
-  const { env, ch, allChannels, unsent, asOn, briefTpl, now, fetcher, dispatchedIds } = opts;
-  if (ch.active !== 1 || ch.ceo_target.trim() === "") return null;
+}): Promise<PendingDispatchRecord[]> {
+  const { env, ch, allChannels, unsent, briefTpl, now, fetcher, dispatchedIds } = opts;
+  if (ch.active !== 1 || ch.ceo_target.trim() === "") return [];
   const siteSet = new Set(ch.allowed_sites.map((s) => s.trim().toLowerCase()));
   const scoped = unsent.filter((r) => siteSet.has(r.site_name.trim().toLowerCase()));
-  if (scoped.length === 0) return null;
-  const sitesLabel = ch.allowed_sites.join(", ") || scoped.map((r) => r.site_name).join(", ");
-  const pdfBytes = buildProgressPdfBytes(scoped, asOn);
-  const payload = buildProgressBriefPayload(sitesLabel, scoped, asOn);
-  const id = newAutoId("BDP", now);
-  const res = await deliverWhatsappDirect(
-    env,
-    {
-      refId: id,
-      siteName: scoped[0]?.site_name ?? ch.channel_key,
-      channelKey: `${ch.channel_key}_progress`,
-      recipientName: ch.ceo_name,
-      recipientRole: "ceo",
-      target: ch.ceo_target,
-      messageText: payload.messageText,
-      templateParams: payload.templateParams,
-      templateName: briefTpl,
-      mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Progress_Sheet_${asOn}.pdf`, kind: "document" },
-      otherCeoSites: otherCeoSitesFor(allChannels, ch.channel_key),
-      extraLeakText: scoped.map((r) => `${r.site_name} ${r.remarks}`).join(" "),
-    },
-    fetcher,
-    now,
-  );
-  if (res.status === "sent" || res.status === "queued") scoped.forEach((r) => dispatchedIds.add(r.report_id));
-  return buildDispatchRecord(
-    id,
-    {
-      scopeKey: `${ch.channel_key}_progress`,
-      scopeLabel: `10:00 AM Progress - ${ch.ceo_name}`,
-      recipientName: ch.ceo_name,
-      channel: "whatsapp",
-      target: ch.ceo_target,
-      r2Key: "",
-      issueCount: scoped.length,
-      highCount: 0,
-    },
-    res,
-  );
-}
-
-async function dispatchGmApprovedBatch(
-  env: WorkerEnv,
-  channels: readonly WhatsappChannel[],
-  unsent: readonly ProgressReportOut[],
-  asOn: string,
-  briefTpl: string,
-  now: Date,
-  fetcher: KeyFetcher,
-  dispatchedIds: Set<string>,
-): Promise<PendingDispatchRecord[]> {
-  const gmTargets = collectGmTargets(env, channels);
-  if (gmTargets.length === 0) return [];
-  const gmPdf = buildProgressPdfBytes(unsent, asOn);
-  const gmPayload = buildProgressBriefPayload("All Sites", unsent, asOn);
+  if (scoped.length === 0) return [];
+  const otherSites = otherCeoSitesFor(allChannels, ch.channel_key);
   const records: PendingDispatchRecord[] = [];
-  for (const gm of gmTargets) {
+  for (const rep of scoped) {
+    const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
+    const payload = buildSiteProgressBriefPayload(rep);
     const id = newAutoId("BDP", now);
     const res = await deliverWhatsappDirect(
       env,
       {
         refId: id,
-        siteName: "ALL-SITES",
-        channelKey: "gm_planning_progress",
-        recipientName: gm.name,
-        recipientRole: "cc",
-        target: gm.target,
-        messageText: gmPayload.messageText,
-        templateParams: gmPayload.templateParams,
+        siteName: rep.site_name,
+        channelKey: `${ch.channel_key}_progress`,
+        recipientName: ch.ceo_name,
+        recipientRole: "ceo",
+        target: ch.ceo_target,
+        messageText: payload.messageText,
+        templateParams: payload.templateParams,
         templateName: briefTpl,
-        mediaAttachment: { bytes: gmPdf, mimeType: "application/pdf", filename: `Progress_Sheet_${asOn}.pdf`, kind: "document" },
-        otherCeoSites: [],
+        mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`, kind: "document" },
+        otherCeoSites: otherSites,
+        extraLeakText: `${rep.site_name} ${rep.remarks}`,
       },
       fetcher,
       now,
     );
-    if (res.status === "sent" || res.status === "queued") unsent.forEach((r) => dispatchedIds.add(r.report_id));
+    if (res.status === "sent" || res.status === "queued") dispatchedIds.add(rep.report_id);
     records.push(
       buildDispatchRecord(
         id,
-        {
-          scopeKey: "gm_planning_progress",
-          scopeLabel: `10:00 AM Progress - ${gm.name}`,
-          recipientName: gm.name,
-          channel: "whatsapp",
-          target: gm.target,
-          r2Key: "",
-          issueCount: unsent.length,
-          highCount: 0,
-        },
+        { scopeKey: `${ch.channel_key}_progress_${siteSlug(rep.site_name).toLowerCase()}`, scopeLabel: `10:00 AM Progress - ${rep.site_name} (${ch.ceo_name})`, recipientName: ch.ceo_name, channel: "whatsapp", target: ch.ceo_target, r2Key: "", issueCount: 1, highCount: 0 },
         res,
       ),
     );
@@ -430,9 +362,46 @@ async function dispatchGmApprovedBatch(
   return records;
 }
 
+async function dispatchGmApprovedBatch(
+  env: WorkerEnv,
+  channels: readonly WhatsappChannel[],
+  unsent: readonly ProgressReportOut[],
+  briefTpl: string,
+  now: Date,
+  fetcher: KeyFetcher,
+  dispatchedIds: Set<string>,
+): Promise<PendingDispatchRecord[]> {
+  const gmTargets = collectGmTargets(env, channels);
+  if (gmTargets.length === 0) return [];
+  const records: PendingDispatchRecord[] = [];
+  for (const rep of unsent) {
+    const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
+    const payload = buildSiteProgressBriefPayload(rep);
+    const filename = `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`;
+    for (const gm of gmTargets) {
+      const id = newAutoId("BDP", now);
+      const res = await deliverWhatsappDirect(
+        env,
+        { refId: id, siteName: rep.site_name, channelKey: "gm_planning_progress", recipientName: gm.name, recipientRole: "cc", target: gm.target, messageText: payload.messageText, templateParams: payload.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename, kind: "document" }, otherCeoSites: [] },
+        fetcher,
+        now,
+      );
+      if (res.status === "sent" || res.status === "queued") dispatchedIds.add(rep.report_id);
+      records.push(
+        buildDispatchRecord(
+          id,
+          { scopeKey: `gm_progress_${siteSlug(rep.site_name).toLowerCase()}`, scopeLabel: `10:00 AM Progress - ${rep.site_name} (${gm.name})`, recipientName: gm.name, channel: "whatsapp", target: gm.target, r2Key: "", issueCount: 1, highCount: 0 },
+          res,
+        ),
+      );
+    }
+  }
+  return records;
+}
+
 export async function dispatchApprovedProgressAt1000(
   env: WorkerEnv,
-  asOn: string,
+  _asOn: string,
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<PendingDispatchRecord[]> {
@@ -444,10 +413,9 @@ export async function dispatchApprovedProgressAt1000(
   const records: PendingDispatchRecord[] = [];
   const dispatchedIds = new Set<string>();
   for (const ch of channels) {
-    const rec = await dispatchCeoApprovedBatch({ env, ch, allChannels: channels, unsent, asOn, briefTpl, now, fetcher, dispatchedIds });
-    if (rec !== null) records.push(rec);
+    records.push(...(await dispatchCeoApprovedBatch({ env, ch, allChannels: channels, unsent, briefTpl, now, fetcher, dispatchedIds })));
   }
-  records.push(...(await dispatchGmApprovedBatch(env, channels, unsent, asOn, briefTpl, now, fetcher, dispatchedIds)));
+  records.push(...(await dispatchGmApprovedBatch(env, channels, unsent, briefTpl, now, fetcher, dispatchedIds)));
   if (dispatchedIds.size > 0 && normalizeTransport(env.WHATSAPP_TRANSPORT) !== "off") {
     const nowUtc = now.toISOString();
     await env.DB_ISSUES.batch([...dispatchedIds].map((rid) => env.DB_ISSUES.prepare(progressMarkDispatchedSql).bind(nowUtc, rid)));

@@ -1,9 +1,8 @@
-// Pure human-sounding 1-sentence WhatsApp & Email message formatters for 09:00, 09:30, and 10:00 AM IST briefs.
+// Pure short 1-sentence site-wise WhatsApp & Email message formatters for 09:00, 09:30, and 10:00 AM IST briefs.
 import type { SiteComplianceItem, SiteComplianceSummary } from "./compliance";
 import { formatShortDate } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
 import { sanitizeParam } from "./whatsapp-dispatch";
-import { firstName } from "./whatsapp-interactive-ui";
 
 export interface BriefAttachmentRef {
   readonly photoKey: string;
@@ -25,18 +24,35 @@ export function formatExecutiveClientBrief(opts: {
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const closed = opts.closedRows ?? [];
   const highCount = opts.rows.filter((r) => r.criticality === "High").length;
-  const headingTag = opts.isWeeklySummary ? "Weekly Site Update" : "Daily Site Update";
+  const headingTag = opts.isWeeklySummary ? "Weekly Site Issues" : "Daily Site Issues";
   const dateLbl = formatShortDate(opts.asOn);
-  const name = firstName(opts.recipientName);
-  const periodWord = opts.isWeeklySummary ? "this week's" : "today's";
+  const highNote = highCount > 0 ? ` (${highCount} high)` : "";
 
-  const messageText = `Good morning ${name} sir, attached is ${periodWord} ${opts.scopeTitle} update (${dateLbl}).`;
+  const messageText = `${opts.scopeTitle} — ${headingTag} (${dateLbl}): ${opts.rows.length} open${highNote}.`;
 
   const templateParams = [
-    sanitizeParam(`${headingTag} — ${opts.scopeTitle} (${dateLbl})`, 140),
+    sanitizeParam(`${opts.scopeTitle} — ${headingTag} (${dateLbl})`, 140),
     sanitizeParam(`Open: ${opts.rows.length} | High: ${highCount} | Closed (48h): ${closed.length}`, 220),
-    sanitizeParam(`Good morning ${name} sir, attached is ${periodWord} ${opts.scopeTitle} update.`, 220),
-    sanitizeParam("Tap a button below or reply directly if you have any question.", 220),
+    sanitizeParam(`Attached is ${opts.scopeTitle}'s site issues PDF.`, 220),
+    sanitizeParam("Reply directly if you have any question.", 220),
+  ];
+  return { messageText, templateParams };
+}
+
+export function formatSiteLeadershipReviewBrief(
+  siteName: string,
+  asOn: string,
+  readyCount: number,
+  heldCount: number,
+  portalUrl: string,
+): { readonly messageText: string; readonly templateParams: readonly string[] } {
+  const dateLbl = formatShortDate(asOn);
+  const messageText = `${siteName} — Site Issues for review (${dateLbl}): ${readyCount} open, ${heldCount} held.`;
+  const templateParams = [
+    sanitizeParam(`${siteName} — Site Issues Review (${dateLbl})`, 140),
+    sanitizeParam(`Open: ${readyCount} | Held: ${heldCount}`, 220),
+    sanitizeParam("Review before 10:00 AM send.", 220),
+    sanitizeParam(portalUrl, 220),
   ];
   return { messageText, templateParams };
 }
@@ -91,7 +107,7 @@ export function formatLeadershipPreviewText(opts: {
   readonly portalUrl: string;
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(opts.asOn);
-  const messageText = `Good morning sir, today's issue sheet is ready (${opts.readyRows.length} open, ${opts.heldRows.length} held) before the 10:00 AM send.`;
+  const messageText = `Good morning sir, today's site issue PDFs are ready (${opts.readyRows.length} open, ${opts.heldRows.length} held) before 10:00 AM.`;
   const templateParams = [
     sanitizeParam(`Pre-send review (${dateLbl})`, 140),
     sanitizeParam(`Ready for 10:00 AM: ${opts.readyRows.length} | Held: ${opts.heldRows.length}`, 220),

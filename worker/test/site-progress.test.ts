@@ -104,18 +104,15 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(adminList.rows.length).toBe(1);
     expect(adminList.rows[0]?.report_id).toBe(saved2.report.report_id);
 
-    // 4. GET /api/v2/progress/card?id=... returns real PNG signature bytes
+    // 4. GET /api/v2/progress/card is disabled (PDF-only mode -> 404)
     const cardRes = await handleRequest(
       new Request(`http://localhost/api/v2/progress/card?id=${encodeURIComponent(saved2.report.report_id)}`),
       localEnv("lead@variqo.in"),
       { now: () => NOW },
     );
-    expect(cardRes.status).toBe(200);
-    expect(cardRes.headers.get("content-type")).toBe("image/png");
-    const pngBytes = new Uint8Array(await cardRes.arrayBuffer());
-    expect(Array.from(pngBytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(cardRes.status).toBe(404);
 
-    // 4b. GET /api/v2/progress/pdf (single & combined) returns valid Variqo PDF 1.4
+    // 4b. GET /api/v2/progress/pdf requires report id (no combined PDF) and returns valid single-site Variqo PDF 1.4
     const pdfSingleRes = await handleRequest(
       new Request(`http://localhost/api/v2/progress/pdf?id=${encodeURIComponent(saved2.report.report_id)}`),
       localEnv("lead@variqo.in"),
@@ -132,10 +129,9 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(pdfRaw.trimEnd().endsWith("%%EOF")).toBe(true);
 
     const pdfAllRes = await handleRequest(new Request("http://localhost/api/v2/progress/pdf"), localEnv("lead@variqo.in"), { now: () => NOW });
-    expect(pdfAllRes.status).toBe(200);
-    expect(pdfAllRes.headers.get("content-type")).toBe("application/pdf");
+    expect(pdfAllRes.status).toBe(400);
 
-    // 5. POST /api/v2/progress/send uploads image & dispatches variqo_ceo_card_v4 via Meta Graph API
+    // 5. POST /api/v2/progress/send uploads single-site PDF & dispatches variqo_daily_brief_pdf_v1 via Meta Graph API (never PNG)
     const metaCalls: Array<{ url: string; body: unknown }> = [];
     const sendRes = await handleRequest(
       new Request("http://localhost/api/v2/progress/send", {
@@ -164,10 +160,11 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(sendBody.results[0]?.status).toBe("sent");
     expect(metaCalls.some((c) => c.url.endsWith("/media"))).toBe(true);
     const msgPayload = JSON.parse(String(metaCalls.find((c) => c.url.endsWith("/messages"))?.body)) as {
-      template: { name: string; components: Array<{ type: string }> };
+      template: { name: string; components: Array<{ type: string; parameters?: Array<{ type: string }> }> };
     };
-    expect(msgPayload.template.name).toBe("variqo_ceo_card_v4");
+    expect(msgPayload.template.name).toBe("variqo_daily_brief_pdf_v1");
     expect(msgPayload.template.components[0]?.type).toBe("header");
+    expect(msgPayload.template.components[0]?.parameters?.[0]?.type).toBe("document");
   });
 
   it("runs 09:00 AM progress-missing nudge, 09:30 AM Partner/ED WhatsApp approval, free 24h feedback, resubmission & 10:00 AM approved CEO/GM dispatch", async () => {
@@ -304,12 +301,12 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     );
     expect(forbidRev.status).toBe(403);
 
-    // 8. 10:00 AM cron dispatches ONLY approved SAB to CEO + GM, skips pending SLB, and does not double-send on repeat
+    // 8. 10:00 AM cron dispatches ONLY approved SAB site-wise PDF to CEO + GM, skips pending SLB, and does not double-send on repeat
     const before1000 = sentPayloads.length;
     await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
     const msgs1000 = sentPayloads.slice(before1000);
-    const ceoProgMsg = msgs1000.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
-    const gmProgMsg = msgs1000.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("Progress Sheet"));
+    const ceoProgMsg = msgs1000.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
+    const gmProgMsg = msgs1000.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
     expect(ceoProgMsg?.rawBody).toContain("SAB 35%");
     expect(ceoProgMsg?.rawBody).not.toContain("Approved by");
     expect(ceoProgMsg?.rawBody).not.toContain("Partner");

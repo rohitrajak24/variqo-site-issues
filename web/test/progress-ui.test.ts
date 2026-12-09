@@ -122,6 +122,10 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     (root.querySelector('button[data-mode-tab="progress"]') as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 20));
     expect(root.querySelector('[data-progress-card="PR_SAB_06"]')).not.toBeNull();
+    expect(root.querySelector('a[data-action="export-progress-pdf"]')).toBeNull();
+    const cardLinks = Array.from(root.querySelectorAll('[data-progress-card="PR_SAB_06"] a')).map((a) => a.textContent?.trim());
+    expect(cardLinks).toContain("PDF");
+    expect(cardLinks).not.toContain("PNG");
     expect(root.textContent).toContain("31%");
     expect(root.textContent).not.toContain("Jai Suraksha");
     expect(root.querySelector('[data-mobile-nav="true"]')).not.toBeNull();

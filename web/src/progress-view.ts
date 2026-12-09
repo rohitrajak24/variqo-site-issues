@@ -104,7 +104,6 @@ function buildProgressCardActions(
   const actions: HTMLElement[] = [];
   const pdfHref = row.pdf_url || (row.card_url.includes("/progress/card") ? row.card_url.replace("/progress/card", "/progress/pdf") : "");
   if (pdfHref !== "") actions.push(el("a", { class: "btn btn-pdf", href: pdfHref, target: "_blank", rel: "noopener" }, ["PDF"]));
-  if (row.card_url !== "") actions.push(el("a", { class: "btn", href: row.card_url, target: "_blank", rel: "noopener" }, ["PNG"]));
   actions.push(
     btn("btn", ["Copy Text"], () => {
       const txt = row.whatsapp_text || formatProgressWhatsappText(row);
@@ -219,13 +218,6 @@ function renderProgressCardTile(
   return el("article", { class: "card progress-card", "data-progress-card": row.report_id, "data-site": row.site_name }, cardKids);
 }
 
-function resolveCombinedPdfHref(rows: readonly ProgressReportRow[]): string {
-  const first = rows[0];
-  if (first === undefined) return "";
-  const raw = first.pdf_url ?? (first.card_url.includes("/progress/card") ? first.card_url.replace("/progress/card", "/progress/pdf") : "");
-  return raw ? (raw.split("?")[0] ?? "") : "";
-}
-
 export function dailyProgressSection(
   list: ProgressList,
   canEnter: boolean,
@@ -277,12 +269,10 @@ export function dailyProgressSection(
 
   const parts: HTMLElement[] = [toastEl];
   if (formUi !== null) parts.push(formUi.node);
-  const combinedPdfHref = resolveCombinedPdfHref(list.rows);
-  if (combinedPdfHref !== "") {
+  if (list.rows.length > 0) {
     parts.push(
       el("div", { class: "issues-title-row" }, [
         el("div", { class: "issues-title-meta" }, [el("h2", {}, ["Site progress"]), el("span", { class: "section-count-pill" }, [String(list.rows.length)])]),
-        el("a", { class: "btn btn-pdf", href: combinedPdfHref, target: "_blank", rel: "noopener", "data-action": "export-progress-pdf" }, ["Download all as PDF"]),
       ]),
     );
   }

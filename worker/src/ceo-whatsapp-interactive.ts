@@ -1,13 +1,11 @@
-// Pure WhatsApp-native interactive responders for CEOs, GM Planning & Admins (Zero Web URLs).
+// Pure WhatsApp-native PDF-only interactive responders for CEOs, GM Planning & Admins (Zero PNGs, site-wise PDFs).
 import type { KeyFetcher, WorkerEnv } from "./auth";
-import { formatExecutiveClientBrief } from "./brief-formatter";
 import { readAttachmentBytes } from "./media";
 import type { MemberRow } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
-import { renderSummaryCardPng } from "./summary-card-png";
-import { uploadMetaMedia, resolveMetaConfig } from "./whatsapp-meta";
+import { resolveMetaConfig, uploadMetaMedia } from "./whatsapp-meta";
 
 const CLOSED_LOOKBACK_MS = 48 * 3600 * 1000;
 const CRIT_RANK: Readonly<Record<string, number>> = { High: 0, Medium: 1, Low: 2, "": 3 };
@@ -39,6 +37,10 @@ function sortUrgent(rows: readonly SiteIssueRow[]): SiteIssueRow[] {
   });
 }
 
+function siteSlug(site: string): string {
+  return site.trim().replaceAll(/[^A-Za-z0-9_-]+/g, "_") || "site";
+}
+
 async function postMetaDirect(
   env: WorkerEnv,
   fetcher: KeyFetcher,
@@ -55,27 +57,31 @@ async function postMetaDirect(
   return res.ok;
 }
 
-export async function sendScopedPdfOnWhatsapp(
+export async function sendSingleSiteIssuePdf(
   env: WorkerEnv,
   scope: WhatsappScopeTarget,
+  siteName: string,
   targetPhone: string,
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<boolean> {
   const cfg = resolveMetaConfig(env);
   if (cfg === null) return false;
+  if (scope.allowedSites !== null && !scope.allowedSites.some((s) => s.trim().toLowerCase() === siteName.trim().toLowerCase())) {
+    return false;
+  }
   const list = await listSiteIssues(env.DB_ISSUES, null, true, now);
-  const openRows = filterByScope(list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), scope.allowedSites);
-  const closedRows = filterByScope(list.rows.filter((r) => isRecentClosed(r, now)), scope.allowedSites);
-  const scopeLabel = scope.allowedSites === null ? "All Sites" : scope.allowedSites.join(", ");
+  const siteLower = siteName.trim().toLowerCase();
+  const openRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0 && r.site_name.trim().toLowerCase() === siteLower);
+  const closedRows = list.rows.filter((r) => isRecentClosed(r, now) && r.site_name.trim().toLowerCase() === siteLower);
   const pdfBytes = buildVariqoIssuesPdfBytes({
-    scopeLabel,
+    scopeLabel: siteName,
     asOn: list.as_on,
     rows: openRows,
     closedRows,
-    showCeoCol: false,
+    showCeoCol: scope.role !== "ceo",
   });
-  const sheetFile = `Site_Issue_Sheet_${list.as_on}.pdf`;
+  const sheetFile = `Site_Issue_Sheet_${siteSlug(siteName)}_${list.as_on}.pdf`;
   const pdfUp = await uploadMetaMedia(cfg, { bytes: pdfBytes, mimeType: "application/pdf", filename: sheetFile, kind: "document" }, fetcher);
   if (!pdfUp.ok) return false;
   const ok = await postMetaDirect(env, fetcher, targetPhone, {
@@ -83,7 +89,7 @@ export async function sendScopedPdfOnWhatsapp(
     document: {
       id: pdfUp.mediaId,
       filename: sheetFile,
-      caption: `*Site Issue Sheet — ${scopeLabel} (${formatShortDate(list.as_on)})*\nOpen: ${openRows.length} | Closed (48h): ${closedRows.length}`,
+      caption: `${siteName} — Site Issues (${formatShortDate(list.as_on)}): ${openRows.length} open, ${closedRows.length} closed.`,
     },
   });
   if (!ok) return false;
@@ -93,10 +99,38 @@ export async function sendScopedPdfOnWhatsapp(
     const isImg = file.contentType.startsWith("image/");
     const up = await uploadMetaMedia(cfg, { bytes: file.bytes, mimeType: file.contentType, filename: file.filename, kind: isImg ? "image" : "document" }, fetcher);
     if (!up.ok) continue;
-    const cap = `[${row.site_name}] ${row.attachment_name || file.filename}`;
+    const cap = `${row.site_name} attachment: ${row.attachment_name || file.filename}`;
     await postMetaDirect(env, fetcher, targetPhone, isImg ? { type: "image", image: { id: up.mediaId, caption: cap } } : { type: "document", document: { id: up.mediaId, filename: file.filename, caption: cap } });
   }
   return true;
+}
+
+export async function sendScopedPdfOnWhatsapp(
+  env: WorkerEnv,
+  scope: WhatsappScopeTarget,
+  targetPhone: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<boolean> {
+  const list = await listSiteIssues(env.DB_ISSUES, null, true, now);
+  const openRows = filterByScope(list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), scope.allowedSites);
+  const closedRows = filterByScope(list.rows.filter((r) => isRecentClosed(r, now)), scope.allowedSites);
+  const byLower = new Map<string, string>();
+  for (const s of scope.allowedSites ?? []) {
+    const clean = s.trim();
+    if (clean !== "" && !byLower.has(clean.toLowerCase())) byLower.set(clean.toLowerCase(), clean);
+  }
+  for (const r of [...openRows, ...closedRows]) {
+    const clean = r.site_name.trim();
+    if (clean !== "" && !byLower.has(clean.toLowerCase())) byLower.set(clean.toLowerCase(), clean);
+  }
+  if (byLower.size === 0) return false;
+  let allOk = true;
+  for (const site of byLower.values()) {
+    const ok = await sendSingleSiteIssuePdf(env, scope, site, targetPhone, now, fetcher);
+    if (!ok) allOk = false;
+  }
+  return allOk;
 }
 
 export async function sendScopedSiteDetailText(
@@ -111,23 +145,18 @@ export async function sendScopedSiteDetailText(
   const siteLower = siteName.trim().toLowerCase();
   const openRows = sortUrgent(filterByScope(list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), scope.allowedSites).filter((r) => r.site_name.trim().toLowerCase() === siteLower));
   const closedRows = filterByScope(list.rows.filter((r) => isRecentClosed(r, now)), scope.allowedSites).filter((r) => r.site_name.trim().toLowerCase() === siteLower);
-  const lines = [`*${siteName} — Live Site Summary (${formatShortDate(list.as_on)})*`];
+  const lines = [`${siteName} — Site Issues (${formatShortDate(list.as_on)}):`];
   if (openRows.length === 0 && closedRows.length === 0) {
-    lines.push(`✅ All clear — 0 active issues on ${siteName}.`);
+    lines.push(`0 active issues on ${siteName}.`);
   } else {
     openRows.slice(0, 8).forEach((r, i) => {
-      const icon = r.criticality === "High" ? "🔴" : r.criticality === "Medium" ? "🟡" : "⚪";
-      lines.push(`${i + 1}. ${icon} *${r.criticality || "Open"} (${r.aging_days}d):* ${r.issue}`);
-      const startDate = formatShortDate(r.opened_on || r.timeline || "-");
-      lines.push(`   _Impact:_ ${r.impact.trim() || "-"}`);
-      lines.push(`   _Current Status:_ ${r.current_status || "Pending"}`);
-      lines.push(`   _Responsibility:_ ${r.responsibility || "-"} | _Start Date:_ ${startDate}`);
+      lines.push(`${i + 1}. ${r.criticality || "Open"} (${r.aging_days}d): ${r.issue} — ${r.current_status || "Pending"}`);
     });
     if (closedRows.length > 0) {
-      lines.push(``, `🟢 *Closed Recently:* ${closedRows.slice(0, 3).map((c) => c.issue).join(" | ")}`);
+      lines.push(`Closed recently: ${closedRows.slice(0, 3).map((c) => c.issue).join(" | ")}`);
     }
   }
-  lines.push(``, `_Reply 'PDF' for the full sheet, or 'Call me' if urgent._`);
+  await sendSingleSiteIssuePdf(env, scope, siteName, targetPhone, now, fetcher);
   return postMetaDirect(env, fetcher, targetPhone, { type: "text", text: { body: lines.join("\n").slice(0, 3900) } });
 }
 
@@ -138,25 +167,13 @@ export async function sendAdminLivePreview(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<boolean> {
-  const cfg = resolveMetaConfig(env);
-  if (cfg === null) return false;
-  const list = await listSiteIssues(env.DB_ISSUES, null, true, now);
-  const openRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
-  const closedRows = list.rows.filter((r) => isRecentClosed(r, now));
-  const png = await renderSummaryCardPng({ recipientName: adminName, scopeLabel: "All Sites (WhatsApp Card)", asOn: list.as_on, rows: openRows, closedRows });
-  const msg = formatExecutiveClientBrief({
-    recipientName: adminName,
-    scopeTitle: "All Sites",
-    rows: openRows,
-    closedRows,
-    asOn: list.as_on,
-    pdfUrl: "",
-    gmName: (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More",
-    attachments: [],
-  });
-  const up = await uploadMetaMedia(cfg, { bytes: png, mimeType: "image/png", filename: "Variqo_Live_Brief.png", kind: "image" }, fetcher);
-  if (!up.ok) return false;
-  return postMetaDirect(env, fetcher, adminPhone, { type: "image", image: { id: up.mediaId, caption: msg.messageText } });
+  return sendScopedPdfOnWhatsapp(
+    env,
+    { scopeKey: "admin_preview", role: "admin", recipientName: adminName, allowedSites: null },
+    adminPhone,
+    now,
+    fetcher,
+  );
 }
 
 export async function sendScopedSiteListMenu(
@@ -181,9 +198,9 @@ export async function sendScopedSiteListMenu(
     type: "interactive",
     interactive: {
       type: "list",
-      header: { type: "text", text: "Select a Site" },
-      body: { text: "Tap any site below to view its live open & recently closed issues:" },
-      action: { button: "Choose Site", sections: [{ title: "Your Sites", rows }] },
+      header: { type: "text", text: "Choose Site PDF" },
+      body: { text: "Tap a site below to receive its separate PDF:" },
+      action: { button: "Choose Site", sections: [{ title: "Sites", rows }] },
     },
   });
 }

@@ -1,0 +1,252 @@
+// Site-wise PDF builders and separate per-site dispatchers for CEOs, GM Planning & 09:30 AM Leadership Review.
+import type { KeyFetcher, WorkerEnv } from "./auth";
+import {
+  buildDispatchRecord,
+  loadScopeAttachments,
+  newAutoId,
+  sendSiteAttachmentsOnWhatsapp,
+  type LoadedAttachment,
+  type PendingDispatchRecord,
+} from "./automation-helpers";
+import { formatExecutiveClientBrief, formatSiteLeadershipReviewBrief } from "./brief-formatter";
+import type { EmailAttachment } from "./email-dispatch";
+import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
+import type { SiteIssueRow } from "./site-issues";
+import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import type { WhatsappChannel } from "./whatsapp-routes";
+
+const MAX_EMAIL_ATTACHMENTS_BYTES = 10 * 1024 * 1024;
+const DELTA_LOOKBACK_MS = 24 * 3600 * 1000;
+
+export function siteSlug(site: string): string {
+  return site.trim().replaceAll(/[^A-Za-z0-9_-]+/g, "_") || "site";
+}
+
+export function siteSlugLower(site: string): string {
+  return siteSlug(site).toLowerCase();
+}
+
+export function filterSingleSiteRows(rows: readonly SiteIssueRow[], siteName: string): SiteIssueRow[] {
+  const key = siteName.trim().toLowerCase();
+  return rows.filter((r) => r.site_name.trim().toLowerCase() === key);
+}
+
+export function computeSiteDelta(
+  openRows: readonly SiteIssueRow[],
+  closedRows: readonly SiteIssueRow[],
+  asOn: string,
+  now: Date,
+): { readonly isMonday: boolean; readonly hasDelta: boolean } {
+  const istDay = new Date(now.getTime() + 19_800_000).getUTCDay();
+  const isMonday = istDay === 1;
+  const cutoff = now.getTime() - DELTA_LOOKBACK_MS;
+  const openChanged = openRows.some((r) => r.opened_on === asOn || Date.parse(r.entered_utc) >= cutoff || r.aging_days === 14 || r.aging_days === 30);
+  const closedChanged = closedRows.some((r) => Date.parse(r.entered_utc) >= cutoff);
+  return { isMonday, hasDelta: openChanged || closedChanged };
+}
+
+export function collectDistinctSites(
+  channels: readonly WhatsappChannel[],
+  ...rowGroups: readonly (readonly SiteIssueRow[])[]
+): string[] {
+  const byLower = new Map<string, string>();
+  const add = (site: string): void => {
+    const clean = site.trim();
+    const low = clean.toLowerCase();
+    if (clean !== "" && !byLower.has(low)) byLower.set(low, clean);
+  };
+  for (const ch of channels) {
+    if (ch.active === 1) ch.allowed_sites.forEach(add);
+  }
+  for (const grp of rowGroups) {
+    for (const r of grp) add(r.site_name);
+  }
+  return [...byLower.values()];
+}
+
+export async function storeSitePdfArchive(
+  env: WorkerEnv,
+  r2Key: string,
+  pdfBytes: Uint8Array,
+  scopeLabel: string,
+  asOn: string,
+): Promise<string> {
+  if (env.MEDIA_BUCKET === undefined) return "";
+  await env.MEDIA_BUCKET.put(r2Key, pdfBytes, {
+    httpMetadata: { contentType: "application/pdf" },
+    customMetadata: { scope_label: scopeLabel, as_on: asOn },
+  });
+  return r2Key;
+}
+
+export function mergeEmailAttachments(
+  pdfs: ReadonlyArray<{ readonly filename: string; readonly bytes: Uint8Array }>,
+  loaded: readonly LoadedAttachment[],
+): EmailAttachment[] {
+  const out: EmailAttachment[] = pdfs.map((p) => ({ filename: p.filename, bytes: p.bytes, contentType: "application/pdf" }));
+  let total = pdfs.reduce((sum, p) => sum + p.bytes.byteLength, 0);
+  for (const item of loaded) {
+    if (total + item.bytes.byteLength > MAX_EMAIL_ATTACHMENTS_BYTES) continue;
+    out.push({ filename: item.filename, bytes: item.bytes, contentType: item.mimeType });
+    total += item.bytes.byteLength;
+  }
+  return out;
+}
+
+export async function dispatchSingleCeoSite(opts: {
+  readonly env: WorkerEnv;
+  readonly site: string;
+  readonly channel: WhatsappChannel;
+  readonly otherSites: readonly string[];
+  readonly readyRows: readonly SiteIssueRow[];
+  readonly closedRows: readonly SiteIssueRow[];
+  readonly signedUrls: ReadonlyMap<string, string>;
+  readonly asOn: string;
+  readonly gmName: string;
+  readonly triggerSource: "cron" | "manual";
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<{
+  readonly records: PendingDispatchRecord[];
+  readonly pdf?: { readonly filename: string; readonly bytes: Uint8Array };
+  readonly loaded: readonly LoadedAttachment[];
+}> {
+  const { env, site, channel, otherSites, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher } = opts;
+  const scopedRows = filterSingleSiteRows(readyRows, site);
+  const scopedClosed = filterSingleSiteRows(closedRows, site);
+  const highCount = scopedRows.filter((r) => r.criticality === "High").length;
+  const delta = computeSiteDelta(scopedRows, scopedClosed, asOn, now);
+  if (triggerSource === "cron" && !delta.isMonday && !delta.hasDelta) {
+    return {
+      records: [buildDispatchRecord(newAutoId("BD", now), { scopeKey: `${channel.channel_key}_${siteSlugLower(site)}`, scopeLabel: site, recipientName: channel.ceo_name, channel: "whatsapp", target: channel.ceo_target, r2Key: "", issueCount: scopedRows.length, highCount }, { status: "skipped_unconfigured", transport: normalizeTransport(env.WHATSAPP_TRANSPORT), providerMsgId: "", errorDetail: "skipped_no_change" })],
+      loaded: [],
+    };
+  }
+  const pdfFilename = `Site_Issue_Sheet_${siteSlug(site)}_${asOn}.pdf`;
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: site, asOn, rows: scopedRows, closedRows: scopedClosed, showCeoCol: false, attachmentUrls: signedUrls });
+  const r2Key = await storeSitePdfArchive(env, `briefs/${asOn}/${channel.channel_key}_${siteSlugLower(site)}.pdf`, pdfBytes, site, asOn);
+  const { refs, loaded } = await loadScopeAttachments(env, scopedRows, signedUrls);
+  const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: site, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
+  const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
+  const waId = newAutoId("BD", now);
+  const waRes = await deliverWhatsappDirect(
+    env,
+    {
+      refId: waId,
+      siteName: site,
+      channelKey: channel.channel_key,
+      recipientName: channel.ceo_name,
+      recipientRole: "ceo",
+      target: channel.ceo_target,
+      messageText: msg.messageText,
+      templateParams: msg.templateParams,
+      templateName: briefTpl,
+      mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" },
+      otherCeoSites: otherSites,
+      extraLeakText: scopedRows.map((r) => `${r.issue} ${r.impact} ${r.current_status}`).join(" "),
+    },
+    fetcher,
+    now,
+  );
+  const attRecords = await sendSiteAttachmentsOnWhatsapp(env, { scopeKey: channel.channel_key, scopeLabel: site, recipientName: channel.ceo_name, recipientRole: "ceo", target: channel.ceo_target, otherCeoSites: otherSites, loaded, r2Key }, fetcher, now);
+  const waRecord = buildDispatchRecord(waId, { scopeKey: `${channel.channel_key}_${siteSlugLower(site)}`, scopeLabel: site, recipientName: channel.ceo_name, channel: "whatsapp", target: channel.ceo_target, r2Key, issueCount: scopedRows.length, highCount }, waRes);
+  return { records: [waRecord, ...attRecords], pdf: { filename: pdfFilename, bytes: pdfBytes }, loaded };
+}
+
+export async function dispatchSingleGmSite(opts: {
+  readonly env: WorkerEnv;
+  readonly site: string;
+  readonly gmTargets: ReadonlyArray<{ readonly name: string; readonly target: string }>;
+  readonly readyRows: readonly SiteIssueRow[];
+  readonly closedRows: readonly SiteIssueRow[];
+  readonly signedUrls: ReadonlyMap<string, string>;
+  readonly asOn: string;
+  readonly gmName: string;
+  readonly triggerSource: "cron" | "manual";
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<{
+  readonly records: PendingDispatchRecord[];
+  readonly pdf?: { readonly filename: string; readonly bytes: Uint8Array };
+  readonly loaded: readonly LoadedAttachment[];
+}> {
+  const { env, site, gmTargets, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource, now, fetcher } = opts;
+  const scopedRows = filterSingleSiteRows(readyRows, site);
+  const scopedClosed = filterSingleSiteRows(closedRows, site);
+  const highCount = scopedRows.filter((r) => r.criticality === "High").length;
+  const delta = computeSiteDelta(scopedRows, scopedClosed, asOn, now);
+  if (triggerSource === "cron" && !delta.isMonday && !delta.hasDelta) {
+    return {
+      records: [buildDispatchRecord(newAutoId("BD", now), { scopeKey: `gm_${siteSlugLower(site)}`, scopeLabel: site, recipientName: gmName, channel: "whatsapp", target: (env.GM_PLANNING_TARGET ?? "").trim(), r2Key: "", issueCount: scopedRows.length, highCount }, { status: "skipped_unconfigured", transport: normalizeTransport(env.WHATSAPP_TRANSPORT), providerMsgId: "", errorDetail: "skipped_no_change" })],
+      loaded: [],
+    };
+  }
+  const pdfFilename = `Site_Issue_Sheet_${siteSlug(site)}_${asOn}.pdf`;
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: site, asOn, rows: scopedRows, closedRows: scopedClosed, showCeoCol: true, attachmentUrls: signedUrls });
+  const r2Key = await storeSitePdfArchive(env, `briefs/${asOn}/gm_${siteSlugLower(site)}.pdf`, pdfBytes, site, asOn);
+  const { refs, loaded } = await loadScopeAttachments(env, scopedRows, signedUrls);
+  const msg = formatExecutiveClientBrief({ recipientName: gmName, scopeTitle: site, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
+  const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
+
+  const records: PendingDispatchRecord[] = [];
+  for (const gmTarget of gmTargets) {
+    const waId = newAutoId("BD", now);
+    const waRes = await deliverWhatsappDirect(
+      env,
+      { refId: waId, siteName: site, channelKey: "gm_planning", recipientName: gmTarget.name, recipientRole: "cc", target: gmTarget.target, messageText: msg.messageText, templateParams: msg.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] },
+      fetcher,
+      now,
+    );
+    records.push(buildDispatchRecord(waId, { scopeKey: `gm_${siteSlugLower(site)}`, scopeLabel: site, recipientName: gmTarget.name, channel: "whatsapp", target: gmTarget.target, r2Key, issueCount: scopedRows.length, highCount }, waRes));
+    records.push(...(await sendSiteAttachmentsOnWhatsapp(env, { scopeKey: "gm_planning", scopeLabel: site, recipientName: gmTarget.name, recipientRole: "cc", target: gmTarget.target, otherCeoSites: [], loaded, r2Key }, fetcher, now)));
+  }
+  return { records, pdf: { filename: pdfFilename, bytes: pdfBytes }, loaded };
+}
+
+export async function dispatchLeadershipSiteReviewPdfs(opts: {
+  readonly env: WorkerEnv;
+  readonly sites: readonly string[];
+  readonly readyRows: readonly SiteIssueRow[];
+  readonly heldRows: readonly SiteIssueRow[];
+  readonly closedRows: readonly SiteIssueRow[];
+  readonly signedUrls: ReadonlyMap<string, string>;
+  readonly asOn: string;
+  readonly portalUrl: string;
+  readonly waTargets: ReadonlyArray<{ readonly name: string; readonly target: string }>;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<{
+  readonly records: PendingDispatchRecord[];
+  readonly emailPdfs: EmailAttachment[];
+  readonly firstR2Key: string;
+}> {
+  const { env, sites, readyRows, heldRows, closedRows, signedUrls, asOn, portalUrl, waTargets, now, fetcher } = opts;
+  const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
+  const records: PendingDispatchRecord[] = [];
+  const emailPdfs: EmailAttachment[] = [];
+  let firstR2Key = "";
+
+  for (const site of sites) {
+    const siteReady = filterSingleSiteRows(readyRows, site);
+    const siteHeld = filterSingleSiteRows(heldRows, site);
+    const siteClosed = filterSingleSiteRows(closedRows, site);
+    const pdfFilename = `Site_Issue_Sheet_${siteSlug(site)}_Review_${asOn}.pdf`;
+    const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: `${site} — 09:30 AM Review`, asOn, rows: siteReady, closedRows: siteClosed, showCeoCol: true, attachmentUrls: signedUrls });
+    const r2Key = await storeSitePdfArchive(env, `briefs/${asOn}/review_${siteSlugLower(site)}.pdf`, pdfBytes, `${site} Review`, asOn);
+    if (firstR2Key === "" && r2Key !== "") firstR2Key = r2Key;
+    emailPdfs.push({ filename: pdfFilename, bytes: pdfBytes, contentType: "application/pdf" });
+    const fmt = formatSiteLeadershipReviewBrief(site, asOn, siteReady.length, siteHeld.length, portalUrl);
+    const highCount = siteReady.filter((r) => r.criticality === "High").length;
+    for (const leader of waTargets) {
+      const waId = newAutoId("BD", now);
+      const waRes = await deliverWhatsappDirect(
+        env,
+        { refId: waId, siteName: site, channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] },
+        fetcher,
+        now,
+      );
+      records.push(buildDispatchRecord(waId, { scopeKey: `review_${siteSlugLower(site)}`, scopeLabel: `09:30 AM Review - ${site}`, recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key, issueCount: siteReady.length, highCount }, waRes));
+    }
+  }
+  return { records, emailPdfs, firstR2Key };
+}

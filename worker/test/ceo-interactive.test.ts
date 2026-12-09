@@ -181,8 +181,10 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
     expect(menuMsg?.listRows).toEqual(["site:SLB"]);
     expect(menuMsg?.listRows).not.toContain("site:DBK");
 
-    // 2) CEO selects SLB from list_reply -> receives live breakdown right inside WhatsApp
+    // 2) CEO selects SLB from list_reply -> receives single-site SLB PDF + live breakdown right inside WhatsApp
     expect((await postHook("919822200021", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: "site:SLB", title: "SLB" } } })).status).toBe(200);
+    const slbPdf = waSent.find((m) => m.to === "919822200021" && m.type === "document");
+    expect(slbPdf?.docName).toBe("Site_Issue_Sheet_SLB_2026-12-08.pdf");
     const slbReply = waSent.find((m) => m.to === "919822200021" && m.type === "text" && m.textBody.includes("SLB"));
     expect(slbReply?.textBody).toContain("Visible Pawan SLB issue");
     expect(slbReply?.textBody).not.toContain("DBK");
@@ -205,21 +207,24 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
     const afterDbkMsgs = waSent.filter((m) => m.to === "919822200021").slice(beforeDbkCount);
     expect(afterDbkMsgs.every((m) => !m.textBody.includes("Isolated DBK Secret Issue"))).toBe(true);
 
-    // 5) Admin texts "preview" -> receives zero-URL Visual PNG Card on WhatsApp
+    // 5) Admin texts "preview" -> receives site-wise PDFs (ZERO PNG images)
+    const beforeAdminPrev = waSent.length;
     expect((await postHook("917903377519", { type: "text", text: { body: "preview" } })).status).toBe(200);
-    const adminCard = waSent.find((m) => m.to === "917903377519" && m.type === "image");
-    expect(adminCard).toBeDefined();
-    expect(adminCard?.imgCaption).not.toMatch(/https?:\/\//i);
+    const adminDocs = waSent.slice(beforeAdminPrev).filter((m) => m.to === "917903377519" && m.type === "document");
+    expect(adminDocs.length).toBeGreaterThanOrEqual(2);
+    expect(adminDocs.some((d) => d.docName.includes("SLB"))).toBe(true);
+    expect(adminDocs.some((d) => d.docName.includes("DBK"))).toBe(true);
+    expect(waSent.slice(beforeAdminPrev).some((m) => m.type === "image")).toBe(false);
   });
 
-  it("enforces Smart Changes-Only cron rule on Tuesday vs Monday Weekly Roll-Up + Image Card template", async () => {
+  it("enforces Smart Changes-Only cron rule on Tuesday vs Monday Weekly Roll-Up with PDF documents only", async () => {
     const cardEnv: WorkerEnv = {
       ...TEST_ENV,
       WHATSAPP_TRANSPORT: "meta",
       EMAIL_TRANSPORT: "queue",
       META_WHATSAPP_ACCESS_TOKEN: "meta_tok",
       META_WHATSAPP_PHONE_NUMBER_ID: "1480332428497806",
-      META_WHATSAPP_BRIEF_TEMPLATE_NAME: "variqo_ceo_card_v4",
+      META_WHATSAPP_BRIEF_TEMPLATE_NAME: "variqo_daily_brief_pdf_v1",
     };
 
     const tueWa: string[] = [];
@@ -232,7 +237,7 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
 
     const monBodies: string[] = [];
     const monFetcher = async (url: string, init?: RequestInit): Promise<Response> => {
-      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "img_media_1" }), { status: 200 });
+      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "pdf_media_1" }), { status: 200 });
       if (url.endsWith("/messages")) {
         monBodies.push(String(init?.body ?? ""));
         return new Response(JSON.stringify({ messages: [{ id: "wamid_mon_1" }] }), { status: 200 });
@@ -241,8 +246,9 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
     };
     await handleScheduledCron("30 4 * * *", cardEnv, MON_NOW, monFetcher);
     expect(monBodies.length).toBeGreaterThanOrEqual(1);
-    expect(monBodies[0]).toContain('"type":"image"');
-    expect(monBodies[0]).toContain("variqo_ceo_card_v4");
+    expect(monBodies[0]).toContain('"type":"document"');
+    expect(monBodies.every((b) => !b.includes('"type":"image"'))).toBe(true);
+    expect(monBodies[0]).toContain("variqo_daily_brief_pdf_v1");
     expect(monBodies[0]).not.toMatch(/https?:\/\//i);
   });
 });

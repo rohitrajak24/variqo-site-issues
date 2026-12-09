@@ -19,7 +19,7 @@ import { notifyPartnerEdOfProgressResubmission } from "./progress-workflow-dispa
 import { deleteSiteIssue } from "./site-issues-delete";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
 import { deleteSiteProgress } from "./site-progress-delete";
-import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressCardPng, serveProgressPdf } from "./site-progress";
+import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressPdf } from "./site-progress";
 import { ackOutboxDelivery, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels, listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
 import { handleIncomingMetaWebhook, listClientMessages, verifyMetaWebhook } from "./whatsapp-webhook";
@@ -232,11 +232,8 @@ async function routeProgressEndpoints(
     if (request.method === "POST") return jsonResponse(200, await reviewSiteProgress(env, member, await request.text(), now, fetcher), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
-  if (url.pathname === "/api/v2/progress/card" && request.method === "GET") {
-    return serveProgressCardPng(url.searchParams.get("id") ?? "", env, member);
-  }
   if (url.pathname === "/api/v2/progress/pdf" && request.method === "GET") {
-    return serveProgressPdf(url.searchParams.get("id") ?? "", env, member, now);
+    return serveProgressPdf(url.searchParams.get("id") ?? "", env, member);
   }
   if (url.pathname === "/api/v2/progress/send") {
     if (request.method === "POST") return jsonResponse(200, await sendSiteProgressWhatsapp(env, member, await request.text(), now, fetcher), requestId);

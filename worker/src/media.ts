@@ -8,7 +8,7 @@ import photoInsertSql from "./sql/photo_insert.sql";
 
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const PHOTO_KEY_RE = /^[A-Za-z0-9_-]{4,64}$/;
-const BRIEF_KEY_RE = /^briefs\/\d{4}-\d{2}-\d{2}\/[a-z0-9_-]{2,48}\.pdf$/;
+const BRIEF_KEY_RE = /^briefs\/\d{4}-\d{2}-\d{2}\/[a-z0-9_-]{2,80}\.pdf$/;
 const HMAC_ALG = { name: "HMAC", hash: "SHA-256" } as const;
 
 const MIME_TO_EXT: Readonly<Record<string, string>> = {

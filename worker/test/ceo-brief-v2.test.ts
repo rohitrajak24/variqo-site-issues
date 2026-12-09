@@ -146,10 +146,10 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     expect(summary.closed_48h).toBeGreaterThanOrEqual(1);
     const pawanMsg = sentTexts.find((m) => m.to === "919822200011");
     expect(pawanMsg?.summary).toContain("Closed (48h): 1");
-    expect(pawanMsg?.summary).toContain("Weekly Site Update");
+    expect(pawanMsg?.summary).toContain("SLB — Weekly Site Issues");
     expect(pawanMsg?.summary).not.toContain("Mr. Pawan Saluja");
 
-    const r2Pdf = await env.MEDIA_BUCKET.get(`briefs/2026-12-07/ceo_pawan_c.pdf`);
+    const r2Pdf = await env.MEDIA_BUCKET.get(`briefs/2026-12-07/ceo_pawan_c_slb.pdf`);
     expect(r2Pdf).not.toBeNull();
     const pdfStr = new TextDecoder("latin1").decode(await (r2Pdf as R2ObjectBody).arrayBuffer());
     expect(pdfStr).toContain("Recent green closed issue");

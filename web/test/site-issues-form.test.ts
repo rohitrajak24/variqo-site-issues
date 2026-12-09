@@ -179,10 +179,10 @@ describe("standalone mobile daily site escalation issues UI", () => {
     const sheet = buildSiteIssuesExportSheet(LIST);
     expect(sheet.styledRows?.[3]).toContainEqual({ v: "CEOs", s: "vHdr" });
 
-    // Download Variqo-format Executive PDF button + CEO-scoped PDF generation
+    // Download site-wise Executive PDF button
     (root.querySelector('button[data-action="export-pdf"]') as HTMLButtonElement).click();
     expect(pdfExports.length).toBe(1);
-    expect(pdfExports[0]?.filename).toBe("Site_Issue_Sheet_2026-12-04.pdf");
+    expect(pdfExports[0]?.filename).toBe("Site_Issue_Sheet_Jaipur_Corridor_2026-12-04.pdf");
     const pdfText = new TextDecoder("latin1").decode(pdfExports[0]?.bytes);
     expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);

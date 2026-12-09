@@ -274,50 +274,38 @@ function buildCritFilterGroup(onSelect: (crit: string) => void): { readonly node
 
 function resolvePdfExport(
   list: SiteIssueList,
-  scope: string,
-  visibleRows: readonly SiteIssueRow[],
+  selectedSite: string,
+  sites: readonly string[],
   siteFilterValue: string,
+  showCeoCol: boolean,
 ): { readonly filename: string; readonly bytes: Uint8Array } {
-  const ceoScope = CEO_PDF_SCOPES[scope];
-  if (ceoScope !== undefined) {
-    const siteSet = new Set(ceoScope.sites.map((s) => s.toLowerCase()));
-    const scopedRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1 && siteSet.has(r.site_name.trim().toLowerCase()));
-    return {
-      filename: `Site_Issue_Sheet_${list.as_on}.pdf`,
-      bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - SITE ISSUE SHEET", scopeLabel: ceoScope.sites.join(", "), asOn: list.as_on, rows: scopedRows, showCeoCol: false }),
-    };
-  }
-  const isAllGm = scope === "gm_all";
-  const rows = isAllGm ? list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1) : visibleRows;
-  const scopeLabel = isAllGm ? "All Sites" : siteFilterValue || "All Sites";
+  const targetSite = (selectedSite || siteFilterValue || sites[0] || list.rows[0]?.site_name || "Site").trim();
+  const siteLower = targetSite.toLowerCase();
+  const scopedRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1 && r.site_name.trim().toLowerCase() === siteLower);
+  const slug = targetSite.replaceAll(/[^A-Za-z0-9_-]+/g, "_") || "Site";
   return {
-    filename: `Site_Issue_Sheet_${list.as_on}.pdf`,
-    bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - SITE ISSUE SHEET", scopeLabel, asOn: list.as_on, rows, showCeoCol: true }),
+    filename: `Site_Issue_Sheet_${slug}_${list.as_on}.pdf`,
+    bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - SITE ISSUE SHEET", scopeLabel: targetSite, asOn: list.as_on, rows: scopedRows, showCeoCol }),
   };
 }
 
 function buildExportControls(
   list: SiteIssueList,
   allowedSites: readonly string[] | null,
+  sites: readonly string[],
   actions: SiteIssuesActions,
-  getVisible: () => readonly SiteIssueRow[],
   getSiteFilter: () => string,
 ): HTMLElement[] {
   const exporterXlsx = actions.exportXlsx ?? exportWorkbookXlsx;
   const exporterPdf = actions.exportPdf ?? downloadVariqoIssuesPdf;
+  const pdfSites = sites.length > 0 ? sites : [...new Set(list.rows.map((r) => r.site_name))];
   const scopeSel =
-    allowedSites === null
-      ? sel({ name: "pdf_scope", "aria-label": "PDF for" }, [
-          ["filtered", "What's on screen"],
-          ["gm_all", "All sites (GM Planning)"],
-          ["ceo_pawan_saluja", "Mr. Pawan Saluja's sites"],
-          ["ceo_veerendra_singh", "Mr. Veerendra Singh's sites"],
-          ["ceo_a_saravanan", "Mr. A. Saravanan's sites"],
-        ])
+    pdfSites.length > 1
+      ? sel({ name: "pdf_scope", "aria-label": "Site PDF" }, pdfSites.map((s) => [s, s] as const))
       : null;
 
-  const pdfBtn = btn("btn btn-pdf", ["Download PDF"], () => {
-    const payload = resolvePdfExport(list, scopeSel?.value ?? "filtered", getVisible(), getSiteFilter());
+  const pdfBtn = btn("btn btn-pdf", ["Download Site PDF"], () => {
+    const payload = resolvePdfExport(list, scopeSel?.value ?? "", pdfSites, getSiteFilter(), allowedSites === null);
     exporterPdf(payload.filename, payload.bytes);
   }, { "data-action": "export-pdf" });
   const excelBtn = btn("btn", ["Download Excel"], () => {
@@ -536,7 +524,7 @@ export function siteIssuesCard(
 
   filterSelect.addEventListener("change", redraw);
   searchInput.addEventListener("input", redraw);
-  const exportControls = buildExportControls(list, allowedSites, actions, () => currentVisible, () => filterSelect.value);
+  const exportControls = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
   const onNewIssue = editor !== null ? (): void => editor.startNew(filterSelect.value) : null;
   const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: f.critGroup.node, countPill, exportControls, onNewIssue });
   redraw();

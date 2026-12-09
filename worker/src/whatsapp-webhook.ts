@@ -7,6 +7,7 @@ import {
   sendScopedPdfOnWhatsapp,
   sendScopedSiteDetailText,
   sendScopedSiteListMenu,
+  sendSingleSiteIssuePdf,
   type WhatsappScopeTarget,
 } from "./ceo-whatsapp-interactive";
 import { dispatchEmailMessage, type EmailAttachment } from "./email-dispatch";
@@ -407,25 +408,29 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
   if (admin === undefined) return false;
   const txt = m.messageText.trim();
   const scope: WhatsappScopeTarget = { scopeKey: "admin_preview", role: "admin", recipientName: admin.name, allowedSites: null };
+  const allSites = collectAllKnownSites(ctx.channels, ctx.members);
   if (/^(view full pdf|pdf|full pdf)$/i.test(txt) || m.buttonId === "adm:full_pdf") {
     await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
     return true;
   }
   if (/^(sites|select site)$/i.test(txt) || m.buttonId === "adm:sites_menu") {
-    const allSites = collectAllKnownSites(ctx.channels, ctx.members);
     await sendScopedSiteListMenu(ctx.env, scope, allSites, m.senderPhone, ctx.now, ctx.fetcher);
     return true;
   }
-  if (/^(preview|brief|status)$/i.test(txt) || m.buttonId === "adm:live_preview") {
+  if (/^(preview|brief|status)$/i.test(txt)) {
     await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
     return true;
   }
+  const pickedSite = allSites.find((s) => s.trim().toLowerCase() === txt.toLowerCase());
+  if (pickedSite !== undefined) {
+    await sendSingleSiteIssuePdf(ctx.env, scope, pickedSite, m.senderPhone, ctx.now, ctx.fetcher);
+    return true;
+  }
   await sendInteractiveButtons(ctx.env, ctx.fetcher, m.senderPhone, {
-    body: `Hi ${firstName(admin.name)} sir, what would you like to check?`,
+    body: `Hi ${firstName(admin.name)} sir, pick a site PDF or get all site-wise PDFs:`,
     buttons: [
-      { id: "adm:live_preview", title: "Live Preview" },
-      { id: "adm:full_pdf", title: "Full PDF" },
-      { id: "adm:sites_menu", title: "Check a Site" },
+      { id: "adm:sites_menu", title: "Pick a Site PDF" },
+      { id: "adm:full_pdf", title: "All Site PDFs" },
     ],
   });
   return true;
