@@ -225,8 +225,9 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
       if (url.endsWith("/media")) return new Response(JSON.stringify({ id: "m_batch_1" }), { status: 200, headers: { "content-type": "application/json" } });
       if (url.endsWith("/messages")) {
         const rawBody = String(init?.body ?? "{}");
-        const b = JSON.parse(rawBody) as { to: string; type: string; template?: { name: string }; text?: { body: string } };
-        sentPayloads.push({ to: b.to, type: b.type, rawBody, ...(b.template?.name === undefined ? {} : { template: b.template.name }), ...(b.text?.body === undefined ? {} : { textBody: b.text.body }) });
+        const b = JSON.parse(rawBody) as { to: string; type: string; template?: { name: string }; text?: { body: string }; interactive?: { body?: { text?: string } } };
+        const txt = b.text?.body ?? b.interactive?.body?.text;
+        sentPayloads.push({ to: b.to, type: b.type, rawBody, ...(b.template?.name === undefined ? {} : { template: b.template.name }), ...(txt === undefined ? {} : { textBody: txt }) });
         return new Response(JSON.stringify({ messages: [{ id: `wamid.${sentPayloads.length}` }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
       return new Response("{}", { status: 200 });
@@ -267,7 +268,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const beforeApprove = sentPayloads.length;
     await postWh("919800008801", "Approve SAB");
     const approveMsgs = sentPayloads.slice(beforeApprove);
-    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Approved by Partner"))).toBe(true);
+    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Done sir — SAB approved"))).toBe(true);
     expect(approveMsgs.some((m) => m.to === "919800008802")).toBe(true);
     expect(approveMsgs.some((m) => m.to === "919800009901")).toBe(false);
 
@@ -277,7 +278,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const beforeFb = sentPayloads.length;
     await postWh("919800008802", "Re-check WMM qty with plant log", new Date(NOW.getTime() + 5000));
     const fbMsgs = sentPayloads.slice(beforeFb);
-    expect(fbMsgs.some((m) => m.to === "919800008804" && m.type === "text" && m.textBody?.includes("Re-check WMM qty with plant log"))).toBe(true);
+    expect(fbMsgs.some((m) => m.to === "919800008804" && m.type === "interactive" && m.textBody?.includes("Re-check WMM qty with plant log"))).toBe(true);
 
     // 6. SLB engineer resubmits -> resets to pending & notifies Partner (FREE 24h window) & ED
     const beforeResubmit = sentPayloads.length;
@@ -293,7 +294,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(resubRes.status).toBe(200);
     const slbAfter = (await (await handleRequest(new Request("http://localhost/api/v2/progress"), localEnv("slb.eng@variqo.in"), { now: () => NOW })).json()) as { rows: Array<{ report_id: string; approval_status: string }> };
     expect(slbAfter.rows.find((r) => r.report_id !== slbRep.report_id)?.approval_status).toBe("pending");
-    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "text" && m.textBody?.includes("Progress Updated — SLB"))).toBe(true);
+    expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "interactive" && m.textBody?.includes("updated today's progress sheet"))).toBe(true);
 
     // 7. POST /api/v2/progress/review (403 for editor, 200 for admin)
     const forbidRev = await handleRequest(

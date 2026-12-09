@@ -16,6 +16,17 @@ function shortActor(email: string | undefined): string {
   return at > 0 ? email.slice(0, at) : email;
 }
 
+function shortIstTime(iso: string | undefined): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(dt);
+  } catch {
+    return "";
+  }
+}
+
 /** True when an open issue was saved (updated, confirmed or created) on the list's as-on day in IST. */
 export function isCheckedToday(row: SiteIssueRow, asOn: string): boolean {
   return row.resolved === 0 && istDayOf(row.entered_utc) === asOn;
@@ -30,6 +41,7 @@ export interface CardOpts {
   readonly onNoChange: (row: SiteIssueRow) => void;
   readonly onResolve: (row: SiteIssueRow) => void;
   readonly onToggleHold: (row: SiteIssueRow) => void;
+  readonly onDelete?: (row: SiteIssueRow) => void;
 }
 
 function attachmentHref(photoKey: string): string {
@@ -63,7 +75,8 @@ function cardFacts(row: SiteIssueRow, opts: CardOpts): HTMLElement {
   if (opts.isAdmin) {
     facts.push(["CEO", row.ceo_name || "-"], ["GM", row.gm_planning || "-"]);
   }
-  facts.push(["Last saved by", shortActor(row.entered_by)]);
+  const when = shortIstTime(row.entered_utc);
+  facts.push(["Last saved by", when ? `${shortActor(row.entered_by)} · ${when}` : shortActor(row.entered_by)]);
   return el(
     "dl",
     { class: "issue-facts" },
@@ -88,6 +101,9 @@ function cardActions(row: SiteIssueRow, opts: CardOpts): HTMLElement {
         }),
       );
     }
+  }
+  if (opts.onDelete !== undefined) {
+    kids.push(btn("btn btn-danger-soft", ["Delete"], () => opts.onDelete!(row), { "data-action": "delete-issue" }));
   }
   return el("div", { class: "issue-actions" }, kids);
 }

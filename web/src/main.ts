@@ -262,6 +262,7 @@ async function renderProgressNodes(
     reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
     ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
     ...(api.reviewProgress === undefined ? {} : { reviewProgress: api.reviewProgress }),
+    ...(api.deleteProgress === undefined ? {} : { deleteProgress: api.deleteProgress }),
     ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
     ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
   });
@@ -404,6 +405,7 @@ function buildIssuesCardFor(
     includeResolved: state.includeResolved,
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
     ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
+    ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
     ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
     ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
     ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),

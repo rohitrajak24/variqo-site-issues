@@ -5,6 +5,7 @@ SELECT cur.entry_id AS entry_id, cur.issue_key AS issue_key, cur.site_name AS si
        cur.ceo_name AS ceo_name, cur.gm_planning AS gm_planning, cur.resolved AS resolved,
        cur.photo_key AS photo_key, cur.client_hold AS client_hold,
        cur.attachment_name AS attachment_name, cur.attachment_mime AS attachment_mime,
+       cur.deleted AS deleted,
        rep.entry_id AS replaced_by
 FROM site_issue_updates AS cur
 LEFT JOIN site_issue_updates AS rep ON rep.supersedes = cur.entry_id

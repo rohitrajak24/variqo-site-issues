@@ -226,4 +226,52 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(reviewedCalls).toEqual([{ id: "PR_YEST_REJ", decision: "approved", fb: "" }]);
   });
+
+  it("shows Delete on progress cards for admins anytime and blocks editors after CEO dispatch", async () => {
+    const deleted: string[] = [];
+    const dispatched = {
+      report_id: "PR_SENT",
+      site_name: "SAB",
+      report_date: "2026-12-07",
+      greeting: "",
+      plan_month_cr: 30,
+      plan_till_date_cr: 10,
+      achieved_till_date_cr: 8,
+      achieved_day_cr: 0.5,
+      activities: [{ name: "EW", unit: "Cum Lacs", plan_ftm: 5, ach_ftm: 2, ach_day: 0.2 }],
+      remarks: "",
+      financial_pct: 27,
+      whatsapp_text: "",
+      card_url: "",
+      entered_by: "sab.eng@variqo.in",
+      entered_utc: "2026-12-08T04:00:00Z",
+      approval_status: "approved" as const,
+      dispatched_to_ceo_at: "2026-12-08T04:30:00Z",
+    };
+    const draft = { ...dispatched, report_id: "PR_DRAFT", dispatched_to_ceo_at: "", approval_status: "pending" as const };
+
+    const editorSec = dailyProgressSection({ as_on: "2026-12-08", rows: [dispatched, draft] }, true, false, ["SAB"], {
+      save: async (input) => ({ ...draft, ...input }),
+      deleteProgress: async (id) => {
+        deleted.push(id);
+        return { status: "deleted", report_id: id };
+      },
+      reload: () => {},
+    });
+    root.replaceChildren(editorSec);
+    expect(root.querySelector('[data-progress-card="PR_SENT"] button[data-action="delete-progress"]')).toBeNull();
+    const draftDel = root.querySelector('[data-progress-card="PR_DRAFT"] button[data-action="delete-progress"]') as HTMLButtonElement;
+    expect(draftDel).not.toBeNull();
+    expect(root.textContent).toContain("Last saved by sab.eng");
+
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      draftDel.click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.confirm = prevConfirm;
+    }
+    expect(deleted).toEqual(["PR_DRAFT"]);
+  });
 });

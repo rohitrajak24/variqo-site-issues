@@ -1,8 +1,9 @@
-// Pure executive WhatsApp & Email message formatters for 09:00 AM, 09:30 AM, and 10:00 AM IST briefs.
+// Pure human-sounding 1-sentence WhatsApp & Email message formatters for 09:00, 09:30, and 10:00 AM IST briefs.
 import type { SiteComplianceItem, SiteComplianceSummary } from "./compliance";
 import { formatShortDate } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
 import { sanitizeParam } from "./whatsapp-dispatch";
+import { firstName } from "./whatsapp-interactive-ui";
 
 export interface BriefAttachmentRef {
   readonly photoKey: string;
@@ -24,19 +25,18 @@ export function formatExecutiveClientBrief(opts: {
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const closed = opts.closedRows ?? [];
   const highCount = opts.rows.filter((r) => r.criticality === "High").length;
-  const headingTag = opts.isWeeklySummary ? "Weekly Site Issue Sheet" : "Site Issue Sheet";
+  const headingTag = opts.isWeeklySummary ? "Weekly Site Update" : "Daily Site Update";
   const dateLbl = formatShortDate(opts.asOn);
+  const name = firstName(opts.recipientName);
+  const periodWord = opts.isWeeklySummary ? "this week's" : "today's";
 
-  const messageText = [
-    `*${headingTag} — ${opts.scopeTitle} (${dateLbl})*`,
-    "Attached is today's site issues update. Reply here if you have any query.",
-  ].join("\n");
+  const messageText = `Good morning ${name} sir, attached is ${periodWord} ${opts.scopeTitle} update (${dateLbl}).`;
 
   const templateParams = [
-    sanitizeParam(`${headingTag} (${opts.scopeTitle} · ${dateLbl})`, 140),
+    sanitizeParam(`${headingTag} — ${opts.scopeTitle} (${dateLbl})`, 140),
     sanitizeParam(`Open: ${opts.rows.length} | High: ${highCount} | Closed (48h): ${closed.length}`, 220),
-    sanitizeParam("Attached is today's site issues update.", 220),
-    sanitizeParam("Reply here if you have any query.", 220),
+    sanitizeParam(`Good morning ${name} sir, attached is ${periodWord} ${opts.scopeTitle} update.`, 220),
+    sanitizeParam("Tap a button below or reply directly if you have any question.", 220),
   ];
   return { messageText, templateParams };
 }
@@ -55,15 +55,12 @@ export function formatSiteNudgeText(
   const reason = reasons.join("; ") || "Update required";
   const dateLbl = formatShortDate(asOn);
 
-  const messageText = [
-    `*Update Pending — ${site.site_name} (${dateLbl})*`,
-    `Please submit site issues & daily progress before 09:30 AM: ${portalUrl}/`,
-  ].join("\n");
+  const messageText = `Good morning, please share today's ${site.site_name} update before 9:30 AM.`;
 
   const templateParams = [
-    sanitizeParam(`Update Pending — ${site.site_name} (${dateLbl})`, 100),
+    sanitizeParam(`${site.site_name} update due (${dateLbl})`, 100),
     sanitizeParam(reason, 200),
-    sanitizeParam(`Submit before 09:30 AM: ${portalUrl}/`, 200),
+    sanitizeParam(portalUrl, 200),
   ];
   return { messageText, templateParams, reason };
 }
@@ -75,14 +72,11 @@ export function formatLeadershipNudgeText(
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(asOn);
   const siteCsv = flagged.map((f) => f.site.site_name).join(", ");
-  const messageText = [
-    `*Pending Site Updates (${dateLbl})*`,
-    `Not updated yet: ${siteCsv}. Portal: ${portalUrl}/`,
-  ].join("\n");
+  const messageText = `Good morning sir, ${siteCsv} haven't shared today's update yet.`;
   const templateParams = [
-    sanitizeParam(`Pending Site Updates (${dateLbl})`, 100),
-    sanitizeParam(`Not updated yet: ${siteCsv}`, 200),
-    sanitizeParam(`Portal: ${portalUrl}/`, 200),
+    sanitizeParam(`Sites pending update (${dateLbl})`, 100),
+    sanitizeParam(siteCsv, 200),
+    sanitizeParam(portalUrl, 200),
   ];
   return { messageText, templateParams };
 }
@@ -97,15 +91,12 @@ export function formatLeadershipPreviewText(opts: {
   readonly portalUrl: string;
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(opts.asOn);
-  const messageText = [
-    `*Review Needed — Site Issue Sheet (${dateLbl})*`,
-    `${opts.readyRows.length} ready for 10:00 AM (${opts.heldRows.length} held). Review attached PDF: ${opts.portalUrl}/`,
-  ].join("\n");
+  const messageText = `Good morning sir, today's issue sheet is ready (${opts.readyRows.length} open, ${opts.heldRows.length} held) before the 10:00 AM send.`;
   const templateParams = [
-    sanitizeParam(`Review Needed — Site Issue Sheet (${dateLbl})`, 140),
+    sanitizeParam(`Pre-send review (${dateLbl})`, 140),
     sanitizeParam(`Ready for 10:00 AM: ${opts.readyRows.length} | Held: ${opts.heldRows.length}`, 220),
     sanitizeParam(`Updated today: ${opts.compliance.updated_today_count}/${opts.compliance.total_sites} sites`, 220),
-    sanitizeParam(`Review PDF or hold before 10:00 AM: ${opts.portalUrl}/`, 220),
+    sanitizeParam(opts.portalUrl, 220),
   ];
   return { messageText, templateParams };
 }

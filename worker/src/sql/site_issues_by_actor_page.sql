@@ -3,6 +3,7 @@ SELECT entry_id, issue_key, site_name, issue, timeline, responsibility, opened_o
 FROM site_issue_updates
 WHERE entered_by = ?1
   AND resolved = ?2
+  AND deleted = 0
   AND entry_id > ?3
   AND NOT EXISTS (SELECT 1 FROM site_issue_updates AS newer WHERE newer.supersedes = site_issue_updates.entry_id)
 ORDER BY entry_id ASC

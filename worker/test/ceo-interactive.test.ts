@@ -189,11 +189,15 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
 
     // 3) CEO taps "Call Partner / ED" -> urgently alerts Partner & ED + replies with Partner & ED call numbers
     expect((await postHook("919822200021", { type: "button", button: { text: "Call Partner / ED" } })).status).toBe(200);
-    expect(waSent.some((m) => m.to === "919811100101" && m.tplParams.includes("[URGENT CALL REQUEST"))).toBe(true);
-    expect(waSent.some((m) => m.to === "919811100102" && m.tplParams.includes("[URGENT CALL REQUEST"))).toBe(true);
+    expect(waSent.some((m) => m.to === "919811100101" && m.tplParams.includes("Call request from Pawan sir"))).toBe(true);
+    expect(waSent.some((m) => m.to === "919811100102" && m.tplParams.includes("Call request from Pawan sir"))).toBe(true);
     const callReply = waSent.find((m) => m.to === "919822200021" && m.type === "text" && m.textBody.includes("Partner & ED"));
     expect(callReply?.textBody).toContain("+919811100101");
     expect(callReply?.textBody).toContain("+919811100102");
+
+    // Self-service menu taps ("Select Site", "SLB") must NOT bloat client_whatsapp_messages
+    const savedClientMsgs = await env.DB_ISSUES.prepare("SELECT message_text FROM client_whatsapp_messages").all<{ message_text: string }>();
+    expect(savedClientMsgs.results.every((r) => !/^(Select Site|SLB)$/i.test(r.message_text))).toBe(true);
 
     // 4) CEO texting another CEO's site "DBK" NEVER receives DBK details back
     const beforeDbkCount = waSent.filter((m) => m.to === "919822200021").length;

@@ -96,6 +96,8 @@ function buildProgressCardActions(
     readonly onSendWa?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
     readonly onReview?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
     readonly onReviewed?: (msg: string) => void;
+    readonly onDelete?: (reportId: string) => Promise<unknown>;
+    readonly onDeleted?: (msg: string) => void;
     readonly onToast: (msg: string) => void;
   },
 ): HTMLElement[] {
@@ -135,6 +137,20 @@ function buildProgressCardActions(
     );
   }
   if (opts.isAdmin) appendAdminProgressActions(actions, row, statusEl, opts);
+  if (opts.onDelete !== undefined && (opts.isAdmin || (opts.canEnter && !row.dispatched_to_ceo_at))) {
+    const delBtn = btn("btn btn-danger-soft", ["Delete"], () => {
+      const ok = typeof window !== "undefined" && typeof window.confirm === "function"
+        ? window.confirm(`Delete ${row.site_name} (${row.report_date}) progress sheet?`)
+        : true;
+      if (!ok) return;
+      delBtn.disabled = true;
+      void opts.onDelete!(row.report_id).then(
+        () => opts.onDeleted?.(`Deleted ${row.site_name} (${row.report_date}) progress sheet`),
+        (err: unknown) => { delBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+      );
+    }, { "data-action": "delete-progress" });
+    actions.push(delBtn);
+  }
   return actions;
 }
 
@@ -148,6 +164,8 @@ function renderProgressCardTile(
     readonly onSendWa?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
     readonly onReview?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
     readonly onReviewed?: (msg: string) => void;
+    readonly onDelete?: (reportId: string) => Promise<unknown>;
+    readonly onDeleted?: (msg: string) => void;
     readonly onToast: (msg: string) => void;
   },
 ): HTMLElement {
@@ -194,6 +212,7 @@ function renderProgressCardTile(
       el("div", { class: "prog-hero-sub" }, [el("span", {}, [`Plan Till Date: ₹${fmtCompact(row.plan_till_date_cr)} Cr`]), el("span", {}, [`On ${shortDay(row.report_date, opts.asOn)}: +₹${fmtCompact(row.achieved_day_cr)} Cr`])]),
     ]),
     el("div", { class: "prog-acts-summary-grid" }, actNodes),
+    el("p", { class: "muted", "data-progress-actor": "true" }, [`Last saved by ${row.entered_by.split("@")[0] || row.entered_by}`]),
     statusEl,
     el("div", { class: "prog-card-actions" }, buildProgressCardActions(row, statusEl, opts)),
   );
@@ -217,6 +236,7 @@ export function dailyProgressSection(
     readonly reload: (notice?: string) => void;
     readonly sendWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
     readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
+    readonly deleteProgress?: (reportId: string) => Promise<unknown>;
     readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
     readonly defaultGm?: string;
   },
@@ -248,6 +268,7 @@ export function dailyProgressSection(
           ...(actions.sendWhatsapp === undefined ? {} : { onSendWa: actions.sendWhatsapp }),
           ...(actions.reviewProgress === undefined ? {} : { onReview: actions.reviewProgress }),
           onReviewed: (msg) => actions.reload(msg),
+          ...(actions.deleteProgress === undefined ? {} : { onDelete: actions.deleteProgress, onDeleted: (msg) => actions.reload(msg) }),
           onToast: showToast,
         }),
       ),

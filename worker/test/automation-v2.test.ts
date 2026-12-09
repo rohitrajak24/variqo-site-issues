@@ -301,7 +301,7 @@ describe("v2 10:00 AM automation, holdbacks, universal files & urgent CEO replie
     expect(metaMsgs.some((m) => m.to === "919811100002" && m.template === "variqo_client_reply_urgent_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919811100003" && m.template === "variqo_client_reply_urgent_v1")).toBe(true);
     expect(metaMsgs.some((m) => m.to === "919811100004" && m.template === "variqo_client_reply_urgent_v1")).toBe(false);
-    const firstReplyEmail = resendEmails.find((e) => e.subject.includes("[URGENT CLIENT MESSAGE] Mr. Pawan Saluja"));
+    const firstReplyEmail = resendEmails.find((e) => e.subject.includes("Reply from Mr. Pawan Saluja"));
     expect(firstReplyEmail?.highPriority).toBe(true);
     expect(firstReplyEmail?.attachmentCount).toBe(1);
     expect(firstReplyEmail?.to).toEqual(expect.arrayContaining(["partner@variqo.in", "site.slb@variqo.in", "site.lbg@variqo.in"]));

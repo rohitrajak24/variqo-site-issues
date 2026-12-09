@@ -231,6 +231,7 @@ export interface SiteIssuesApi {
   readonly logout: () => Promise<void>;
   readonly list: (site?: string, includeResolved?: boolean) => Promise<SiteIssueList>;
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
+  readonly deleteIssue?: (entryId: string) => Promise<{ readonly status: string; readonly entry_id: string }>;
   readonly uploadPhoto?: (file: File, siteName: string) => Promise<PhotoUploadResult>;
   readonly toggleIssueHold?: (entryId: string, clientHold: 0 | 1) => Promise<SiteIssueRow>;
   readonly listClientMessages?: () => Promise<readonly ClientWhatsappMessage[]>;
@@ -244,6 +245,7 @@ export interface SiteIssuesApi {
   readonly runAutomationJob?: (job: AutomationJobType) => Promise<{ readonly run: AutomationRunRow }>;
   readonly listProgress?: () => Promise<ProgressList>;
   readonly saveProgress?: (input: ProgressReportInput) => Promise<ProgressReportRow>;
+  readonly deleteProgress?: (reportId: string) => Promise<{ readonly status: string; readonly report_id: string }>;
   readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback?: string) => Promise<ProgressReportRow>;
   readonly sendProgressWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
 }
@@ -578,6 +580,11 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       return callApi(fetcher, `/forms/site_issues${suffix}`, "GET", parseSiteIssueList);
     },
     save: (entry: SiteIssueInput) => callApi(fetcher, "/forms/site_issues", "POST", parseSiteIssueSaved, entry),
+    deleteIssue: (entryId: string) =>
+      callApi(fetcher, "/forms/site_issues/delete", "POST", (b) => {
+        const obj = record(b, "del_issue");
+        return { status: text(obj, "status", "del_issue"), entry_id: text(obj, "entry_id", "del_issue") };
+      }, { entry_id: entryId }),
     uploadPhoto: async (file: File, siteName: string) => {
       const qs = siteName.trim() !== "" ? `?site=${encodeURIComponent(siteName.trim())}` : "";
       const res = await fetcher(`${resolveApiBase()}/attachments${qs}`, {
@@ -611,6 +618,11 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       callApi(fetcher, "/admin/automation/run", "POST", (body) => ({ run: parseAutomationRun(record(body, "auto_run_wrap")["run"]) }), { job }),
     listProgress: () => callApi(fetcher, "/progress", "GET", parseProgressList),
     saveProgress: (input: ProgressReportInput) => callApi(fetcher, "/progress", "POST", parseProgressSaved, input),
+    deleteProgress: (reportId: string) =>
+      callApi(fetcher, "/progress/delete", "POST", (b) => {
+        const obj = record(b, "del_prog");
+        return { status: text(obj, "status", "del_prog"), report_id: text(obj, "report_id", "del_prog") };
+      }, { report_id: reportId }),
     reviewProgress: (reportId: string, decision: "approved" | "held" | "rejected", feedback = "") =>
       callApi(fetcher, "/progress/review", "POST", parseProgressReviewed, { report_id: reportId, decision, feedback }),
     sendProgressWhatsapp: (reportId: string, audience: ProgressAudience) =>

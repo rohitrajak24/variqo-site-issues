@@ -86,3 +86,52 @@
    powershell -NoProfile -ExecutionPolicy Bypass -File ops\install_whatsapp_schedule.ps1 -DryRun -AttachPdf -Live
    powershell -NoProfile -ExecutionPolicy Bypass -File ops\install_whatsapp_schedule.ps1 -AttachPdf -Live
    ```
+
+---
+
+## 4. Human-First Templates & Buttons (Meta WhatsApp Manager)
+
+To make first-contact morning messages (outside the 24-hour free window) 1-sentence and tap-only, configure these 4 short **Utility** templates in Meta WhatsApp Manager (`Language: English`):
+
+1. **`variqo_site_nudge_v1`** *(Category: Utility, Header: `None`)*
+   - Body:
+     ```text
+     *{{1}}*
+     Good morning, please share today's update before 9:30 AM ({{2}}).
+     ```
+   - Buttons:
+     - **Visit Website (URL):** `Open Portal` → `https://tools.variqo.in/issues/` (or dynamic `{{3}}`)
+     - **Quick Reply:** `No New Issues Today`
+     - **Quick Reply:** `Update Issues`
+
+2. **`variqo_daily_brief_pdf_v1`** *(Category: Utility, Header: `Document (PDF)`)*
+   - Body:
+     ```text
+     *{{1}}*
+     {{2}}
+     {{3}}
+     {{4}}
+     ```
+   - Buttons (for CEOs/GM):
+     - **Quick Reply:** `Noted`
+     - **Quick Reply:** `Check a Site`
+     - **Quick Reply:** `Call Partner / ED`
+
+3. **`variqo_progress_review_v1`** *(Category: Utility, Header: `Document (PDF)` — optional dedicated template for 09:30 AM Partner/ED review)*
+   - Body:
+     ```text
+     *{{1}}*
+     Good morning, {{2}} are ready for your review.
+     ```
+   - Buttons:
+     - **Quick Reply:** `Approve All`
+     - **Quick Reply:** `Hold / Reject Site`
+     - **Quick Reply:** `Request Update`
+
+4. **`variqo_client_reply_urgent_v1`** *(Category: Utility, Header: `None`)*
+   - Body:
+     ```text
+     *{{1}}* ({{2}})
+     "{{3}}"
+     Portal: {{4}}
+     ```

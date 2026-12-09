@@ -17,6 +17,7 @@ import { exportWorkbookXlsx, variqoSheet, xc, type XlsxRowInput, type XlsxSheet 
 export interface SiteIssuesActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly reload: (notice?: string) => void;
+  readonly deleteIssue?: (entryId: string) => Promise<unknown>;
   readonly uploadPhoto?: (file: File, siteName: string) => Promise<PhotoUploadResult>;
   readonly toggleHold?: (entryId: string, clientHold: 0 | 1) => Promise<SiteIssueRow>;
   readonly includeResolved?: boolean;
@@ -118,6 +119,23 @@ function makeResolveHandler(actions: SiteIssuesActions, actionMsg: HTMLElement):
       })
       .then(
         () => actions.reload(`Resolved: ${row.site_name} issue closed`),
+        (err: unknown) => showMessage(actionMsg, errorText(err)),
+      );
+  };
+}
+
+function makeDeleteHandler(actions: SiteIssuesActions, actionMsg: HTMLElement): ((row: SiteIssueRow) => void) | undefined {
+  if (actions.deleteIssue === undefined) return undefined;
+  return (row: SiteIssueRow): void => {
+    const ok = typeof window !== "undefined" && typeof window.confirm === "function"
+      ? window.confirm(`Delete "${row.issue}" on ${row.site_name}?`)
+      : true;
+    if (!ok) return;
+    hideMessage(actionMsg);
+    actions
+      .deleteIssue!(row.entry_id)
+      .then(
+        () => actions.reload(`Deleted: ${row.site_name} issue removed`),
         (err: unknown) => showMessage(actionMsg, errorText(err)),
       );
   };
@@ -400,6 +418,7 @@ function buildCardOpts(
   actionMsg: HTMLElement,
   onUpdate: (row: SiteIssueRow) => void,
 ): CardOpts {
+  const onDelete = makeDeleteHandler(actions, actionMsg);
   return {
     asOn,
     canEnter,
@@ -409,6 +428,7 @@ function buildCardOpts(
     onNoChange: makeNoChangeHandler(actions, actionMsg),
     onResolve: makeResolveHandler(actions, actionMsg),
     onToggleHold: makeHoldHandler(actions, actionMsg),
+    ...(onDelete === undefined ? {} : { onDelete }),
   };
 }
 

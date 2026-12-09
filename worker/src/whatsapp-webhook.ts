@@ -19,8 +19,10 @@ import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
 import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
+import { firstName, sendInteractiveButtons } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 import { recordInboundSession } from "./whatsapp-session";
+import { tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
 
 export interface ClientWhatsappMessageRow {
   readonly msg_id: string;
@@ -48,6 +50,7 @@ interface ParsedInboundMessage {
   readonly profileName: string;
   readonly messageType: string;
   readonly messageText: string;
+  readonly buttonId: string;
   readonly mediaId: string;
   readonly mediaFilename: string;
   readonly mediaMime: string;
@@ -98,19 +101,21 @@ function strField(obj: Record<string, unknown> | null, key: string): string {
   return obj !== null && typeof obj[key] === "string" ? obj[key] : "";
 }
 
-function extractButtonTitle(m: Record<string, unknown>): string {
+function extractButtonMeta(m: Record<string, unknown>): { readonly title: string; readonly id: string } {
   const btnObj = typeof m["button"] === "object" ? (m["button"] as Record<string, unknown> | null) : null;
   const direct = strField(btnObj, "text");
-  if (direct !== "") return direct;
+  if (direct !== "") return { title: direct, id: strField(btnObj, "payload") };
   const interObj = typeof m["interactive"] === "object" ? (m["interactive"] as Record<string, unknown> | null) : null;
-  if (interObj === null) return "";
+  if (interObj === null) return { title: "", id: "" };
   const btnReplyObj = typeof interObj["button_reply"] === "object" ? (interObj["button_reply"] as Record<string, unknown> | null) : null;
   const btnTitle = strField(btnReplyObj, "title");
-  if (btnTitle !== "") return btnTitle;
+  if (btnTitle !== "") return { title: btnTitle, id: strField(btnReplyObj, "id") };
   const listReplyObj = typeof interObj["list_reply"] === "object" ? (interObj["list_reply"] as Record<string, unknown> | null) : null;
   const listId = strField(listReplyObj, "id");
-  if (listId.startsWith("site:")) return listId.slice(5);
-  return strField(listReplyObj, "title");
+  const listTitle = listId.startsWith("site:") && !listId.startsWith("site:issues") && !listId.startsWith("site:no_issues") && !listId.startsWith("site:prog_menu") && !listId.startsWith("site:reply_admin") && !listId.startsWith("site:cancel")
+    ? listId.slice(5)
+    : strField(listReplyObj, "title");
+  return { title: listTitle, id: listId };
 }
 
 function parseSingleMessage(m: Record<string, unknown>, profileName: string): ParsedInboundMessage | null {
@@ -120,9 +125,9 @@ function parseSingleMessage(m: Record<string, unknown>, profileName: string): Pa
   const textObj = typeof m["text"] === "object" ? (m["text"] as Record<string, unknown> | null) : null;
   const ctxObj = typeof m["context"] === "object" ? (m["context"] as Record<string, unknown> | null) : null;
   const media = extractMediaMeta(m, rawType);
-  const buttonTitle = extractButtonTitle(m);
-  const isButton = rawType === "button" || buttonTitle !== "";
-  const bodyTxt = strField(textObj, "body") || buttonTitle || media.caption;
+  const btn = extractButtonMeta(m);
+  const isButton = rawType === "button" || btn.title !== "" || btn.id !== "";
+  const bodyTxt = strField(textObj, "body") || btn.title || media.caption;
   return {
     waMessageId: strField(m, "id") || `wa_${crypto.randomUUID()}`,
     replyToMsgId: strField(ctxObj, "id"),
@@ -130,6 +135,7 @@ function parseSingleMessage(m: Record<string, unknown>, profileName: string): Pa
     profileName,
     messageType: isButton ? "button" : rawType,
     messageText: bodyTxt.trim() || `[${rawType} message]`,
+    buttonId: btn.id,
     mediaId: media.mediaId,
     mediaFilename: media.mediaFilename,
     mediaMime: media.mediaMime,
@@ -310,10 +316,10 @@ async function sendButtonConfirmation(
   const version = (env.META_WHATSAPP_API_VERSION ?? "v21.0").trim() || "v21.0";
   const callTail = opts.partnerEdNote !== "" ? ` ${opts.partnerEdNote}` : "";
   const body = opts.isAck
-    ? "Thank you, noted."
+    ? "Thank you sir."
     : opts.isCallPartnerEd
-      ? `Request noted. Partner & ED have been alerted and will call you shortly.${callTail}`
-      : "Request noted. Variqo leadership has been alerted and will reach out shortly.";
+      ? `Noted sir — Partner & ED have been informed and will call you shortly.${callTail}`
+      : "Noted sir — Variqo leadership has been informed and will reach out shortly.";
   try {
     await fetcher(`https://graph.facebook.com/${version}/${phoneId}/messages`, {
       method: "POST",
@@ -336,24 +342,32 @@ function buildReplyAlertPayload(opts: {
   readonly isAck: boolean;
   readonly isCallPartnerEd: boolean;
 }): { readonly urgentText: string; readonly tplParams: readonly string[]; readonly emailSubject: string } {
-  const alertTag = opts.isAck ? "[CEO REVIEWED]" : opts.isCallPartnerEd ? "[URGENT CALL REQUEST — PARTNER / ED]" : "[CLIENT REPLY]";
-  const urgentText = [
-    `*${alertTag} ${opts.senderName}* (${opts.roleLabel})`,
-    `"${opts.messageText}"`,
-    ...(opts.mediaUrl !== "" ? [`Attachment (${opts.mediaFilename}): ${opts.mediaUrl}`] : []),
-    `Portal: ${opts.portalUrl}/`,
-  ].join("\n");
+  const shortWho = `${firstName(opts.senderName)} sir`;
+  const scope = opts.roleLabel;
+  const urgentText = opts.isAck
+    ? `${shortWho} reviewed today's brief (${scope}).`
+    : opts.isCallPartnerEd
+      ? `${shortWho} requested a call from Partner / ED (${scope}).`
+      : [
+          `${shortWho} (${scope}): "${opts.messageText}"`,
+          ...(opts.mediaUrl !== "" ? [`Attachment (${opts.mediaFilename}): ${opts.mediaUrl}`] : []),
+        ].join("\n");
+  const summaryHeader = opts.isAck
+    ? `${shortWho} reviewed (${scope})`
+    : opts.isCallPartnerEd
+      ? `Call request from ${shortWho} (${scope})`
+      : `${shortWho} (${scope})`;
   const tplParams = [
-    sanitizeParam(`${alertTag} ${opts.senderName} (${opts.roleLabel})`, 140),
+    sanitizeParam(summaryHeader, 140),
     sanitizeParam(opts.senderPhone, 40),
     sanitizeParam(opts.messageText, 240),
     sanitizeParam(opts.mediaUrl || `${opts.portalUrl}/`, 200),
   ];
   const emailSubject = opts.isAck
-    ? `[CEO REVIEWED] ${opts.senderName} (${opts.roleLabel})`
+    ? `${shortWho} reviewed today's brief (${scope})`
     : opts.isCallPartnerEd
-      ? `[URGENT CALL REQUEST — PARTNER / ED] ${opts.senderName} (${opts.roleLabel})`
-      : `[URGENT CLIENT MESSAGE] ${opts.senderName} (${opts.roleLabel})`;
+      ? `Call Request: ${opts.senderName} (${scope})`
+      : `Reply from ${opts.senderName} (${scope})`;
   return { urgentText, tplParams, emailSubject };
 }
 
@@ -389,22 +403,31 @@ async function forwardInboundAlerts(opts: {
 }
 
 async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
-  const txt = m.messageText.trim();
-  const isCard = /^(preview|brief|status)$/i.test(txt);
-  const isPdf = /^(view full pdf|pdf|full pdf)$/i.test(txt);
-  const isSites = /^(sites|select site)$/i.test(txt);
-  if (!isCard && !isPdf && !isSites) return false;
   const admin = ctx.members.find((mem) => mem.role === "admin" && normalizePhone(mem.whatsapp_phone) === m.senderPhone);
   if (admin === undefined) return false;
+  const txt = m.messageText.trim();
   const scope: WhatsappScopeTarget = { scopeKey: "admin_preview", role: "admin", recipientName: admin.name, allowedSites: null };
-  if (isPdf) {
+  if (/^(view full pdf|pdf|full pdf)$/i.test(txt) || m.buttonId === "adm:full_pdf") {
     await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
-  } else if (isSites) {
+    return true;
+  }
+  if (/^(sites|select site)$/i.test(txt) || m.buttonId === "adm:sites_menu") {
     const allSites = collectAllKnownSites(ctx.channels, ctx.members);
     await sendScopedSiteListMenu(ctx.env, scope, allSites, m.senderPhone, ctx.now, ctx.fetcher);
-  } else {
-    await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
+    return true;
   }
+  if (/^(preview|brief|status)$/i.test(txt) || m.buttonId === "adm:live_preview") {
+    await sendAdminLivePreview(ctx.env, admin.name, m.senderPhone, ctx.now, ctx.fetcher);
+    return true;
+  }
+  await sendInteractiveButtons(ctx.env, ctx.fetcher, m.senderPhone, {
+    body: `Hi ${firstName(admin.name)} sir, what would you like to check?`,
+    buttons: [
+      { id: "adm:live_preview", title: "Live Preview" },
+      { id: "adm:full_pdf", title: "Full PDF" },
+      { id: "adm:sites_menu", title: "Check a Site" },
+    ],
+  });
   return true;
 }
 
@@ -422,32 +445,17 @@ async function tryHandleCeoSelfService(
     recipientName: sender.name,
     allowedSites: sender.role === "ceo" ? sender.allowedSites : null,
   };
-  const nowUtc = ctx.now.toISOString();
-  const msgId = `CM${nowUtc.replaceAll(/[-:]/g, "").slice(0, 15).replace("T", "")}${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
-
-  if (/^(select site|sites)$/i.test(txt)) {
+  if (/^(select site|sites|check a site)$/i.test(txt)) {
     await sendScopedSiteListMenu(ctx.env, scope, candidateSites, m.senderPhone, ctx.now, ctx.fetcher);
-    await ctx.env.DB_ISSUES.batch([
-      ctx.env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, sender.sitesCsv, m.messageType, m.messageText, "", "", "", "sent_site_menu", "skipped_unconfigured", nowUtc),
-      ctx.env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "ceo_opened_site_menu", msgId, JSON.stringify({ sender: sender.name, role: sender.role })),
-    ]);
     return true;
   }
   if (/^(view full pdf|pdf|full pdf)$/i.test(txt)) {
     await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
-    await ctx.env.DB_ISSUES.batch([
-      ctx.env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, sender.sitesCsv, m.messageType, m.messageText, "", "", "", "sent_pdf", "skipped_unconfigured", nowUtc),
-      ctx.env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "ceo_requested_pdf", msgId, JSON.stringify({ sender: sender.name, role: sender.role })),
-    ]);
     return true;
   }
   const siteMatch = candidateSites.find((s) => s.trim().toLowerCase() === txt.toLowerCase());
   if (siteMatch !== undefined) {
     await sendScopedSiteDetailText(ctx.env, scope, siteMatch, m.senderPhone, ctx.now, ctx.fetcher);
-    await ctx.env.DB_ISSUES.batch([
-      ctx.env.DB_ISSUES.prepare(clientMessagesInsertSql).bind(msgId, m.waMessageId, m.senderPhone, sender.name, sender.role, sender.channelKey, siteMatch, m.messageType, m.messageText, "", "", "", "sent_site_detail", "skipped_unconfigured", nowUtc),
-      ctx.env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, m.senderPhone, "ceo_requested_site", msgId, JSON.stringify({ sender: sender.name, site: siteMatch })),
-    ]);
     return true;
   }
   return false;
@@ -457,6 +465,7 @@ async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: Inbound
   await recordInboundSession(ctx.env.DB_ISSUES, m.senderPhone, ctx.now);
   if (await tryHandleProgressReviewWebhook(m, ctx.members, ctx.env, ctx.now, ctx.fetcher)) return;
   if (await tryHandleAdminCommand(m, ctx)) return;
+  if (await tryHandleSiteTeamWebhook(m, ctx.members, ctx.channels, ctx.env, ctx.now, ctx.fetcher)) return;
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const urgentTpl = (env.META_WHATSAPP_URGENT_TEMPLATE_NAME ?? "variqo_client_reply_urgent_v1").trim() || "variqo_client_reply_urgent_v1";

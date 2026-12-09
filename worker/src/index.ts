@@ -16,7 +16,9 @@ import { listActiveMembers, listAuditLogs, saveMember } from "./members";
 import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { reviewSiteProgress } from "./progress-workflow";
 import { notifyPartnerEdOfProgressResubmission } from "./progress-workflow-dispatch";
+import { deleteSiteIssue } from "./site-issues-delete";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
+import { deleteSiteProgress } from "./site-progress-delete";
 import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressCardPng, serveProgressPdf } from "./site-progress";
 import { ackOutboxDelivery, dispatchTestPing, listPendingOutbox, normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels, listWhatsappRoutingState, saveWhatsappChannel } from "./whatsapp-routes";
@@ -179,6 +181,34 @@ async function routeSiteIssuesForm(
     // Zero instant CEO/GM WhatsApp alerts on save: issues queue cleanly for 09:30 AM Leadership preview & 10:00 AM Client brief.
     return jsonResponse(200, await saveSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
   }
+  if (request.method === "DELETE") {
+    const entryId = url.searchParams.get("entry_id") ?? "";
+    return jsonResponse(200, await deleteSiteIssue(env.DB_ISSUES, member, "", now, entryId), requestId);
+  }
+  throw new HttpError(405, "method_not_allowed");
+}
+
+async function handleProgressCollection(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  fetcher: KeyFetcher,
+  requestId: string,
+  url: URL,
+): Promise<Response> {
+  if (request.method === "GET") return jsonResponse(200, await listSiteProgressForMember(env.DB_ISSUES, member, env, now), requestId);
+  if (request.method === "POST") {
+    const saved = await saveSiteProgress(env, member, await request.text(), now);
+    if (saved.resubmitted_from !== undefined) {
+      await notifyPartnerEdOfProgressResubmission(env, saved.report, member.name, now, fetcher).catch(() => {});
+    }
+    return jsonResponse(200, { status: saved.status, report: saved.report }, requestId);
+  }
+  if (request.method === "DELETE") {
+    const reportId = url.searchParams.get("report_id") ?? "";
+    return jsonResponse(200, await deleteSiteProgress(env.DB_ISSUES, member, "", now, reportId), requestId);
+  }
   throw new HttpError(405, "method_not_allowed");
 }
 
@@ -192,14 +222,10 @@ async function routeProgressEndpoints(
   url: URL,
 ): Promise<Response | null> {
   if (url.pathname === "/api/v2/progress") {
-    if (request.method === "GET") return jsonResponse(200, await listSiteProgressForMember(env.DB_ISSUES, member, env, now), requestId);
-    if (request.method === "POST") {
-      const saved = await saveSiteProgress(env, member, await request.text(), now);
-      if (saved.resubmitted_from !== undefined) {
-        await notifyPartnerEdOfProgressResubmission(env, saved.report, member.name, now, fetcher).catch(() => {});
-      }
-      return jsonResponse(200, { status: saved.status, report: saved.report }, requestId);
-    }
+    return handleProgressCollection(request, env, member, now, fetcher, requestId, url);
+  }
+  if (url.pathname === "/api/v2/progress/delete") {
+    if (request.method === "POST") return jsonResponse(200, await deleteSiteProgress(env.DB_ISSUES, member, await request.text(), now), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
   if (url.pathname === "/api/v2/progress/review") {
@@ -275,6 +301,9 @@ async function routePersonEndpoints(
   const progressRes = await routeProgressEndpoints(request, env, member, now, fetcher, requestId, url);
   if (progressRes !== null) return progressRes;
   if (url.pathname === "/api/v2/forms/site_issues") return routeSiteIssuesForm(request, env, member, now, requestId, url);
+  if (url.pathname === "/api/v2/forms/site_issues/delete" && request.method === "POST") {
+    return jsonResponse(200, await deleteSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
+  }
   if ((url.pathname === "/api/v2/photos" || url.pathname === "/api/v2/attachments") && request.method === "POST") {
     return jsonResponse(200, await uploadSitePhoto(request, env, member, now), requestId);
   }

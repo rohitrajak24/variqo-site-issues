@@ -1,0 +1,368 @@
+// Direct WhatsApp CRUD for Site Issues (list, create, update status, resolve, attach photo, soft-delete).
+import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
+import { istToday } from "./dates";
+import { storeInboundClientMedia } from "./media";
+import { listSiteIssuesForMember, saveSiteIssue, type SiteIssueRow } from "./site-issues";
+import { deleteSiteIssue } from "./site-issues-delete";
+import {
+  fetchMetaMediaBytes,
+  sendInteractiveButtons,
+  sendInteractiveList,
+  sendNativeText,
+} from "./whatsapp-interactive-ui";
+import type { WhatsappChannel } from "./whatsapp-routes";
+import { setWhatsappSessionPending, type WhatsappSessionRow } from "./whatsapp-session";
+
+export interface SiteInboundMsg {
+  readonly waMessageId: string;
+  readonly replyToMsgId: string;
+  readonly senderPhone: string;
+  readonly messageType: string;
+  readonly messageText: string;
+  readonly buttonId: string;
+  readonly mediaId: string;
+  readonly mediaFilename: string;
+  readonly mediaMime: string;
+}
+
+export async function sendSiteIssuesMenu(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  defaultSite: string,
+  now: Date,
+): Promise<void> {
+  const list = await listSiteIssuesForMember(env.DB_ISSUES, actor, null, false, now);
+  const rows = [
+    { id: `iss_new:${defaultSite}`, title: "+ Add New Issue", description: `Log a new issue on ${defaultSite}` },
+    ...list.rows.slice(0, 9).map((r) => ({
+      id: `iss_pick:${r.entry_id}`,
+      title: `${r.site_name}: ${r.issue}`.slice(0, 24),
+      description: `${r.criticality || "Open"} · ${r.aging_days}d · ${r.current_status || "Pending"}`.slice(0, 72),
+    })),
+  ];
+  await sendInteractiveList(env, fetcher, phone, {
+    header: "Site Issues",
+    body: list.rows.length === 0 ? `No open issues on ${defaultSite}. Tap below to add one:` : `Select an issue to update, resolve, or delete:`,
+    buttonText: "Choose Issue",
+    sectionTitle: defaultSite || "Your Sites",
+    rows,
+  });
+}
+
+async function findActorIssue(db: D1Database, actor: TeamMember, entryId: string, now: Date): Promise<SiteIssueRow | undefined> {
+  const list = await listSiteIssuesForMember(db, actor, null, false, now);
+  return list.rows.find((r) => r.entry_id === entryId);
+}
+
+function findCeoNameForSite(channels: readonly WhatsappChannel[], siteName: string): string {
+  const clean = siteName.trim().toLowerCase();
+  const ch = channels.find((c) => c.allowed_sites.some((s) => s.trim().toLowerCase() === clean));
+  return ch?.ceo_name ?? "";
+}
+
+async function resolveIssueViaWa(env: WorkerEnv, fetcher: KeyFetcher, actor: TeamMember, phone: string, entryId: string, now: Date): Promise<void> {
+  const row = await findActorIssue(env.DB_ISSUES, actor, entryId, now);
+  if (row === undefined) {
+    await sendNativeText(env, fetcher, phone, "That issue is no longer open.");
+    return;
+  }
+  await saveSiteIssue(
+    env.DB_ISSUES,
+    actor,
+    JSON.stringify({
+      site_name: row.site_name,
+      issue: row.issue,
+      timeline: row.timeline,
+      responsibility: row.responsibility,
+      opened_on: row.opened_on,
+      criticality: row.criticality,
+      impact: row.impact,
+      current_status: row.current_status || "Resolved",
+      ceo_name: row.ceo_name,
+      gm_planning: row.gm_planning,
+      resolved: 1,
+      supersedes: row.entry_id,
+    }),
+    now,
+  );
+  await sendNativeText(env, fetcher, phone, `Marked resolved on ${row.site_name}.`);
+}
+
+async function saveIssueStatusViaWa(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  entryId: string,
+  statusText: string,
+  now: Date,
+): Promise<void> {
+  await setWhatsappSessionPending(env.DB_ISSUES, phone, "", "", "", now, "");
+  const row = await findActorIssue(env.DB_ISSUES, actor, entryId, now);
+  if (row === undefined) {
+    await sendNativeText(env, fetcher, phone, "That issue was already updated or closed.");
+    return;
+  }
+  await saveSiteIssue(
+    env.DB_ISSUES,
+    actor,
+    JSON.stringify({
+      site_name: row.site_name,
+      issue: row.issue,
+      timeline: row.timeline,
+      responsibility: row.responsibility,
+      opened_on: row.opened_on,
+      criticality: row.criticality || "Medium",
+      impact: row.impact,
+      current_status: statusText.trim().slice(0, 380),
+      ceo_name: row.ceo_name,
+      gm_planning: row.gm_planning,
+      resolved: 0,
+      supersedes: row.entry_id,
+    }),
+    now,
+  );
+  await sendNativeText(env, fetcher, phone, `Updated on ${row.site_name}.`);
+}
+
+async function tryStoreWaMedia(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  msg: SiteInboundMsg,
+  actorEmail: string,
+  now: Date,
+): Promise<{ readonly photoKey: string; readonly name: string; readonly mime: string }> {
+  if (msg.mediaId === "") return { photoKey: "", name: "", mime: "" };
+  const bin = await fetchMetaMediaBytes(env, fetcher, msg.mediaId, msg.mediaFilename, msg.mediaMime);
+  if (bin === null) return { photoKey: "", name: "", mime: "" };
+  try {
+    const saved = await storeInboundClientMedia(env, bin.bytes, bin.mimeType, bin.filename, actorEmail, now);
+    return { photoKey: saved.photoKey, name: saved.cleanName, mime: saved.mime };
+  } catch {
+    return { photoKey: "", name: "", mime: "" };
+  }
+}
+
+async function attachPhotoToIssueViaWa(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  entryId: string,
+  msg: SiteInboundMsg,
+  now: Date,
+): Promise<void> {
+  if (msg.mediaId === "") {
+    await sendNativeText(env, fetcher, phone, "Please send a photo or PDF, or type Cancel.");
+    return;
+  }
+  await setWhatsappSessionPending(env.DB_ISSUES, phone, "", "", "", now, "");
+  const row = await findActorIssue(env.DB_ISSUES, actor, entryId, now);
+  if (row === undefined) {
+    await sendNativeText(env, fetcher, phone, "That issue is no longer open.");
+    return;
+  }
+  const saved = await tryStoreWaMedia(env, fetcher, msg, actor.email, now);
+  if (saved.photoKey === "") {
+    await sendNativeText(env, fetcher, phone, "Could not save that attachment. Please try again.");
+    return;
+  }
+  await saveSiteIssue(
+    env.DB_ISSUES,
+    actor,
+    JSON.stringify({
+      site_name: row.site_name,
+      issue: row.issue,
+      timeline: row.timeline,
+      responsibility: row.responsibility,
+      opened_on: row.opened_on,
+      criticality: row.criticality || "Medium",
+      impact: row.impact,
+      current_status: row.current_status,
+      ceo_name: row.ceo_name,
+      gm_planning: row.gm_planning,
+      resolved: 0,
+      supersedes: row.entry_id,
+      photo_key: saved.photoKey,
+      attachment_name: saved.name,
+      attachment_mime: saved.mime,
+    }),
+    now,
+  );
+  await sendNativeText(env, fetcher, phone, `Attachment added to ${row.site_name} issue.`);
+}
+
+async function createNewIssueViaWa(opts: {
+  readonly env: WorkerEnv;
+  readonly fetcher: KeyFetcher;
+  readonly actor: TeamMember;
+  readonly channels: readonly WhatsappChannel[];
+  readonly phone: string;
+  readonly siteName: string;
+  readonly payloadJson: string;
+  readonly msg: SiteInboundMsg;
+  readonly now: Date;
+}): Promise<void> {
+  const { env, fetcher, actor, channels, phone, siteName, payloadJson, msg, now } = opts;
+  await setWhatsappSessionPending(env.DB_ISSUES, phone, "", "", "", now, "");
+  let prio = "Medium";
+  try {
+    const parsed = JSON.parse(payloadJson) as { criticality?: string };
+    if (parsed.criticality === "High" || parsed.criticality === "Medium" || parsed.criticality === "Low") {
+      prio = parsed.criticality;
+    }
+  } catch {
+    prio = "Medium";
+  }
+  const att = await tryStoreWaMedia(env, fetcher, msg, actor.email, now);
+  const text = msg.messageText.trim().slice(0, 380);
+  await saveSiteIssue(
+    env.DB_ISSUES,
+    actor,
+    JSON.stringify({
+      site_name: siteName,
+      issue: text,
+      opened_on: istToday(now),
+      criticality: prio,
+      current_status: "Logged via WhatsApp",
+      ceo_name: findCeoNameForSite(channels, siteName),
+      resolved: 0,
+      ...(att.photoKey !== "" ? { photo_key: att.photoKey, attachment_name: att.name, attachment_mime: att.mime } : {}),
+    }),
+    now,
+  );
+  await sendNativeText(env, fetcher, phone, `Added to ${siteName} issues.`);
+}
+
+async function handleIssueButtonPart1(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  id: string,
+  now: Date,
+): Promise<boolean> {
+  if (id.startsWith("iss_pick:")) {
+    const row = await findActorIssue(env.DB_ISSUES, actor, id.slice(9), now);
+    if (row === undefined) {
+      await sendNativeText(env, fetcher, phone, "That issue is no longer open.");
+      return true;
+    }
+    await sendInteractiveButtons(env, fetcher, phone, {
+      body: `${row.site_name}: ${row.issue}\nStatus: ${row.current_status || "Pending"}`,
+      buttons: [
+        { id: `iss_upd:${row.entry_id}`, title: "Update Status" },
+        { id: `iss_res:${row.entry_id}`, title: "Mark Resolved" },
+        { id: `iss_more:${row.entry_id}`, title: "Photo / Delete" },
+      ],
+    });
+    return true;
+  }
+  if (id.startsWith("iss_res:")) {
+    await resolveIssueViaWa(env, fetcher, actor, phone, id.slice(8), now);
+    return true;
+  }
+  if (id.startsWith("iss_upd:")) {
+    await setWhatsappSessionPending(env.DB_ISSUES, phone, "site_iss_upd", id.slice(8), "", now, "");
+    await sendNativeText(env, fetcher, phone, "Send the latest status in 1 line:");
+    return true;
+  }
+  if (id.startsWith("iss_more:")) {
+    const eid = id.slice(9);
+    await sendInteractiveButtons(env, fetcher, phone, {
+      body: "Choose an action:",
+      buttons: [
+        { id: `iss_photo:${eid}`, title: "Attach Photo" },
+        { id: `iss_del_ask:${eid}`, title: "Delete Issue" },
+        { id: "site:cancel", title: "Cancel" },
+      ],
+    });
+    return true;
+  }
+  return false;
+}
+
+async function handleIssueButtonPart2(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  actor: TeamMember,
+  phone: string,
+  id: string,
+  defaultSite: string,
+  now: Date,
+): Promise<boolean> {
+  if (id.startsWith("iss_photo:")) {
+    await setWhatsappSessionPending(env.DB_ISSUES, phone, "site_iss_photo", id.slice(10), "", now, "");
+    await sendNativeText(env, fetcher, phone, "Send the photo or PDF now:");
+    return true;
+  }
+  if (id.startsWith("iss_del_ask:")) {
+    const eid = id.slice(12);
+    await sendInteractiveButtons(env, fetcher, phone, {
+      body: "Delete this issue permanently from active lists?",
+      buttons: [
+        { id: `iss_del_ok:${eid}`, title: "Confirm Delete" },
+        { id: "site:cancel", title: "Cancel" },
+      ],
+    });
+    return true;
+  }
+  if (id.startsWith("iss_del_ok:")) {
+    const res = await deleteSiteIssue(env.DB_ISSUES, actor, JSON.stringify({ entry_id: id.slice(11), reason: "Deleted via WhatsApp" }), now);
+    await sendNativeText(env, fetcher, phone, `Deleted from ${res.site_name}.`);
+    return true;
+  }
+  if (id.startsWith("iss_new:")) {
+    const site = id.slice(8) || defaultSite;
+    await setWhatsappSessionPending(env.DB_ISSUES, phone, "site_iss_new_prio", "", site, now, "");
+    await sendInteractiveButtons(env, fetcher, phone, {
+      body: `Priority for new ${site} issue:`,
+      buttons: [
+        { id: "iss_new_p:High", title: "High" },
+        { id: "iss_new_p:Medium", title: "Medium" },
+        { id: "iss_new_p:Low", title: "Low" },
+      ],
+    });
+    return true;
+  }
+  return false;
+}
+
+export async function tryHandleSiteIssueAction(opts: {
+  readonly msg: SiteInboundMsg;
+  readonly actor: TeamMember;
+  readonly channels: readonly WhatsappChannel[];
+  readonly session: WhatsappSessionRow | null;
+  readonly defaultSite: string;
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<boolean> {
+  const { msg, actor, channels, session, defaultSite, env, now, fetcher } = opts;
+  const phone = msg.senderPhone;
+  const id = msg.buttonId;
+  if (await handleIssueButtonPart1(env, fetcher, actor, phone, id, now)) return true;
+  if (await handleIssueButtonPart2(env, fetcher, actor, phone, id, defaultSite, now)) return true;
+
+  if (id.startsWith("iss_new_p:")) {
+    const site = session?.pending_site || defaultSite;
+    await setWhatsappSessionPending(env.DB_ISSUES, phone, "site_iss_new_text", "", site, now, JSON.stringify({ criticality: id.slice(10) }));
+    await sendNativeText(env, fetcher, phone, `Send the ${site} issue in 1 line (or a photo with caption):`);
+    return true;
+  }
+  if (session?.pending_action === "site_iss_upd" && session.pending_ref_id !== "") {
+    await saveIssueStatusViaWa(env, fetcher, actor, phone, session.pending_ref_id, msg.messageText, now);
+    return true;
+  }
+  if (session?.pending_action === "site_iss_photo" && session.pending_ref_id !== "") {
+    await attachPhotoToIssueViaWa(env, fetcher, actor, phone, session.pending_ref_id, msg, now);
+    return true;
+  }
+  if (session?.pending_action === "site_iss_new_text") {
+    await createNewIssueViaWa({ env, fetcher, actor, channels, phone, siteName: session.pending_site || defaultSite, payloadJson: session.pending_payload_json, msg, now });
+    return true;
+  }
+  return false;
+}

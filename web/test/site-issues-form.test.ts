@@ -721,4 +721,30 @@ function handleMockWaAdmin(
     expect((liveForm.querySelector("details.edit-all-details") as HTMLDetailsElement).open).toBe(false);
     expect((liveForm.querySelector('button[data-action="quick-no-change"]') as HTMLButtonElement).hidden).toBe(false);
   });
+
+  it("renders Delete button with confirmation and IST actor timestamp on issue cards", async () => {
+    const deleted: string[] = [];
+    const card = siteIssuesCard(LIST, true, {
+      save: async (entry) => ({ ...ROW_1, ...entry, entry_id: "SI_NEW" } as SiteIssueRow),
+      deleteIssue: async (entryId) => {
+        deleted.push(entryId);
+        return { status: "deleted", entry_id: entryId };
+      },
+      reload: () => {},
+    });
+    root.replaceChildren(card);
+
+    expect(root.textContent).toContain("Last saved by");
+    const delBtn = root.querySelector('button[data-action="delete-issue"]') as HTMLButtonElement;
+    expect(delBtn).not.toBeNull();
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      delBtn.click();
+      await settle();
+    } finally {
+      window.confirm = prevConfirm;
+    }
+    expect(deleted).toEqual([ROW_1.entry_id]);
+  });
 });

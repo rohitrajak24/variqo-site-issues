@@ -14,6 +14,7 @@ export interface WhatsappSessionRow {
   readonly pending_action: string;
   readonly pending_ref_id: string;
   readonly pending_site: string;
+  readonly pending_payload_json: string;
   readonly updated_at: string;
 }
 
@@ -41,10 +42,11 @@ export async function setWhatsappSessionPending(
   refId: string,
   site: string,
   now: Date,
+  payloadJson = "",
 ): Promise<void> {
   const clean = normalizePhoneE164(phone);
   if (clean === "") return;
-  await db.prepare(whatsappSessionSetPendingSql).bind(clean, action, refId, site, now.toISOString()).run();
+  await db.prepare(whatsappSessionSetPendingSql).bind(clean, action, refId, site, payloadJson, now.toISOString()).run();
 }
 
 export async function isWithinFreeWindow(db: D1Database, phone: string, now: Date): Promise<boolean> {

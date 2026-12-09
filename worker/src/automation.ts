@@ -33,6 +33,7 @@ import dailyBriefDispatchesRecentSql from "./sql/daily_brief_dispatches_recent.s
 import progressListCurrentSql from "./sql/progress_list_current.sql";
 import { renderSummaryCardPng } from "./summary-card-png";
 import { deliverWhatsappDirect, normalizeTransport, type WhatsappMediaAttachment } from "./whatsapp-dispatch";
+import { sendSmartInteractiveOrTemplate } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 
 export { resolveLeadershipContacts };
@@ -329,7 +330,26 @@ export async function runSiteNudgeJob(
       const waTarget = m?.whatsapp_phone ?? "";
       if (waTarget === "") continue;
       const waId = newAutoId("BD", now);
-      const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: item.site.site_name, channelKey: scopeKey, recipientName: m?.name ?? email, recipientRole: "internal", target: waTarget, messageText: item.fmt.messageText, templateParams: item.fmt.templateParams, templateName: nudgeTpl, otherCeoSites: [] }, fetcher, now);
+      const waRes = await sendSmartInteractiveOrTemplate(
+        env,
+        {
+          refId: waId,
+          siteName: item.site.site_name,
+          channelKey: scopeKey,
+          recipientName: m?.name ?? email,
+          recipientRole: "internal",
+          target: waTarget,
+          messageText: item.fmt.messageText,
+          templateParams: item.fmt.templateParams,
+          templateName: nudgeTpl,
+          buttons: [
+            { id: "site:issues", title: "Update Issues" },
+            { id: "site:no_issues", title: "No New Issues Today" },
+          ],
+        },
+        fetcher,
+        now,
+      );
       dispatches.push(buildDispatchRecord(waId, { scopeKey, scopeLabel: `09:00 AM Nudge - ${item.site.site_name}`, recipientName: m?.name ?? email, channel: "whatsapp", target: waTarget, r2Key: "", issueCount: item.site.open_count, highCount: item.site.high_count }, waRes));
     }
   }
