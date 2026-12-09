@@ -1,4 +1,5 @@
 // Meta WhatsApp incoming webhook (GET challenge + HMAC-SHA256 POST) & urgent Leadership escalation.
+import { isFinalApprover } from "./approval-gate";
 import { constantTimeEqual, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { resolveLeadershipContacts } from "./automation";
 import {
@@ -467,13 +468,20 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
     await sendSingleSiteIssuePdf(ctx.env, scope, pickedSite, m.senderPhone, ctx.now, ctx.fetcher);
     return true;
   }
+  const buttons = isFinalApprover(admin)
+    ? [
+        { id: "adm:pending_approvals", title: "Pending Approvals" },
+        { id: "adm:issues_menu", title: "Manage Issues" },
+        { id: "adm:sites_menu", title: "Pick a Site PDF" },
+      ]
+    : [
+        { id: "adm:issues_menu", title: "Manage Issues" },
+        { id: "adm:sites_menu", title: "Pick a Site PDF" },
+        { id: "adm:full_pdf", title: "All Site PDFs" },
+      ];
   await sendInteractiveButtons(ctx.env, ctx.fetcher, m.senderPhone, {
     body: `Hi ${firstName(admin.name)} sir, what would you like to do?`,
-    buttons: [
-      { id: "adm:issues_menu", title: "Manage Issues" },
-      { id: "adm:sites_menu", title: "Pick a Site PDF" },
-      { id: "adm:full_pdf", title: "All Site PDFs" },
-    ],
+    buttons,
   });
   return true;
 }

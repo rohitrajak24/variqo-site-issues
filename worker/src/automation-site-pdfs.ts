@@ -1,4 +1,5 @@
 // Site-wise PDF builders and separate per-site dispatchers for CEOs, GM Planning & 09:30 AM Leadership Review.
+import { sendApproverCopyPdf } from "./approver-notify";
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import {
   buildDispatchRecord,
@@ -10,6 +11,7 @@ import {
 } from "./automation-helpers";
 import { formatExecutiveClientBrief, formatSiteLeadershipReviewBrief } from "./brief-formatter";
 import type { EmailAttachment } from "./email-dispatch";
+import type { MemberRow } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import type { SiteIssueRow } from "./site-issues";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
@@ -249,4 +251,52 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
     }
   }
   return { records, emailPdfs, firstR2Key };
+}
+
+export async function appendCronIssueAdminCopies(opts: {
+  readonly env: WorkerEnv;
+  readonly members: readonly MemberRow[];
+  readonly sentSites: ReadonlySet<string>;
+  readonly approvedBySite: ReadonlyMap<string, string>;
+  readonly readyRows: readonly SiteIssueRow[];
+  readonly closedRows: readonly SiteIssueRow[];
+  readonly signedUrls: ReadonlyMap<string, string>;
+  readonly excludePhones: readonly string[];
+  readonly asOn: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<PendingDispatchRecord[]> {
+  const { env, members, sentSites, approvedBySite, readyRows, closedRows, signedUrls, excludePhones, asOn, now, fetcher } = opts;
+  const records: PendingDispatchRecord[] = [];
+  for (const site of sentSites) {
+    const siteReady = filterSingleSiteRows(readyRows, site);
+    const siteClosed = filterSingleSiteRows(closedRows, site);
+    const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: site, asOn, rows: siteReady, closedRows: siteClosed, showCeoCol: false, attachmentUrls: signedUrls });
+    const approvedByName = approvedBySite.get(site.trim().toLowerCase()) ?? "Partner/ED";
+    const copies = await sendApproverCopyPdf({
+      env,
+      members,
+      siteName: site,
+      asOn,
+      sheetTitle: "Site Issue Sheet",
+      approvedByName,
+      audienceLabel: "CEO & GM",
+      pdfBytes,
+      filename: `Site_Issue_Sheet_${siteSlug(site)}_${asOn}.pdf`,
+      excludePhones,
+      now,
+      fetcher,
+    });
+    const highCount = siteReady.filter((r) => r.criticality === "High").length;
+    for (const c of copies) {
+      records.push(
+        buildDispatchRecord(
+          newAutoId("APC", now),
+          { scopeKey: `approver_copy_${siteSlugLower(site)}`, scopeLabel: `${site} (Approver Copy)`, recipientName: c.recipient_name, channel: "whatsapp", target: c.target, r2Key: "", issueCount: siteReady.length, highCount },
+          { status: c.status, transport: c.transport, providerMsgId: c.providerMsgId, errorDetail: c.error_detail },
+        ),
+      );
+    }
+  }
+  return records;
 }

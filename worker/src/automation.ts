@@ -10,6 +10,7 @@ import {
   type PendingDispatchRecord,
 } from "./automation-helpers";
 import {
+  appendCronIssueAdminCopies,
   collectDistinctSites,
   dispatchLeadershipSiteReviewPdfs,
   dispatchSingleCeoSite,
@@ -405,22 +406,23 @@ interface SiteApprovalBriefRow {
   readonly site_name: string;
   readonly status: string;
   readonly approved_by: string;
+  readonly approved_by_name: string;
   readonly last_sent_utc: string;
 }
 
 async function loadApprovedUnsentIssueSites(
   db: D1Database,
   asOn: string,
-): Promise<{ readonly approved: ReadonlySet<string>; readonly alreadySent: ReadonlySet<string> }> {
+): Promise<{ readonly approved: ReadonlyMap<string, string>; readonly alreadySent: ReadonlySet<string> }> {
   const res = await db.prepare(siteIssueApprovalsByDateSql).bind(asOn).all<SiteApprovalBriefRow>();
-  const approved = new Set<string>();
+  const approved = new Map<string, string>();
   const alreadySent = new Set<string>();
   for (const row of res.results) {
     if (row.status !== "approved" || !isFinalApprover({ email: row.approved_by })) continue;
     const key = row.site_name.trim().toLowerCase();
     if (key === "") continue;
     if ((row.last_sent_utc ?? "").trim() !== "") alreadySent.add(key);
-    else approved.add(key);
+    else approved.set(key, (row.approved_by_name ?? "").trim() || row.approved_by);
   }
   return { approved, alreadySent };
 }
@@ -431,8 +433,13 @@ export async function runDailyClientBriefJob(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly run: AutomationRunRow; readonly dispatches: readonly PendingDispatchRecord[] }> {
-  const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), fetchAllChannels(env.DB_ISSUES)]);
-  const { approved: approvedIssueSites, alreadySent: alreadySentIssueSites } = await loadApprovedUnsentIssueSites(env.DB_ISSUES, issuesRes.as_on);
+  const [issuesRes, channels, members] = await Promise.all([
+    listSiteIssues(env.DB_ISSUES, null, true, now),
+    fetchAllChannels(env.DB_ISSUES),
+    listActiveMemberContacts(env.DB_ISSUES),
+  ]);
+  const { approved: approvedBySite, alreadySent: alreadySentIssueSites } = await loadApprovedUnsentIssueSites(env.DB_ISSUES, issuesRes.as_on);
+  const approvedIssueSites = new Set(approvedBySite.keys());
   const readyRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
   const heldCount = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 1).length;
   const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
@@ -450,6 +457,8 @@ export async function runDailyClientBriefJob(
     const sentBy = triggerSource === "cron" ? "10:00 AM cron" : "manual brief";
     const nowUtc = now.toISOString();
     await env.DB_ISSUES.batch([...sentIssueSites].map((site) => env.DB_ISSUES.prepare(siteIssueApprovalMarkSentSql).bind(nowUtc, sentBy, site, issuesRes.as_on)));
+    const excludePhones = dispatches.filter((d) => d.channel === "whatsapp" && d.target !== "").map((d) => d.target);
+    dispatches.push(...(await appendCronIssueAdminCopies({ env, members, sentSites: sentIssueSites, approvedBySite, readyRows, closedRows, signedUrls, excludePhones, asOn: issuesRes.as_on, now, fetcher })));
   }
   dispatches.push(...(await dispatchApprovedProgressAt1000(env, issuesRes.as_on, now, fetcher)));
 

@@ -1,5 +1,6 @@
 // Partner/ED & Admin WhatsApp tap-only approval, hold/update feedback loop & Virtual Group reply.
 import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
+import { notifyAllOtherAdmins } from "./approver-notify";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { resolveCanonicalIssueSite, setSiteIssueApproval } from "./site-issues-dispatch";
 import { HttpError } from "./http";
@@ -17,7 +18,6 @@ import {
   listProgressReportsByStatus,
   notifyOtherReviewers,
   notifySiteTeamOfProgressFeedback,
-  resolvePartnerEdReviewers,
   type PartnerEdReviewer,
 } from "./progress-workflow-dispatch";
 import {
@@ -31,6 +31,14 @@ import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import progressByIdSql from "./sql/progress_by_id.sql";
 import progressReviewMsgByWamidSql from "./sql/progress_review_msg_by_wamid.sql";
 import progressUpdateReviewSql from "./sql/progress_update_review.sql";
+import {
+  handleIssueChangesFeedbackReply,
+  promptIssueChangesRequired,
+  resolveLatestApprovalTarget,
+  sendPendingApprovalsMenu,
+  sendProgressApprovalCardById,
+  sendSingleIssueApprovalCard,
+} from "./whatsapp-approvals-flow";
 import { sendNativeText } from "./whatsapp-interactive-ui";
 import { getWhatsappSession, normalizePhoneE164, setWhatsappSessionPending } from "./whatsapp-session";
 
@@ -114,7 +122,7 @@ async function applyReportReviewDb(
 async function handleApproveCommand(
   env: WorkerEnv,
   reviewer: PartnerEdReviewer,
-  allReviewers: readonly PartnerEdReviewer[],
+  members: readonly MemberRow[],
   targets: readonly ProgressReportOut[],
   now: Date,
   fetcher: KeyFetcher,
@@ -135,16 +143,7 @@ async function handleApproveCommand(
   const statusPhrase = autoSentCount > 0 ? "approved, and the PDF has been sent to CEO & GM" : "approved. The PDF will be sent once CEO/GM numbers are added";
   await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${sitesCsv} ${statusPhrase}.`);
   if (autoSentCount === 0) {
-    await notifyOtherReviewers(
-      env,
-      allReviewers,
-      reviewer.phone,
-      sitesCsv,
-      `${reviewer.label} approved ${sitesCsv}.`,
-      `${reviewer.label} approved ${sitesCsv}.`,
-      now,
-      fetcher,
-    );
+    await notifyOtherReviewers(env, members, reviewer.phone, sitesCsv, `${reviewer.label} approved ${sitesCsv}.`, `${reviewer.label} approved ${sitesCsv}.`, now, fetcher);
   }
 }
 
@@ -152,7 +151,6 @@ async function handleHoldOrRejectCommand(opts: {
   readonly env: WorkerEnv;
   readonly members: readonly MemberRow[];
   readonly reviewer: PartnerEdReviewer;
-  readonly allReviewers: readonly PartnerEdReviewer[];
   readonly target: ProgressReportOut;
   readonly decision: "held" | "rejected";
   readonly reason: string;
@@ -160,7 +158,7 @@ async function handleHoldOrRejectCommand(opts: {
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<void> {
-  const { env, members, reviewer, allReviewers, target, decision, reason, msg, now, fetcher } = opts;
+  const { env, members, reviewer, target, decision, reason, msg, now, fetcher } = opts;
   const nowUtc = now.toISOString();
   await applyReportReviewDb(env.DB_ISSUES, target.report_id, decision, reviewer.label, reason, nowUtc, target.site_name);
   if (reason === "") {
@@ -170,14 +168,13 @@ async function handleHoldOrRejectCommand(opts: {
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
   await notifySiteFeedbackAndConfirm({ env, fetcher, members, reviewer, report: target, decision, feedback: reason, msg, now });
   const verb = decision === "rejected" ? "rejected" : "held";
-  await notifyOtherReviewers(env, allReviewers, reviewer.phone, target.site_name, `${reviewer.label} ${verb} ${target.site_name}: "${reason}"`, `${reviewer.label} ${verb} ${target.site_name}`, now, fetcher);
+  await notifyOtherReviewers(env, members, reviewer.phone, target.site_name, `${reviewer.label} ${verb} ${target.site_name}: "${reason}"`, `${reviewer.label} ${verb} ${target.site_name}: ${reason}`, now, fetcher);
 }
 
 async function handlePendingFeedbackReply(opts: {
   readonly env: WorkerEnv;
   readonly members: readonly MemberRow[];
   readonly reviewer: PartnerEdReviewer;
-  readonly allReviewers: readonly PartnerEdReviewer[];
   readonly reportId: string;
   readonly feedback: string;
   readonly defaultDecision: "held" | "rejected";
@@ -185,7 +182,7 @@ async function handlePendingFeedbackReply(opts: {
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<boolean> {
-  const { env, members, reviewer, allReviewers, reportId, feedback, defaultDecision, msg, now, fetcher } = opts;
+  const { env, members, reviewer, reportId, feedback, defaultDecision, msg, now, fetcher } = opts;
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
   if (raw === null) return false;
@@ -194,13 +191,30 @@ async function handlePendingFeedbackReply(opts: {
   const cleanFb = msg.buttonId.startsWith("adm_fb:") ? msg.buttonId.slice(7) : feedback;
   await applyReportReviewDb(env.DB_ISSUES, report.report_id, decision, reviewer.label, cleanFb, now.toISOString(), report.site_name);
   await notifySiteFeedbackAndConfirm({ env, fetcher, members, reviewer, report, decision, feedback: cleanFb, msg, now });
-  await notifyOtherReviewers(env, allReviewers, reviewer.phone, report.site_name, `${reviewer.label} feedback on ${report.site_name}: "${cleanFb}"`, `${reviewer.label} feedback on ${report.site_name}`, now, fetcher);
+  await notifyOtherReviewers(env, members, reviewer.phone, report.site_name, `${reviewer.label} requested changes on ${report.site_name}: "${cleanFb}"`, `${reviewer.label} requested changes: ${cleanFb}`, now, fetcher);
   return true;
+}
+
+async function promptProgressChangesRequired(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  reviewer: PartnerEdReviewer,
+  reportId: string,
+  siteName: string,
+  now: Date,
+): Promise<void> {
+  if (!isFinalApprover({ email: reviewer.email })) {
+    await sendNativeText(env, fetcher, reviewer.phone, `Only ${FINAL_APPROVER_LABEL} can request approval changes, sir.`);
+    return;
+  }
+  await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "admin_feedback", reportId, siteName, now, JSON.stringify({ decision: "held" }));
+  await sendNativeText(env, fetcher, reviewer.phone, `Please describe the changes required for ${siteName}'s Daily Progress, sir (you can type or send a voice note):`);
 }
 
 async function handleApproveIssueFromWhatsapp(
   env: WorkerEnv,
   reviewer: PartnerEdReviewer,
+  members: readonly MemberRow[],
   siteName: string,
   now: Date,
   fetcher: KeyFetcher,
@@ -217,29 +231,63 @@ async function handleApproveIssueFromWhatsapp(
   const actor: TeamMember = { email: reviewer.email, name: reviewer.name, role: "admin", allowedSites: [] };
   const res = await setSiteIssueApproval(env, actor, JSON.stringify({ site_name: canonical, decision: "approved" }), now, fetcher);
   const sent = (res.dispatch?.results ?? []).filter((r) => r.status === "sent" || r.status === "queued").length;
-  const tail = sent > 0 ? ", and the PDF has been sent to CEO & GM (with copy to approvers)" : ". The PDF will be sent once CEO/GM numbers are added";
+  const tail = sent > 0 ? ", and the PDF has been sent to CEO & GM (with copy to admins)" : ". The PDF will be sent once CEO/GM numbers are added";
   await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${canonical} Site Issue Sheet approved${tail}.`);
+  if (sent === 0) {
+    await notifyAllOtherAdmins({ env, members, actorPhone: reviewer.phone, siteName: canonical, messageText: `${reviewer.label} approved ${canonical} Site Issue Sheet.`, summaryParam: `${reviewer.label} approved ${canonical} issues.`, now, fetcher });
+  }
 }
 
-async function handleAdminReportButton(
+async function handleApprovalCardButton(
   id: string,
   reviewer: PartnerEdReviewer,
-  allReviewers: readonly PartnerEdReviewer[],
+  members: readonly MemberRow[],
   reviewables: readonly ProgressReportOut[],
   env: WorkerEnv,
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<boolean> {
   if (id.startsWith("adm:approve_issue:")) {
-    await handleApproveIssueFromWhatsapp(env, reviewer, id.slice(18), now, fetcher);
+    await handleApproveIssueFromWhatsapp(env, reviewer, members, id.slice(18), now, fetcher);
     return true;
   }
+  if (id.startsWith("adm:changes_issue:")) {
+    await promptIssueChangesRequired(env, fetcher, reviewer, id.slice(18), now);
+    return true;
+  }
+  if (id.startsWith("adm:review_issue:")) {
+    await sendSingleIssueApprovalCard(env, fetcher, reviewer.phone, id.slice(17), now);
+    return true;
+  }
+  if (id.startsWith("adm:review_prog:")) {
+    await sendProgressApprovalCardById(env, fetcher, reviewer.phone, id.slice(16));
+    return true;
+  }
+  if (id.startsWith("adm:changes_prog:")) {
+    const rid = id.slice(17);
+    const hit = reviewables.find((r) => r.report_id === rid);
+    const raw = hit === undefined ? await env.DB_ISSUES.prepare(progressByIdSql).bind(rid).first<RawProgressRow>() : null;
+    await promptProgressChangesRequired(env, fetcher, reviewer, rid, hit?.site_name ?? raw?.site_name ?? "site", now);
+    return true;
+  }
+  return false;
+}
+
+async function handleAdminReportButton(
+  id: string,
+  reviewer: PartnerEdReviewer,
+  members: readonly MemberRow[],
+  reviewables: readonly ProgressReportOut[],
+  env: WorkerEnv,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<boolean> {
+  if (await handleApprovalCardButton(id, reviewer, members, reviewables, env, now, fetcher)) return true;
   if (id.startsWith("adm_site_hold:") || id.startsWith("adm_site_upd:") || id.startsWith("adm:ask:")) {
     const rid = id.startsWith("adm:ask:") ? id.slice(8) : (id.split(":")[1] ?? "");
     const target = reviewables.find((r) => r.report_id === rid);
-    if (target !== undefined) {
-      await promptAdminFeedbackWithQuickButtons(env, fetcher, reviewer.phone, target, "held", now);
-    } else {
+    if (target !== undefined) await promptAdminFeedbackWithQuickButtons(env, fetcher, reviewer.phone, target, "held", now);
+    else {
       const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(rid).first<RawProgressRow>();
       if (raw !== null) await promptAdminFeedbackWithQuickButtons(env, fetcher, reviewer.phone, toOutReport(raw, env), "held", now);
     }
@@ -247,7 +295,7 @@ async function handleAdminReportButton(
   }
   if (id.startsWith("adm:approve:")) {
     const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(id.slice(12)).first<RawProgressRow>();
-    if (raw !== null) await handleApproveCommand(env, reviewer, allReviewers, [toOutReport(raw, env)], now, fetcher);
+    if (raw !== null) await handleApproveCommand(env, reviewer, members, [toOutReport(raw, env)], now, fetcher);
     return true;
   }
   if (id.startsWith("adm:pdf:")) {
@@ -261,18 +309,22 @@ async function handleAdminReportButton(
 async function handleAdminButtonAction(opts: {
   readonly msg: AdminInboundMsg;
   readonly reviewer: PartnerEdReviewer;
-  readonly allReviewers: readonly PartnerEdReviewer[];
+  readonly members: readonly MemberRow[];
   readonly reviewables: readonly ProgressReportOut[];
   readonly env: WorkerEnv;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<boolean> {
-  const { msg, reviewer, allReviewers, reviewables, env, now, fetcher } = opts;
+  const { msg, reviewer, members, reviewables, env, now, fetcher } = opts;
   const id = msg.buttonId;
   const txt = msg.messageText.trim();
+  if (id === "adm:pending_approvals" || /^(pending\s+approvals?|approvals?)$/i.test(txt)) {
+    await sendPendingApprovalsMenu(env, fetcher, reviewer, now);
+    return true;
+  }
   if (id === "adm:approve_all") {
     if (reviewables.length === 0) await sendNativeText(env, fetcher, reviewer.phone, "All pending sheets are already approved, sir.");
-    else await handleApproveCommand(env, reviewer, allReviewers, reviewables, now, fetcher);
+    else await handleApproveCommand(env, reviewer, members, reviewables, now, fetcher);
     return true;
   }
   if (id === "adm:hold_pick" || /^hold\s*\/\s*reject(\s+a)?\s+site$/i.test(txt)) {
@@ -289,13 +341,10 @@ async function handleAdminButtonAction(opts: {
     await sendNativeText(env, fetcher, reviewer.phone, `Type or send a voice note for the ${siteName} team, sir:`);
     return true;
   }
-  return handleAdminReportButton(id, reviewer, allReviewers, reviewables, env, now, fetcher);
+  return handleAdminReportButton(id, reviewer, members, reviewables, env, now, fetcher);
 }
 
 function resolveAnyAdminAsReviewer(members: readonly MemberRow[], phone: string): PartnerEdReviewer | undefined {
-  const reviewers = resolvePartnerEdReviewers(members);
-  const hit = reviewers.find((r) => r.phone !== "" && r.phone === phone);
-  if (hit !== undefined) return hit;
   const admin = members.find((m) => m.role === "admin" && normalizePhoneE164(m.whatsapp_phone) === phone);
   if (admin === undefined) return undefined;
   return { email: admin.email, name: admin.name, label: admin.name.trim() || "Admin", phone };
@@ -310,58 +359,102 @@ function parseDecisionPayload(raw: string): "held" | "rejected" {
   }
 }
 
+const EXIT_SESSION_WORDS = /^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site|pending approvals?|approvals?|cancel)$/i;
+
+async function tryHandleQuickApprovalText(opts: {
+  readonly txt: string;
+  readonly msg: AdminInboundMsg;
+  readonly reviewer: PartnerEdReviewer;
+  readonly members: readonly MemberRow[];
+  readonly reviewables: readonly ProgressReportOut[];
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<boolean> {
+  const { txt, msg, reviewer, members, reviewables, env, now, fetcher } = opts;
+  const issueApproveMatch = /^approve\s+issues?\s+(.+)$/i.exec(txt);
+  if (issueApproveMatch !== null) {
+    await handleApproveIssueFromWhatsapp(env, reviewer, members, issueApproveMatch[1]!, now, fetcher);
+    return true;
+  }
+  if (/^changes?\s+required$/i.test(txt)) {
+    const target = await resolveLatestApprovalTarget(env.DB_ISSUES, reviewer.phone, msg.replyToMsgId);
+    if (target?.kind === "issue") await promptIssueChangesRequired(env, fetcher, reviewer, target.siteName, now);
+    else if (target?.kind === "progress") await promptProgressChangesRequired(env, fetcher, reviewer, target.reportId, target.siteName, now);
+    else await sendPendingApprovalsMenu(env, fetcher, reviewer, now);
+    return true;
+  }
+  if (!/^approve$/i.test(txt)) return false;
+  const target = await resolveLatestApprovalTarget(env.DB_ISSUES, reviewer.phone, msg.replyToMsgId);
+  if (target?.kind === "issue") {
+    await handleApproveIssueFromWhatsapp(env, reviewer, members, target.siteName, now, fetcher);
+    return true;
+  }
+  const hit = target?.kind === "progress" ? reviewables.find((r) => r.report_id === target.reportId) : undefined;
+  if (hit !== undefined) {
+    await handleApproveCommand(env, reviewer, members, [hit], now, fetcher);
+    return true;
+  }
+  if (reviewables.length === 0) {
+    await sendPendingApprovalsMenu(env, fetcher, reviewer, now);
+    return true;
+  }
+  return false;
+}
+
 async function tryHandleSessionOrIssueText(opts: {
   readonly msg: AdminInboundMsg;
   readonly reviewer: PartnerEdReviewer;
   readonly members: readonly MemberRow[];
+  readonly reviewables: readonly ProgressReportOut[];
   readonly session: Awaited<ReturnType<typeof getWhatsappSession>>;
   readonly senderPhone: string;
   readonly env: WorkerEnv;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<boolean> {
-  const { msg, reviewer, members, session, senderPhone, env, now, fetcher } = opts;
-  if (session !== null && session.pending_action === "reply_to_site" && session.pending_site !== "") {
-    if (/^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site|cancel)$/i.test(msg.messageText.trim())) {
+  const { msg, reviewer, members, reviewables, session, senderPhone, env, now, fetcher } = opts;
+  const txt = msg.messageText.trim();
+  const action = session?.pending_action ?? "";
+  const site = session?.pending_site ?? "";
+  if ((action === "reply_to_site" || action === "admin_issue_changes") && site !== "") {
+    if (EXIT_SESSION_WORDS.test(txt)) {
       await setWhatsappSessionPending(env.DB_ISSUES, senderPhone, "", "", "", now, "");
-      return /^cancel$/i.test(msg.messageText.trim());
+      return /^cancel$/i.test(txt);
     }
-    return relayAdminReplyToSiteTeam({ env, fetcher, members, adminName: reviewer.label, adminPhone: reviewer.phone, siteName: session.pending_site, msg, now });
+    if (action === "admin_issue_changes") {
+      return handleIssueChangesFeedbackReply({ env, fetcher, members, reviewer, siteName: site, msg, now });
+    }
+    return relayAdminReplyToSiteTeam({ env, fetcher, members, adminName: reviewer.label, adminPhone: reviewer.phone, siteName: site, msg, now });
   }
-  const issueApproveMatch = /^approve\s+issues?\s+(.+)$/i.exec(msg.messageText.trim());
-  if (issueApproveMatch !== null) {
-    await handleApproveIssueFromWhatsapp(env, reviewer, issueApproveMatch[1]!, now, fetcher);
-    return true;
-  }
-  return false;
+  return tryHandleQuickApprovalText({ txt, msg, reviewer, members, reviewables, env, now, fetcher });
 }
 
 async function dispatchReviewCommand(opts: {
   readonly cmd: ParsedReviewCmd;
   readonly msg: AdminInboundMsg;
   readonly reviewer: PartnerEdReviewer;
-  readonly allReviewers: readonly PartnerEdReviewer[];
   readonly members: readonly MemberRow[];
   readonly reviewables: readonly ProgressReportOut[];
   readonly env: WorkerEnv;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<void> {
-  const { cmd, msg, reviewer, allReviewers, members, reviewables, env, now, fetcher } = opts;
+  const { cmd, msg, reviewer, members, reviewables, env, now, fetcher } = opts;
   const resolved = await resolveTargetReports(env.DB_ISSUES, cmd, msg.replyToMsgId, reviewables);
   if (typeof resolved === "string") {
     if (cmd.decision === "approved" && !cmd.approveAll && cmd.siteHint !== "") {
       const issueSite = await resolveCanonicalIssueSite(env, cmd.siteHint, now);
       if (issueSite !== null) {
-        await handleApproveIssueFromWhatsapp(env, reviewer, issueSite, now, fetcher);
+        await handleApproveIssueFromWhatsapp(env, reviewer, members, issueSite, now, fetcher);
         return;
       }
     }
     await sendNativeText(env, fetcher, reviewer.phone, resolved);
     return;
   }
-  if (cmd.decision === "approved") await handleApproveCommand(env, reviewer, allReviewers, resolved, now, fetcher);
-  else await handleHoldOrRejectCommand({ env, members, reviewer, allReviewers, target: resolved[0]!, decision: cmd.decision, reason: cmd.reason, msg, now, fetcher });
+  if (cmd.decision === "approved") await handleApproveCommand(env, reviewer, members, resolved, now, fetcher);
+  else await handleHoldOrRejectCommand({ env, members, reviewer, target: resolved[0]!, decision: cmd.decision, reason: cmd.reason, msg, now, fetcher });
 }
 
 export async function tryHandleProgressReviewWebhook(
@@ -374,28 +467,27 @@ export async function tryHandleProgressReviewWebhook(
   const senderPhone = normalizePhoneE164(msg.senderPhone);
   const reviewer = resolveAnyAdminAsReviewer(members, senderPhone);
   if (reviewer === undefined) return false;
-  const allReviewers = resolvePartnerEdReviewers(members);
   const [pending, held, session] = await Promise.all([
     listProgressReportsByStatus(env.DB_ISSUES, env, "pending"),
     listProgressReportsByStatus(env.DB_ISSUES, env, "held"),
     getWhatsappSession(env.DB_ISSUES, senderPhone),
   ]);
   const reviewables = [...pending, ...held];
-  if (await handleAdminButtonAction({ msg, reviewer, allReviewers, reviewables, env, now, fetcher })) return true;
-  if (await tryHandleSessionOrIssueText({ msg, reviewer, members, session, senderPhone, env, now, fetcher })) return true;
+  if (await handleAdminButtonAction({ msg, reviewer, members, reviewables, env, now, fetcher })) return true;
+  if (await tryHandleSessionOrIssueText({ msg, reviewer, members, reviewables, session, senderPhone, env, now, fetcher })) return true;
 
   const cmd = parseReviewCommand(msg.messageText, reviewables);
   if (cmd !== null) {
-    await dispatchReviewCommand({ cmd, msg, reviewer, allReviewers, members, reviewables, env, now, fetcher });
+    await dispatchReviewCommand({ cmd, msg, reviewer, members, reviewables, env, now, fetcher });
     return true;
   }
 
   if (session !== null && (session.pending_action === "admin_feedback" || session.pending_action === "feedback") && session.pending_ref_id !== "") {
-    if (/^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site)$/i.test(msg.messageText.trim())) {
+    if (/^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site|pending approvals?|approvals?)$/i.test(msg.messageText.trim())) {
       await setWhatsappSessionPending(env.DB_ISSUES, senderPhone, "", "", "", now, "");
       return false;
     }
-    return handlePendingFeedbackReply({ env, members, reviewer, allReviewers, reportId: session.pending_ref_id, feedback: msg.messageText.trim(), defaultDecision: parseDecisionPayload(session.pending_payload_json), msg, now, fetcher });
+    return handlePendingFeedbackReply({ env, members, reviewer, reportId: session.pending_ref_id, feedback: msg.messageText.trim(), defaultDecision: parseDecisionPayload(session.pending_payload_json), msg, now, fetcher });
   }
   return false;
 }

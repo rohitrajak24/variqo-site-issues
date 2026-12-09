@@ -463,8 +463,9 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const subSlice = waBodies.slice(beforeSub);
     expect(subSlice.some((b) => b.includes("919800007701") && b.includes("SAB Engineer submitted SAB"))).toBe(true);
     expect(subSlice.some((b) => b.includes("919800007702") && b.includes("SAB Engineer submitted SAB"))).toBe(true);
+    expect(subSlice.some((b) => b.includes("919800007703") && b.includes("SAB Engineer submitted SAB"))).toBe(true);
 
-    // 5c. Fresh Daily Progress submit from Web immediately notifies Vinay Sir & Prasoon Sir with PDF
+    // 5c. Fresh Daily Progress submit from Web immediately notifies ALL admins (Vinay, Prasoon & FYI to Rohit) with PDF
     const beforeFreshProg = waBodies.length;
     const freshProgRes = await handleRequest(
       new Request("http://localhost/api/v2/progress", {
@@ -480,8 +481,9 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const freshProgSlice = waBodies.slice(beforeFreshProg);
     expect(freshProgSlice.some((b) => b.includes("919800007701") && b.includes("Daily Progress for Approval"))).toBe(true);
     expect(freshProgSlice.some((b) => b.includes("919800007702") && b.includes("Daily Progress for Approval"))).toBe(true);
+    expect(freshProgSlice.some((b) => b.includes("919800007703") && b.includes("Daily Progress Submitted"))).toBe(true);
 
-    // 6. Prasoon Sir (ED) approves Progress; Vinay Sir (Partner) approves SAB Issue Sheet -> BOTH auto-send to CEO & GM + send copies to Vinay Sir & Prasoon Sir!
+    // 6. Prasoon Sir (ED) approves Progress; Vinay Sir (Partner) approves SAB Issue Sheet -> BOTH auto-send to CEO & GM + send copies to ALL admins!
     const gmEnvBase = { ...metaEnvBase, GM_PLANNING_TARGET: "+919800007788" } satisfies Partial<WorkerEnv>;
     const beforeAuto = waBodies.length;
     const edApp = await handleRequest(
@@ -491,7 +493,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     );
     expect(edApp.status).toBe(200);
     const edAppJson = (await edApp.json()) as { report: { dispatched_to_ceo_at: string }; dispatch?: { sent_count: number } };
-    expect(edAppJson.dispatch?.sent_count).toBe(4);
+    expect(edAppJson.dispatch?.sent_count).toBeGreaterThanOrEqual(5);
     expect(edAppJson.report.dispatched_to_ceo_at).not.toBe("");
 
     const vinayApp = await handleRequest(
@@ -505,8 +507,9 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(autoSlice.filter((b) => b.includes("919800007788")).length).toBe(2);
     expect(autoSlice.filter((b) => b.includes("919800007701") && b.includes("Copy attached for your records")).length).toBe(2);
     expect(autoSlice.filter((b) => b.includes("919800007702") && b.includes("Copy attached for your records")).length).toBe(2);
+    expect(autoSlice.filter((b) => b.includes("919800007703") && b.includes("Copy attached for your records")).length).toBe(2);
 
-    // 7. Manual resend supports CEO only, GM only, or Both — and also copies Vinay Sir & Prasoon Sir
+    // 7. Manual resend supports CEO only, GM only, or Both — and also copies ALL admins
     const beforeOnly = waBodies.length;
     const ceoOnlyRes = await handleRequest(
       new Request("http://localhost/api/v2/admin/issues/send", { method: "POST", body: JSON.stringify({ site_name: "SAB", audience: "ceo_only" }) }),
@@ -519,6 +522,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(onlySlice.some((b) => b.includes("919800007788"))).toBe(false);
     expect(onlySlice.some((b) => b.includes("919800007701") && b.includes("Copy attached for your records"))).toBe(true);
     expect(onlySlice.some((b) => b.includes("919800007702") && b.includes("Copy attached for your records"))).toBe(true);
+    expect(onlySlice.some((b) => b.includes("919800007703") && b.includes("Copy attached for your records"))).toBe(true);
 
     const beforeGmOnly = waBodies.length;
     const gmOnlyRes = await handleRequest(
@@ -532,6 +536,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(gmSlice.some((b) => b.includes("919800007788"))).toBe(true);
     expect(gmSlice.some((b) => b.includes("919800007701") && b.includes("Copy attached for your records"))).toBe(true);
     expect(gmSlice.some((b) => b.includes("919800007702") && b.includes("Copy attached for your records"))).toBe(true);
+    expect(gmSlice.some((b) => b.includes("919800007703") && b.includes("Copy attached for your records"))).toBe(true);
 
     // 8. Editing an issue on SAB auto-revokes today's Site Issue approval -> manual CEO send is blocked (409) until re-approved,
     // and Vinay Sir can re-approve via WhatsApp button adm:approve_issue:SAB!
@@ -655,5 +660,97 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(reappOff.status).toBe(200);
     const clearedRow = await TEST_ENV.DB_ISSUES.prepare("SELECT last_sent_utc, last_sent_by FROM site_issue_approvals WHERE site_name = 'SAB' AND approval_date = '2026-12-07'").first<{ last_sent_utc: string; last_sent_by: string }>();
     expect(clearedRow).toEqual({ last_sent_utc: "", last_sent_by: "" });
+
+    // 12. WhatsApp Pending Approvals button + "Approve" / "Changes Required" interactive flow for Vinay Sir & Prasoon Sir + admin visibility
+    const sendWh = async (from: string, payload: Record<string, unknown>) => {
+      const r = await handleRequest(
+        new Request("http://localhost/api/v2/whatsapp/webhook", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: "Admin" } }], messages: [{ id: `wh_${waBodies.length}`, from, ...payload }] } }] }] }),
+        }),
+        localEnv("partner@variqo.in", gmEnvBase),
+        { now: () => NOW, keyFetcher: mockMeta },
+      );
+      expect(r.status).toBe(200);
+    };
+
+    // Vinay Sir sees Pending Approvals as Button #1; Rohit does not
+    const beforeMenus = waBodies.length;
+    await sendWh("919800007701", { type: "text", text: { body: "hi" } });
+    await sendWh("919800007703", { type: "text", text: { body: "hi" } });
+    const menuSlice = waBodies.slice(beforeMenus);
+    expect(menuSlice.some((b) => b.includes("919800007701") && b.includes("adm:pending_approvals"))).toBe(true);
+    expect(menuSlice.some((b) => b.includes("919800007703") && b.includes("adm:pending_approvals"))).toBe(false);
+
+    // Revoke SAB so Pending Approvals contains both SAB Issues and pending Progress; tapping Pending Approvals lists SAB Issues
+    await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/approve", { method: "POST", body: JSON.stringify({ site_name: "SAB", decision: "revoked" }) }),
+      localEnv("partner@variqo.in", { ...gmEnvBase, WHATSAPP_TRANSPORT: "off" }),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    const beforePend = waBodies.length;
+    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "adm:pending_approvals", title: "Pending Approvals" } } });
+    expect(waBodies.slice(beforePend).some((b) => b.includes("adm:review_issue:SAB"))).toBe(true);
+
+    const beforeCard = waBodies.length;
+    await sendWh("919800007701", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: "adm:review_issue:SAB", title: "SAB Issues" } } });
+    const cardSlice = waBodies.slice(beforeCard);
+    expect(cardSlice.some((b) => b.includes("adm:approve_issue:SAB") && b.includes("adm:changes_issue:SAB"))).toBe(true);
+
+    // Tapping Changes Required prompts to define changes; replying forwards to SAB team & notifies Prasoon Sir + Rohit
+    const beforePrompt = waBodies.length;
+    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "adm:changes_issue:SAB", title: "Changes Required" } } });
+    expect(waBodies.slice(beforePrompt).at(-1)).toContain("Please describe the changes required for SAB's Site Issue Sheet");
+
+    const beforeFbText = waBodies.length;
+    await sendWh("919800007701", { type: "text", text: { body: "Update Pier P12 date" } });
+    const fbSlice = waBodies.slice(beforeFbText);
+    expect(fbSlice.some((b) => b.includes("919800007704") && b.includes("Update Pier P12 date"))).toBe(true);
+    expect(fbSlice.some((b) => b.includes("919800007702") && b.includes("Update Pier P12 date"))).toBe(true);
+    expect(fbSlice.some((b) => b.includes("919800007703") && b.includes("Update Pier P12 date"))).toBe(true);
+
+    // Plain "Approve" after a fresh site submission approves that exact site via progress_review_messages
+    const submitLater = new Date(NOW.getTime() + 5000);
+    await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues/submit-review", { method: "POST", body: JSON.stringify({ site_name: "SAB" }) }),
+      localEnv("sab.eng@variqo.in", metaEnvBase),
+      { now: () => submitLater, keyFetcher: mockMeta },
+    );
+    const beforePlainApp = waBodies.length;
+    const plainRes = await handleRequest(
+      new Request("http://localhost/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: "Prasoon Sir" } }], messages: [{ id: `wh_${waBodies.length}`, from: "919800007702", type: "text", text: { body: "Approve" } }] } }] }] }),
+      }),
+      localEnv("ed@variqo.in", gmEnvBase),
+      { now: () => new Date(NOW.getTime() + 6000), keyFetcher: mockMeta },
+    );
+    expect(plainRes.status).toBe(200);
+    const plainSlice = waBodies.slice(beforePlainApp);
+    expect(plainSlice.some((b) => b.includes("919800007702") && b.includes("SAB Site Issue Sheet approved"))).toBe(true);
+    expect(plainSlice.some((b) => b.includes("919800007799"))).toBe(true);
+
+    // Changes Required on a pending Daily Progress report prompts cleanly and notifies site team + all admins
+    const p2Save = await handleRequest(
+      new Request("http://localhost/api/v2/progress", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...SAMPLE_PROGRESS, site_name: "SAB", report_date: "2026-12-08" }),
+      }),
+      localEnv("sab.eng@variqo.in", metaEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    const p2Id = ((await p2Save.json()) as { report: { report_id: string } }).report.report_id;
+    const beforeProgChg = waBodies.length;
+    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `adm:changes_prog:${p2Id}`, title: "Changes Required" } } });
+    expect(waBodies.slice(beforeProgChg).at(-1)).toContain("Please describe the changes required for SAB's Daily Progress");
+    const beforeProgFb = waBodies.length;
+    await sendWh("919800007701", { type: "text", text: { body: "Re-check DBM qty" } });
+    const progFbSlice = waBodies.slice(beforeProgFb);
+    expect(progFbSlice.some((b) => b.includes("919800007704") && b.includes("Re-check DBM qty"))).toBe(true);
+    expect(progFbSlice.some((b) => b.includes("919800007702") && b.includes("Re-check DBM qty"))).toBe(true);
+    expect(progFbSlice.some((b) => b.includes("919800007703") && b.includes("Re-check DBM qty"))).toBe(true);
   });
 });

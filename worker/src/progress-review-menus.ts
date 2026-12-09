@@ -97,8 +97,8 @@ export async function sendReportPdfToAdmin(
   await sendInteractiveButtons(env, fetcher, reviewerPhone, {
     body: `Action for ${report.site_name}:`,
     buttons: [
-      { id: `adm:approve:${report.report_id}`, title: `Approve ${report.site_name}`.slice(0, 20) },
-      { id: `adm_site_upd:${report.report_id}`, title: "Request Update" },
+      { id: `adm:approve:${report.report_id}`, title: "Approve" },
+      { id: `adm:changes_prog:${report.report_id}`, title: "Changes Required" },
       { id: `adm:reply_site:${report.site_name}`, title: `Reply ${report.site_name}`.slice(0, 20) },
     ],
   });

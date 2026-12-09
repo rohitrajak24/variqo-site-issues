@@ -35,3 +35,30 @@ export function resolvePartnerEdReviewers(members: readonly MemberRow[]): Partne
   }
   return out;
 }
+
+export interface AdminWhatsappContact {
+  readonly email: string;
+  readonly name: string;
+  readonly label: string;
+  readonly phone: string;
+  readonly isFinalApprover: boolean;
+}
+
+export function resolveAllAdminContacts(members: readonly MemberRow[]): AdminWhatsappContact[] {
+  const seen = new Set<string>();
+  const out: AdminWhatsappContact[] = [];
+  for (const m of members) {
+    if (m.role !== "admin") continue;
+    const phone = normalizePhoneE164(m.whatsapp_phone);
+    if (phone === "" || seen.has(phone)) continue;
+    seen.add(phone);
+    out.push({
+      email: m.email,
+      name: m.name,
+      label: m.name.trim() || m.email,
+      phone,
+      isFinalApprover: isFinalApprover(m),
+    });
+  }
+  return out;
+}

@@ -1,11 +1,11 @@
-// Batched Partner/ED 09:30 AM progress review, site feedback fan-out & 10:00 AM approved CEO/GM dispatch.
-import { resolvePartnerEdReviewers, type PartnerEdReviewer } from "./approval-gate";
-import { notifyApproversOfProgressSubmission } from "./approver-notify";
+// Batched 09:30 AM progress review for all admins, site feedback fan-out & 10:00 AM approved CEO/GM dispatch.
+import { resolveAllAdminContacts, resolvePartnerEdReviewers, type AdminWhatsappContact, type PartnerEdReviewer } from "./approval-gate";
+import { approvalTemplateName, notifyAllOtherAdmins, notifyApproversOfProgressSubmission, sendApproverCopyPdf } from "./approver-notify";
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { HttpError } from "./http";
-import { listActiveMemberContacts } from "./members";
+import { listActiveMemberContacts, type MemberRow } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
 import { calcProgressPct } from "./progress-card-svg";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
@@ -16,7 +16,7 @@ import progressReviewMsgInsertSql from "./sql/progress_review_msg_insert.sql";
 import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
 import { firstName, sendInteractiveButtons, sendSmartInteractiveOrTemplate } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
-import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
+import { sendSmartWhatsapp } from "./whatsapp-session";
 
 export { resolvePartnerEdReviewers, type PartnerEdReviewer };
 
@@ -83,7 +83,7 @@ export async function notifySiteTeamOfProgressFeedback(
 
 export async function notifyOtherReviewers(
   env: WorkerEnv,
-  reviewers: readonly PartnerEdReviewer[],
+  members: readonly MemberRow[],
   actorPhone: string,
   siteName: string,
   messageText: string,
@@ -91,28 +91,7 @@ export async function notifyOtherReviewers(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<void> {
-  const actorNorm = normalizePhoneE164(actorPhone);
-  const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
-  const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
-  for (const r of reviewers) {
-    if (r.phone === "" || r.phone === actorNorm) continue;
-    await sendSmartWhatsapp(
-      env,
-      {
-        refId: newAutoId("PRN", now),
-        siteName,
-        channelKey: "progress_review_sync",
-        recipientName: r.name,
-        recipientRole: "internal",
-        target: r.phone,
-        messageText,
-        templateParams: [sanitizeParam(siteName, 100), sanitizeParam(summaryParam, 200), sanitizeParam(portalUrl, 200)],
-        templateName: nudgeTpl,
-      },
-      fetcher,
-      now,
-    );
-  }
+  await notifyAllOtherAdmins({ env, members, actorPhone, siteName, messageText, summaryParam, now, fetcher });
 }
 
 export async function notifyPartnerEdOfProgressResubmission(
@@ -154,6 +133,71 @@ function buildSiteProgressReviewPayload(
   return { messageText, templateParams };
 }
 
+async function dispatchBatchedReviewToAdmin(opts: {
+  readonly env: WorkerEnv;
+  readonly admin: AdminWhatsappContact;
+  readonly pending: readonly ProgressReportOut[];
+  readonly portalUrl: string;
+  readonly briefTpl: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<PendingDispatchRecord[]> {
+  const { env, admin, pending, portalUrl, briefTpl, now, fetcher } = opts;
+  const records: PendingDispatchRecord[] = [];
+  let anyFree = false;
+  for (const rep of pending) {
+    const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
+    const pdfFilename = `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`;
+    const prompt = buildSiteProgressReviewPayload(rep, portalUrl);
+    const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
+    const msgText = admin.isFinalApprover
+      ? prompt.messageText
+      : `FYI: ${rep.site_name} — Daily Progress (${formatShortDate(rep.report_date)}) is pending Vinay Sir / Prasoon Sir review (${pct}% achieved).`;
+    const refId = newAutoId("PRV", now);
+    const out = await sendSmartWhatsapp(
+      env,
+      {
+        refId,
+        siteName: rep.site_name,
+        channelKey: admin.isFinalApprover ? "progress_partner_ed_review" : "progress_review_fyi",
+        recipientName: admin.name,
+        recipientRole: "internal",
+        target: admin.phone,
+        messageText: msgText,
+        templateParams: prompt.templateParams,
+        templateName: admin.isFinalApprover ? approvalTemplateName(env) : briefTpl,
+        mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" },
+      },
+      fetcher,
+      now,
+    );
+    if (out.usedFreeWindow) anyFree = true;
+    if (admin.isFinalApprover && out.providerMsgId !== "") {
+      await env.DB_ISSUES.prepare(progressReviewMsgInsertSql)
+        .bind(out.providerMsgId, rep.report_id, rep.site_name, admin.phone, now.toISOString())
+        .run();
+    }
+    records.push(
+      buildDispatchRecord(
+        refId,
+        { scopeKey: `progress_review_${siteSlug(rep.site_name).toLowerCase()}`, scopeLabel: `09:30 AM Progress Review - ${rep.site_name} (${admin.label})`, recipientName: admin.name, channel: "whatsapp", target: admin.phone, r2Key: "", issueCount: 1, highCount: 0 },
+        out,
+      ),
+    );
+  }
+  if (admin.isFinalApprover && anyFree) {
+    await sendInteractiveButtons(env, fetcher, admin.phone, {
+      body: `Review ${pending.map((r) => r.site_name).join(", ")}:`,
+      buttons: [
+        { id: "adm:approve_all", title: "Approve All" },
+        { id: "adm:update_pick", title: "Changes Required" },
+        { id: "adm:hold_pick", title: "Hold / Reject Site" },
+      ],
+    });
+  }
+  return records;
+}
+
 export async function sendBatchedProgressReviewToPartnerEd(
   env: WorkerEnv,
   _asOn: string,
@@ -163,60 +207,14 @@ export async function sendBatchedProgressReviewToPartnerEd(
   const pending = await listProgressReportsByStatus(env.DB_ISSUES, env, "pending");
   if (pending.length === 0) return [];
   const members = await listActiveMemberContacts(env.DB_ISSUES);
-  const reviewers = resolvePartnerEdReviewers(members).filter((r) => r.phone !== "");
-  if (reviewers.length === 0) return [];
+  const admins = resolveAllAdminContacts(members);
+  if (admins.length === 0) return [];
 
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const records: PendingDispatchRecord[] = [];
-  for (const rev of reviewers) {
-    let anyFree = false;
-    for (const rep of pending) {
-      const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
-      const pdfFilename = `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`;
-      const prompt = buildSiteProgressReviewPayload(rep, portalUrl);
-      const refId = newAutoId("PRV", now);
-      const out = await sendSmartWhatsapp(
-        env,
-        {
-          refId,
-          siteName: rep.site_name,
-          channelKey: "progress_partner_ed_review",
-          recipientName: rev.name,
-          recipientRole: "internal",
-          target: rev.phone,
-          messageText: prompt.messageText,
-          templateParams: prompt.templateParams,
-          templateName: briefTpl,
-          mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" },
-        },
-        fetcher,
-        now,
-      );
-      if (out.usedFreeWindow) anyFree = true;
-      if (out.providerMsgId !== "") {
-        await env.DB_ISSUES.prepare(progressReviewMsgInsertSql)
-          .bind(out.providerMsgId, rep.report_id, rep.site_name, rev.phone, now.toISOString())
-          .run();
-      }
-      records.push(
-        buildDispatchRecord(
-          refId,
-          { scopeKey: `progress_review_${siteSlug(rep.site_name).toLowerCase()}`, scopeLabel: `09:30 AM Progress Review - ${rep.site_name} (${rev.label})`, recipientName: rev.name, channel: "whatsapp", target: rev.phone, r2Key: "", issueCount: 1, highCount: 0 },
-          out,
-        ),
-      );
-    }
-    if (anyFree) {
-      await sendInteractiveButtons(env, fetcher, rev.phone, {
-        body: `Review ${pending.map((r) => r.site_name).join(", ")}:`,
-        buttons: [
-          { id: "adm:approve_all", title: "Approve All" },
-          { id: "adm:hold_pick", title: "Hold / Reject Site" },
-          { id: "adm:update_pick", title: "Request Update" },
-        ],
-      });
-    }
+  for (const admin of admins) {
+    records.push(...(await dispatchBatchedReviewToAdmin({ env, admin, pending, portalUrl, briefTpl, now, fetcher })));
   }
   return records;
 }
@@ -347,6 +345,47 @@ async function dispatchGmApprovedBatch(
   return records;
 }
 
+async function appendProgressCronAdminCopies(opts: {
+  readonly env: WorkerEnv;
+  readonly members: readonly MemberRow[];
+  readonly unsent: readonly ProgressReportOut[];
+  readonly dispatchedIds: ReadonlySet<string>;
+  readonly excludePhones: readonly string[];
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<PendingDispatchRecord[]> {
+  const { env, members, unsent, dispatchedIds, excludePhones, now, fetcher } = opts;
+  const records: PendingDispatchRecord[] = [];
+  for (const rep of unsent) {
+    if (!dispatchedIds.has(rep.report_id)) continue;
+    const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
+    const copies = await sendApproverCopyPdf({
+      env,
+      members,
+      siteName: rep.site_name,
+      asOn: rep.report_date,
+      sheetTitle: "Daily Progress",
+      approvedByName: rep.reviewed_by || "Partner/ED",
+      audienceLabel: "CEO & GM",
+      pdfBytes,
+      filename: `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`,
+      excludePhones,
+      now,
+      fetcher,
+    });
+    for (const c of copies) {
+      records.push(
+        buildDispatchRecord(
+          newAutoId("APC", now),
+          { scopeKey: `approver_copy_prog_${siteSlug(rep.site_name).toLowerCase()}`, scopeLabel: `${rep.site_name} Progress (Approver Copy)`, recipientName: c.recipient_name, channel: "whatsapp", target: c.target, r2Key: "", issueCount: 1, highCount: 0 },
+          { status: c.status, transport: c.transport, providerMsgId: c.providerMsgId, errorDetail: c.error_detail },
+        ),
+      );
+    }
+  }
+  return records;
+}
+
 export async function dispatchApprovedProgressAt1000(
   env: WorkerEnv,
   _asOn: string,
@@ -356,7 +395,7 @@ export async function dispatchApprovedProgressAt1000(
   const approved = await listProgressReportsByStatus(env.DB_ISSUES, env, "approved");
   const unsent = approved.filter((r) => r.dispatched_to_ceo_at === "");
   if (unsent.length === 0) return [];
-  const channels = await fetchAllChannels(env.DB_ISSUES);
+  const [channels, members] = await Promise.all([fetchAllChannels(env.DB_ISSUES), listActiveMemberContacts(env.DB_ISSUES)]);
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const records: PendingDispatchRecord[] = [];
   const dispatchedIds = new Set<string>();
@@ -367,6 +406,8 @@ export async function dispatchApprovedProgressAt1000(
   if (dispatchedIds.size > 0 && normalizeTransport(env.WHATSAPP_TRANSPORT) !== "off") {
     const nowUtc = now.toISOString();
     await env.DB_ISSUES.batch([...dispatchedIds].map((rid) => env.DB_ISSUES.prepare(progressMarkDispatchedSql).bind(nowUtc, rid)));
+    const excludePhones = records.filter((r) => r.channel === "whatsapp" && r.target !== "").map((r) => r.target);
+    records.push(...(await appendProgressCronAdminCopies({ env, members, unsent, dispatchedIds, excludePhones, now, fetcher })));
   }
   return records;
 }
