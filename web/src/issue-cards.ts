@@ -38,6 +38,7 @@ export interface CardOpts {
   readonly isAdmin: boolean;
   readonly canHold: boolean;
   readonly onUpdate: (row: SiteIssueRow) => void;
+  readonly onEdit?: (row: SiteIssueRow) => void;
   readonly onNoChange: (row: SiteIssueRow) => void;
   readonly onResolve: (row: SiteIssueRow) => void;
   readonly onToggleHold: (row: SiteIssueRow) => void;
@@ -88,8 +89,13 @@ function cardActions(row: SiteIssueRow, opts: CardOpts): HTMLElement {
   const kids: HTMLElement[] = [];
   if (row.resolved === 0) {
     kids.push(btn("btn btn-no-change", ["No change"], () => opts.onNoChange(row), { "data-action": "confirm-no-change", "aria-label": `No change on ${row.site_name}: ${row.issue}` }));
+    kids.push(btn("btn btn-update", ["Update"], () => opts.onUpdate(row), { "data-action": "update-issue" }));
+    if (opts.onEdit !== undefined) {
+      kids.push(btn("btn btn-ghost", ["Edit"], () => opts.onEdit!(row), { "data-action": "edit-issue" }));
+    }
+  } else {
+    kids.push(btn("btn btn-update", ["Reopen / edit"], () => (opts.onEdit ?? opts.onUpdate)(row), { "data-action": "update-issue" }));
   }
-  kids.push(btn("btn btn-update", [row.resolved === 0 ? "Update" : "Reopen / edit"], () => opts.onUpdate(row), { "data-action": "update-issue" }));
   if (row.resolved === 0) {
     kids.push(btn("btn btn-resolve", ["Resolve"], () => opts.onResolve(row), { "data-action": "resolve-issue" }));
     if (opts.canHold) {

@@ -20,9 +20,10 @@ import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
 import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
-import { firstName, sendInteractiveButtons } from "./whatsapp-interactive-ui";
+import { firstName, sendInteractiveButtons, sendNativeText } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
-import { recordInboundSession } from "./whatsapp-session";
+import { getWhatsappSession, recordInboundSession, setWhatsappSessionPending } from "./whatsapp-session";
+import { sendSiteIssuesMenu, tryHandleSiteIssueAction } from "./whatsapp-site-issues-flow";
 import { tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
 
 export interface ClientWhatsappMessageRow {
@@ -403,12 +404,52 @@ async function forwardInboundAlerts(opts: {
   return waStatuses.join(", ") || "no_targets";
 }
 
+async function tryHandleAdminIssues(
+  m: ParsedInboundMessage,
+  admin: MemberRow,
+  allSites: readonly string[],
+  ctx: InboundWebhookContext,
+): Promise<boolean> {
+  const txt = m.messageText.trim();
+  const actor: TeamMember = { email: admin.email, name: admin.name, role: "admin", allowedSites: [], whatsappPhone: admin.whatsapp_phone };
+  const session = await getWhatsappSession(ctx.env.DB_ISSUES, m.senderPhone);
+  const hasPendingIssue = session?.pending_action.startsWith("site_iss_") ?? false;
+  if ((m.buttonId === "site:cancel" || /^cancel$/i.test(txt)) && hasPendingIssue) {
+    await setWhatsappSessionPending(ctx.env.DB_ISSUES, m.senderPhone, "", "", "", ctx.now, "");
+    await sendNativeText(ctx.env, ctx.fetcher, m.senderPhone, "Cancelled.");
+    return true;
+  }
+  if (
+    m.buttonId === "adm:issues_menu" ||
+    m.buttonId === "site:issues" ||
+    /^(issues|manage issues|edit issues|update issues)$/i.test(txt)
+  ) {
+    await sendSiteIssuesMenu(ctx.env, ctx.fetcher, actor, m.senderPhone, "", ctx.now, allSites);
+    return true;
+  }
+  if (m.buttonId.startsWith("iss_") || hasPendingIssue) {
+    return tryHandleSiteIssueAction({
+      msg: m,
+      actor,
+      channels: ctx.channels,
+      session,
+      defaultSite: allSites[0] ?? "",
+      allSites,
+      env: ctx.env,
+      now: ctx.now,
+      fetcher: ctx.fetcher,
+    });
+  }
+  return false;
+}
+
 async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
   const admin = ctx.members.find((mem) => mem.role === "admin" && normalizePhone(mem.whatsapp_phone) === m.senderPhone);
   if (admin === undefined) return false;
   const txt = m.messageText.trim();
   const scope: WhatsappScopeTarget = { scopeKey: "admin_preview", role: "admin", recipientName: admin.name, allowedSites: null };
   const allSites = collectAllKnownSites(ctx.channels, ctx.members);
+  if (await tryHandleAdminIssues(m, admin, allSites, ctx)) return true;
   if (/^(view full pdf|pdf|full pdf)$/i.test(txt) || m.buttonId === "adm:full_pdf") {
     await sendScopedPdfOnWhatsapp(ctx.env, scope, m.senderPhone, ctx.now, ctx.fetcher);
     return true;
@@ -427,8 +468,9 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
     return true;
   }
   await sendInteractiveButtons(ctx.env, ctx.fetcher, m.senderPhone, {
-    body: `Hi ${firstName(admin.name)} sir, pick a site PDF or get all site-wise PDFs:`,
+    body: `Hi ${firstName(admin.name)} sir, what would you like to do?`,
     buttons: [
+      { id: "adm:issues_menu", title: "Manage Issues" },
       { id: "adm:sites_menu", title: "Pick a Site PDF" },
       { id: "adm:full_pdf", title: "All Site PDFs" },
     ],

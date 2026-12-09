@@ -316,4 +316,163 @@ DBM (MT): 4000 / 1500 / 200`;
     const dbChats = await TEST_ENV.DB_ISSUES.prepare("SELECT COUNT(*) AS cnt FROM client_whatsapp_messages").first<{ cnt: number }>();
     expect(dbChats?.cnt).toBe(0);
   });
+
+  it("supports full-field API issue editing, audit_log before/after diffs, reopen, and deleted-row guard", async () => {
+    await seedMember("vinay.audit@variqo.in", "Vinay", "admin", "+919800003001", []);
+    await seedMember("amit.audit@variqo.in", "Amit", "editor", "+919800003002", ["SLB"]);
+    await TEST_ENV.DB_ISSUES.prepare(
+      "INSERT OR IGNORE INTO site_issue_photos (photo_key, site_name, original_name, content_type, byte_size, uploaded_by, uploaded_at) VALUES (?1, ?2, ?3, ?4, 128, ?5, ?6)",
+    ).bind("PK_TEST_1234", "SLB", "site.jpg", "image/jpeg", "amit.audit@variqo.in", NOW.toISOString()).run();
+
+    const createdRes = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        body: JSON.stringify({
+          site_name: "SLB",
+          issue: "Batching plant sensor typo",
+          criticality: "Medium",
+          responsibility: "Old Owner",
+          impact: "Delay 1d",
+          current_status: "Checking",
+          opened_on: "2026-12-04",
+          photo_key: "PK_TEST_1234",
+        }),
+      }),
+      localEnv("amit.audit@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(createdRes.status).toBe(200);
+    const v1 = ((await createdRes.json()) as { entry: { entry_id: string } }).entry.entry_id;
+
+    // Full-field edit including clearing attachment photo_key: ""
+    const editRes = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        body: JSON.stringify({
+          site_name: "SLB",
+          issue: "Batching plant load cell faulty",
+          criticality: "High",
+          responsibility: "R. Sharma",
+          impact: "Concreting halted",
+          current_status: "Vendor arriving today",
+          opened_on: "2026-12-03",
+          photo_key: "",
+          resolved: 0,
+          supersedes: v1,
+        }),
+      }),
+      localEnv("amit.audit@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(editRes.status).toBe(200);
+    const v2Json = (await editRes.json()) as { entry: { entry_id: string; issue: string; criticality: string; photo_key: string; opened_on: string } };
+    expect(v2Json.entry).toMatchObject({ issue: "Batching plant load cell faulty", criticality: "High", photo_key: "", opened_on: "2026-12-03" });
+
+    // Audit log must contain exact before -> after changes diff
+    const updLog = await TEST_ENV.DB_ISSUES.prepare(
+      "SELECT action, actor, detail FROM audit_log WHERE entry_id = ?1",
+    ).bind(`SLB/${v2Json.entry.entry_id}`).first<{ action: string; actor: string; detail: string }>();
+    expect(updLog?.action).toBe("issue_updated");
+    expect(updLog?.actor).toBe("amit.audit@variqo.in");
+    const updDetail = JSON.parse(updLog?.detail ?? "{}") as { changes: Record<string, { from: unknown; to: unknown }> };
+    expect(updDetail.changes["issue"]).toEqual({ from: "Batching plant sensor typo", to: "Batching plant load cell faulty" });
+    expect(updDetail.changes["criticality"]).toEqual({ from: "Medium", to: "High" });
+    expect(updDetail.changes["responsibility"]).toEqual({ from: "Old Owner", to: "R. Sharma" });
+    expect(updDetail.changes["photo_key"]).toEqual({ from: "PK_TEST_1234", to: "" });
+
+    // Resolve -> Reopen -> audit actions verified
+    const resRes = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        body: JSON.stringify({ site_name: "SLB", issue: "Batching plant load cell faulty", criticality: "High", resolved: 1, supersedes: v2Json.entry.entry_id }),
+      }),
+      localEnv("vinay.audit@variqo.in"),
+      { now: () => NOW },
+    );
+    const v3Id = ((await resRes.json()) as { entry: { entry_id: string } }).entry.entry_id;
+    const reopenRes = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        body: JSON.stringify({ site_name: "SLB", issue: "Batching plant load cell faulty", criticality: "High", current_status: "Rechecking calibration", resolved: 0, supersedes: v3Id }),
+      }),
+      localEnv("vinay.audit@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(reopenRes.status).toBe(200);
+    const v4Id = ((await reopenRes.json()) as { entry: { entry_id: string } }).entry.entry_id;
+    const reopenAudit = await TEST_ENV.DB_ISSUES.prepare("SELECT action FROM audit_log WHERE entry_id = ?1").bind(`SLB/${v4Id}`).first<{ action: string }>();
+    expect(reopenAudit?.action).toBe("issue_reopened");
+
+    // Soft-delete blocks subsequent edits with 409
+    const delRes = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues/delete", { method: "POST", body: JSON.stringify({ entry_id: v4Id, reason: "Resolved permanently" }) }),
+      localEnv("vinay.audit@variqo.in"),
+      { now: () => NOW },
+    );
+    const delId = ((await delRes.json()) as { entry_id: string }).entry_id;
+    const editDeleted = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        body: JSON.stringify({ site_name: "SLB", issue: "Should fail", criticality: "High", supersedes: delId }),
+      }),
+      localEnv("vinay.audit@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(editDeleted.status).toBe(409);
+  });
+
+  it("supports full-field WhatsApp issue editing for Site Team and Admin CRUD with audit_log diffs", async () => {
+    await seedMember("vinay.wa@variqo.in", "Vinay Sir", "admin", "+919800004001", []);
+    await seedMember("amit.wa@variqo.in", "Amit", "editor", "+919800004002", ["SLB"]);
+    await seedChannel("ceo_pawan_edit", "Mr. Pawan Saluja", "+919800004099", ["SLB", "LBG"]);
+
+    const { sent, fetcher } = makeWaCapture();
+    const waEnv = localEnv("vinay.wa@variqo.in");
+
+    // Site Team creates SLB issue
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:issues", title: "Update Issues" } } });
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: "iss_new:SLB", title: "+ Add New Issue" } } });
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "iss_new_p:High", title: "High" } } });
+    await postWa(waEnv, fetcher, "919800004002", { type: "text", text: { body: "WMM conveyor typoo" } });
+    const editMenuBtn = sent.at(-1)?.buttonIds.find((b) => b.startsWith("iss_edit_menu:"));
+    expect(editMenuBtn).toBeDefined();
+    let curId = editMenuBtn!.slice(14);
+
+    // Edit issue text via WhatsApp field picker
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `iss_edit_menu:${curId}`, title: "Edit Issue" } } });
+    expect(sent.at(-1)?.listIds).toEqual(expect.arrayContaining([`iss_fld:${curId}:issue`, `iss_fld:${curId}:criticality`, `iss_fld:${curId}:responsibility`, `iss_fld:${curId}:opened_on`]));
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: `iss_fld:${curId}:issue`, title: "Issue Text" } } });
+    await postWa(waEnv, fetcher, "919800004002", { type: "text", text: { body: "WMM conveyor motor burnt" } });
+    expect(sent.at(-1)?.textBody).toContain("Updated Issue Text on SLB.");
+    curId = sent.at(-1)!.buttonIds.find((b) => b.startsWith("iss_edit_menu:"))!.slice(14);
+
+    // Edit Priority -> Medium & Start Date -> 05.12.2026 & Responsibility -> R. Sharma
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: `iss_fld:${curId}:criticality`, title: "Priority" } } });
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `iss_set_p:${curId}:Medium`, title: "Medium" } } });
+    curId = sent.at(-1)!.buttonIds.find((b) => b.startsWith("iss_edit_menu:"))!.slice(14);
+    await postWa(waEnv, fetcher, "919800004002", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: `iss_fld:${curId}:opened_on`, title: "Start Date" } } });
+    await postWa(waEnv, fetcher, "919800004002", { type: "text", text: { body: "05.12.2026" } });
+    curId = sent.at(-1)!.buttonIds.find((b) => b.startsWith("iss_edit_menu:"))!.slice(14);
+
+    // Admin manages issues via WhatsApp ("issues") -> edits Responsibility on SLB & adds LBG issue!
+    await postWa(waEnv, fetcher, "919800004001", { type: "text", text: { body: "issues" } });
+    expect(sent.at(-1)?.listIds[0]).toBe("iss_new_pick");
+    expect(sent.at(-1)?.listIds).toContain(`iss_pick:${curId}`);
+
+    await postWa(waEnv, fetcher, "919800004001", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: `iss_fld:${curId}:responsibility`, title: "Responsibility" } } });
+    await postWa(waEnv, fetcher, "919800004001", { type: "text", text: { body: "R. Sharma" } });
+    expect(sent.at(-1)?.textBody).toContain("Updated Responsibility on SLB.");
+
+    await postWa(waEnv, fetcher, "919800004001", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: "iss_new_pick", title: "+ Add New Issue" } } });
+    await postWa(waEnv, fetcher, "919800004001", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: "iss_new:LBG", title: "LBG" } } });
+    await postWa(waEnv, fetcher, "919800004001", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "iss_new_p:High", title: "High" } } });
+    await postWa(waEnv, fetcher, "919800004001", { type: "text", text: { body: "Aggregate stock low at LBG" } });
+    expect(sent.at(-1)?.textBody).toBe("Added to LBG issues.");
+
+    const respAudit = await TEST_ENV.DB_ISSUES.prepare(
+      "SELECT actor, detail FROM audit_log WHERE actor = 'vinay.wa@variqo.in' AND action = 'issue_updated' ORDER BY audit_id DESC LIMIT 1",
+    ).first<{ actor: string; detail: string }>();
+    expect(respAudit?.actor).toBe("vinay.wa@variqo.in");
+    expect(respAudit?.detail).toContain('"responsibility":{"from":"","to":"R. Sharma"}');
+  });
 });

@@ -405,6 +405,7 @@ function buildCardOpts(
   actions: SiteIssuesActions,
   actionMsg: HTMLElement,
   onUpdate: (row: SiteIssueRow) => void,
+  onEdit?: (row: SiteIssueRow) => void,
 ): CardOpts {
   const onDelete = makeDeleteHandler(actions, actionMsg);
   return {
@@ -413,6 +414,7 @@ function buildCardOpts(
     isAdmin,
     canHold: isAdmin && actions.toggleHold !== undefined,
     onUpdate,
+    ...(onEdit === undefined ? {} : { onEdit }),
     onNoChange: makeNoChangeHandler(actions, actionMsg),
     onResolve: makeResolveHandler(actions, actionMsg),
     onToggleHold: makeHoldHandler(actions, actionMsg),
@@ -507,7 +509,15 @@ export function siteIssuesCard(
   const countPill = el("span", { class: "section-count-pill", "data-issue-count": "true" }, [`${list.rows.length}`]);
   const actionMsg = messageLine();
   const filterNote = el("div", { class: "filter-note", role: "status", hidden: "" });
-  const cardOpts = buildCardOpts(list.as_on, canEnter, isAdmin, actions, actionMsg, (r) => editor?.prefillUpdate(r));
+  const cardOpts = buildCardOpts(
+    list.as_on,
+    canEnter,
+    isAdmin,
+    actions,
+    actionMsg,
+    (r) => editor?.prefillUpdate(r),
+    editor !== null ? (r) => editor.prefillEdit(r) : undefined,
+  );
   const f = createFilterBarState(list, isAdmin, filterSelect, searchInput, () => redraw());
   const redraw = (): void => {
     currentVisible = filterRows(list.rows, filterSelect.value, f.crit(), searchInput.value, f.ceoSites());

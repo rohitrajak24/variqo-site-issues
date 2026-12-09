@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Standalone Mobile Daily Site Escalation Issues web UI tests.
 import { beforeEach, describe, expect, it } from "vitest";
+import { auditLogCard } from "../src/auth-views";
 import { siteComplianceStrip, automationAdminCard } from "../src/automation-view";
 import { createSiteIssuesApi } from "../src/client";
 import { buildSiteIssuesExportSheet, siteIssuesCard } from "../src/forms-site-issues";
@@ -746,5 +747,87 @@ function handleMockWaAdmin(
       window.confirm = prevConfirm;
     }
     expect(deleted).toEqual([ROW_1.entry_id]);
+  });
+
+  it("supports full-field Edit, attachment removal, Low priority edits, and audit diff rendering", async () => {
+    const saved: SiteIssueInput[] = [];
+    const lowWithPhoto: SiteIssueRow = {
+      ...ROW_1,
+      criticality: "Low",
+      photo_key: "PK_EXISTING_1",
+      attachment_name: "photo.jpg",
+      attachment_mime: "image/jpeg",
+    };
+    const card = siteIssuesCard(
+      { as_on: "2026-12-07", site_filter: null, rows: [lowWithPhoto] },
+      true,
+      {
+        save: async (entry) => {
+          saved.push(entry);
+          return { ...lowWithPhoto, ...entry, entry_id: "SI_EDITED" } as SiteIssueRow;
+        },
+        reload: () => {},
+      },
+    );
+    root.replaceChildren(card);
+
+    // Clicking Edit opens all issue fields immediately
+    (root.querySelector('button[data-action="edit-issue"]') as HTMLButtonElement).click();
+    const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    expect((form.querySelector("details.edit-all-details") as HTMLDetailsElement).open).toBe(true);
+    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("Low");
+
+    // Fix typo, clear attachment via Remove button, and save
+    (form.querySelector('textarea[name="issue"]') as HTMLTextAreaElement).value = "Corrected issue text";
+    (form.querySelector('input[name="responsibility"]') as HTMLInputElement).value = "R. Sharma";
+    (form.querySelector("button.btn-clear-photo") as HTMLButtonElement).click();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+
+    expect(saved[0]).toMatchObject({
+      issue: "Corrected issue text",
+      criticality: "Low",
+      responsibility: "R. Sharma",
+      photo_key: "",
+      supersedes: lowWithPhoto.entry_id,
+    });
+
+    // Quick-update mode still offers prominent "Edit issue text & details" toggle
+    (root.querySelector('button[data-action="update-issue"]') as HTMLButtonElement).click();
+    expect((form.querySelector("details.edit-all-details") as HTMLDetailsElement).open).toBe(false);
+    (form.querySelector('button[data-action="expand-edit-details"]') as HTMLButtonElement).click();
+    expect((form.querySelector("details.edit-all-details") as HTMLDetailsElement).open).toBe(true);
+
+    // Audit log card renders field diffs, reopen labels, and deletion reasons clearly
+    const logEl = auditLogCard([
+      {
+        audit_id: 1,
+        occurred_at: "2026-12-09T04:30:00Z",
+        actor: "amit@variqo.in",
+        action: "issue_updated",
+        entry_id: "SLB/SI2",
+        detail: JSON.stringify({ issue: "Fixed", changes: { issue: { from: "Old typo", to: "Fixed" }, criticality: { from: "Medium", to: "High" } } }),
+      },
+      {
+        audit_id: 2,
+        occurred_at: "2026-12-09T04:35:00Z",
+        actor: "vinay@variqo.in",
+        action: "issue_reopened",
+        entry_id: "SLB/SI3",
+        detail: JSON.stringify({ issue: "Fixed", changes: { resolved: { from: 1, to: 0 } } }),
+      },
+      {
+        audit_id: 3,
+        occurred_at: "2026-12-09T04:40:00Z",
+        actor: "vinay@variqo.in",
+        action: "issue_deleted",
+        entry_id: "SLB/SD4",
+        detail: JSON.stringify({ issue: "Duplicate", reason: "Entered twice" }),
+      },
+    ]);
+    expect(logEl.textContent).toContain('Issue: "Old typo" → "Fixed"');
+    expect(logEl.textContent).toContain("Reopened issue");
+    expect(logEl.textContent).toContain("Deleted issue");
+    expect(logEl.textContent).toContain("Reason: Entered twice");
   });
 });

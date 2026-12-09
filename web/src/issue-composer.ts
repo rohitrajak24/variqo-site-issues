@@ -79,9 +79,9 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
     ceo_name: cleanSingleLine(valueOf(form, "ceo_name")),
     gm_planning: cleanSingleLine(valueOf(form, "gm_planning")),
     resolved: 0,
-    ...(photo_key === "" ? {} : { photo_key }),
-    ...(attachment_name === "" ? {} : { attachment_name }),
-    ...(attachment_mime === "" ? {} : { attachment_mime }),
+    ...(supersedes !== null || photo_key !== "" ? { photo_key } : {}),
+    ...(supersedes !== null || attachment_name !== "" ? { attachment_name } : {}),
+    ...(supersedes !== null || attachment_mime !== "" ? { attachment_mime } : {}),
     ...(supersedes === null ? {} : { supersedes }),
   };
 }
@@ -270,6 +270,16 @@ interface ComposerEls {
   readonly syncAllChips: () => void;
 }
 
+function activateFullEditMode(formRef: HTMLFormElement, row: SiteIssueRow, elements: ComposerEls): void {
+  formRef.classList.remove("is-quick-update");
+  elements.editAllDetails.open = true;
+  elements.quickBanner.hidden = true;
+  elements.noChangeBtn.hidden = true;
+  elements.title.textContent = row.resolved === 1 ? "Reopen & edit issue" : "Edit issue";
+  elements.save.textContent = row.resolved === 1 ? "Reopen & save" : "Save changes";
+  (formRef.querySelector('textarea[name="issue"], input[name="issue"]') as HTMLElement | null)?.focus?.();
+}
+
 function applyRowToComposer(
   formRef: HTMLFormElement,
   row: SiteIssueRow,
@@ -277,6 +287,7 @@ function applyRowToComposer(
   syncCrit: (val: string) => void,
   syncChips: (site: string) => void,
   openSheet: () => void,
+  mode: "quick" | "full" = "quick",
 ): void {
   populateFormValues(formRef, row);
   syncChips(row.site_name);
@@ -284,8 +295,12 @@ function applyRowToComposer(
   elements.syncAllChips();
   updateAutofillStrip(elements.autofillStrip, formRef, elements.asOn, elements.defaultGm);
   formRef.classList.add("is-editing", "is-quick-update");
-  elements.editAllDetails.open = false;
   if (elements.routingDetails !== null) elements.routingDetails.open = false;
+  elements.modePill.textContent = row.site_name;
+  elements.cancel.hidden = false;
+  hideMessage(elements.message);
+  const switchToFull = (): void => activateFullEditMode(formRef, row, elements);
+  elements.editAllDetails.open = false;
   elements.quickBanner.hidden = false;
   elements.quickBanner.replaceChildren(
     el("div", { class: "quick-context-meta" }, [
@@ -295,15 +310,17 @@ function applyRowToComposer(
     ]),
     el("div", { class: "quick-context-issue" }, [row.issue]),
     ...(row.current_status ? [el("div", { class: "quick-context-last" }, [`Last status: ${row.current_status}`])] : []),
+    btn("btn btn-ghost btn-compact", ["Edit issue text & details"], switchToFull, { "data-action": "expand-edit-details" }),
   );
   elements.noChangeBtn.hidden = false;
   elements.title.textContent = "Update issue";
-  elements.modePill.textContent = row.site_name;
   elements.save.textContent = "Save update";
-  elements.cancel.hidden = false;
-  hideMessage(elements.message);
   openSheet();
   formRef.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  if (mode === "full") {
+    switchToFull();
+    return;
+  }
   (formRef.querySelector('textarea[name="current_status"], input[name="current_status"]') as HTMLElement | null)?.focus?.();
 }
 
@@ -468,6 +485,7 @@ export function issueComposerBlock(
 ): {
   readonly node: HTMLElement;
   readonly prefillUpdate: (row: SiteIssueRow) => void;
+  readonly prefillEdit: (row: SiteIssueRow) => void;
   readonly startNew: (preferredSite?: string) => void;
   readonly openNew: (preferredSite?: string) => void;
   readonly close: () => void;
@@ -515,14 +533,16 @@ export function issueComposerBlock(
   base.cancel.addEventListener("click", () => { resetToNew(); closeSheet(); });
   base.closeBtn.addEventListener("click", closeSheet);
   attachComposerSubmit(formRef, base.save, base.message, actions, () => supersedes, asOn, closeSheet);
+  const prefill = (row: SiteIssueRow, mode: "quick" | "full"): void => {
+    autoFill.resetTracking();
+    supersedes = row.entry_id;
+    applyRowToComposer(formRef, row, editEls, ui.crit.syncPills, ui.siteUi.syncChips, openSheet, mode);
+    ui.photoUi.syncPhoto(row.photo_key ?? "", row.attachment_name ?? "", row.attachment_mime ?? "");
+  };
   return {
     node: shell,
-    prefillUpdate: (row: SiteIssueRow): void => {
-      autoFill.resetTracking();
-      supersedes = row.entry_id;
-      applyRowToComposer(formRef, row, editEls, ui.crit.syncPills, ui.siteUi.syncChips, openSheet);
-      ui.photoUi.syncPhoto(row.photo_key ?? "", row.attachment_name ?? "", row.attachment_mime ?? "");
-    },
+    prefillUpdate: (row: SiteIssueRow): void => prefill(row, "quick"),
+    prefillEdit: (row: SiteIssueRow): void => prefill(row, "full"),
     startNew,
     openNew: startNew,
     close: closeSheet,

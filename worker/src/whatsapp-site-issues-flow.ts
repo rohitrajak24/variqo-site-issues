@@ -2,8 +2,13 @@
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { istToday } from "./dates";
 import { storeInboundClientMedia } from "./media";
-import { listSiteIssuesForMember, saveSiteIssue, type SiteIssueRow } from "./site-issues";
+import { listSiteIssuesForMember, saveSiteIssue } from "./site-issues";
 import { deleteSiteIssue } from "./site-issues-delete";
+import {
+  findActorIssue,
+  findCeoNameForSite,
+  tryHandleIssueFieldEdit,
+} from "./whatsapp-site-issues-edit";
 import {
   fetchMetaMediaBytes,
   sendInteractiveButtons,
@@ -32,10 +37,15 @@ export async function sendSiteIssuesMenu(
   phone: string,
   defaultSite: string,
   now: Date,
+  allSites: readonly string[] = [],
 ): Promise<void> {
   const list = await listSiteIssuesForMember(env.DB_ISSUES, actor, null, false, now);
+  const newRow =
+    defaultSite !== ""
+      ? { id: `iss_new:${defaultSite}`, title: "+ Add New Issue", description: `Log a new issue on ${defaultSite}`.slice(0, 72) }
+      : { id: "iss_new_pick", title: "+ Add New Issue", description: `Pick from ${allSites.length || "tracked"} sites`.slice(0, 72) };
   const rows = [
-    { id: `iss_new:${defaultSite}`, title: "+ Add New Issue", description: `Log a new issue on ${defaultSite}` },
+    newRow,
     ...list.rows.slice(0, 9).map((r) => ({
       id: `iss_pick:${r.entry_id}`,
       title: `${r.site_name}: ${r.issue}`.slice(0, 24),
@@ -44,22 +54,11 @@ export async function sendSiteIssuesMenu(
   ];
   await sendInteractiveList(env, fetcher, phone, {
     header: "Site Issues",
-    body: list.rows.length === 0 ? `No open issues on ${defaultSite}. Tap below to add one:` : `Select an issue to update, resolve, or delete:`,
+    body: list.rows.length === 0 ? "No open issues right now. Tap below to add one:" : "Select an issue to edit, update, resolve, or delete:",
     buttonText: "Choose Issue",
-    sectionTitle: defaultSite || "Your Sites",
+    sectionTitle: defaultSite || "All Sites",
     rows,
   });
-}
-
-async function findActorIssue(db: D1Database, actor: TeamMember, entryId: string, now: Date): Promise<SiteIssueRow | undefined> {
-  const list = await listSiteIssuesForMember(db, actor, null, false, now);
-  return list.rows.find((r) => r.entry_id === entryId);
-}
-
-function findCeoNameForSite(channels: readonly WhatsappChannel[], siteName: string): string {
-  const clean = siteName.trim().toLowerCase();
-  const ch = channels.find((c) => c.allowed_sites.some((s) => s.trim().toLowerCase() === clean));
-  return ch?.ceo_name ?? "";
 }
 
 async function resolveIssueViaWa(env: WorkerEnv, fetcher: KeyFetcher, actor: TeamMember, phone: string, entryId: string, now: Date): Promise<void> {
@@ -218,7 +217,7 @@ async function createNewIssueViaWa(opts: {
   }
   const att = await tryStoreWaMedia(env, fetcher, msg, actor.email, now);
   const text = msg.messageText.trim().slice(0, 380);
-  await saveSiteIssue(
+  const saved = await saveSiteIssue(
     env.DB_ISSUES,
     actor,
     JSON.stringify({
@@ -233,7 +232,13 @@ async function createNewIssueViaWa(opts: {
     }),
     now,
   );
-  await sendNativeText(env, fetcher, phone, `Added to ${siteName} issues.`);
+  await sendInteractiveButtons(env, fetcher, phone, {
+    body: `Added to ${siteName} issues.`,
+    buttons: [
+      { id: `iss_edit_menu:${saved.entry.entry_id}`, title: "Add Details / Edit" },
+      { id: "site:issues", title: "All Issues" },
+    ],
+  });
 }
 
 async function handleIssueButtonPart1(
@@ -251,11 +256,11 @@ async function handleIssueButtonPart1(
       return true;
     }
     await sendInteractiveButtons(env, fetcher, phone, {
-      body: `${row.site_name}: ${row.issue}\nStatus: ${row.current_status || "Pending"}`,
+      body: `${row.site_name}: ${row.issue}\nPriority: ${row.criticality || "Open"} · Status: ${row.current_status || "Pending"}`,
       buttons: [
+        { id: `iss_edit_menu:${row.entry_id}`, title: "Edit Issue" },
         { id: `iss_upd:${row.entry_id}`, title: "Update Status" },
-        { id: `iss_res:${row.entry_id}`, title: "Mark Resolved" },
-        { id: `iss_more:${row.entry_id}`, title: "Photo / Delete" },
+        { id: `iss_more:${row.entry_id}`, title: "Resolve / Delete" },
       ],
     });
     return true;
@@ -274,9 +279,9 @@ async function handleIssueButtonPart1(
     await sendInteractiveButtons(env, fetcher, phone, {
       body: "Choose an action:",
       buttons: [
+        { id: `iss_res:${eid}`, title: "Mark Resolved" },
         { id: `iss_photo:${eid}`, title: "Attach Photo" },
         { id: `iss_del_ask:${eid}`, title: "Delete Issue" },
-        { id: "site:cancel", title: "Cancel" },
       ],
     });
     return true;
@@ -291,8 +296,20 @@ async function handleIssueButtonPart2(
   phone: string,
   id: string,
   defaultSite: string,
+  allSites: readonly string[],
   now: Date,
 ): Promise<boolean> {
+  if (id === "iss_new_pick") {
+    const sites = (actor.role === "admin" ? allSites : actor.allowedSites).slice(0, 10);
+    await sendInteractiveList(env, fetcher, phone, {
+      header: "New Issue",
+      body: "Pick which site this issue is for:",
+      buttonText: "Pick Site",
+      sectionTitle: "Sites",
+      rows: sites.map((s) => ({ id: `iss_new:${s}`, title: s.slice(0, 24), description: `Log new issue on ${s}`.slice(0, 72) })),
+    });
+    return true;
+  }
   if (id.startsWith("iss_photo:")) {
     await setWhatsappSessionPending(env.DB_ISSUES, phone, "site_iss_photo", id.slice(10), "", now, "");
     await sendNativeText(env, fetcher, phone, "Send the photo or PDF now:");
@@ -330,7 +347,7 @@ async function handleIssueButtonPart2(
   return false;
 }
 
-export async function tryHandleSiteIssueAction(opts: {
+async function tryHandlePendingIssueInput(opts: {
   readonly msg: SiteInboundMsg;
   readonly actor: TeamMember;
   readonly channels: readonly WhatsappChannel[];
@@ -343,9 +360,6 @@ export async function tryHandleSiteIssueAction(opts: {
   const { msg, actor, channels, session, defaultSite, env, now, fetcher } = opts;
   const phone = msg.senderPhone;
   const id = msg.buttonId;
-  if (await handleIssueButtonPart1(env, fetcher, actor, phone, id, now)) return true;
-  if (await handleIssueButtonPart2(env, fetcher, actor, phone, id, defaultSite, now)) return true;
-
   if (id.startsWith("iss_new_p:")) {
     const site = session?.pending_site || defaultSite;
     await setWhatsappSessionPending(env.DB_ISSUES, phone, "site_iss_new_text", "", site, now, JSON.stringify({ criticality: id.slice(10) }));
@@ -365,4 +379,27 @@ export async function tryHandleSiteIssueAction(opts: {
     return true;
   }
   return false;
+}
+
+export async function tryHandleSiteIssueAction(opts: {
+  readonly msg: SiteInboundMsg;
+  readonly actor: TeamMember;
+  readonly channels: readonly WhatsappChannel[];
+  readonly session: WhatsappSessionRow | null;
+  readonly defaultSite: string;
+  readonly allSites?: readonly string[];
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<boolean> {
+  const { msg, actor, channels, session, defaultSite, env, now, fetcher } = opts;
+  const allSites = opts.allSites ?? actor.allowedSites;
+  const phone = msg.senderPhone;
+  const id = msg.buttonId;
+  if (await handleIssueButtonPart1(env, fetcher, actor, phone, id, now)) return true;
+  if (await handleIssueButtonPart2(env, fetcher, actor, phone, id, defaultSite, allSites, now)) return true;
+  if (await tryHandleIssueFieldEdit({ env, fetcher, actor, channels, allSites, session, phone, buttonId: id, messageText: msg.messageText, now })) {
+    return true;
+  }
+  return tryHandlePendingIssueInput({ msg, actor, channels, session, defaultSite, env, now, fetcher });
 }

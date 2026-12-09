@@ -155,16 +155,41 @@ export function adminMembersCard(
 const AUDIT_LABELS: Readonly<Record<string, string>> = {
   issue_created: "Created issue",
   issue_updated: "Updated issue",
+  issue_reopened: "Reopened issue",
   issue_resolved: "Resolved issue",
+  issue_deleted: "Deleted issue",
   issue_held: "Held from 10:00 AM",
   issue_released: "Included in 10:00 AM",
   site_issue_saved: "Saved issue",
+  progress_saved: "Saved progress",
+  progress_approved: "Approved progress",
+  progress_held: "Held progress",
+  progress_rejected: "Rejected progress",
+  progress_deleted: "Deleted progress",
+  site_checkin_no_issues: "Checked in (no issues)",
+  attachment_uploaded: "Uploaded file",
   member_saved: "Updated access",
   whatsapp_route_saved: "Updated WA route",
   whatsapp_sent: "WA alert sent",
   whatsapp_failed: "WA alert failed",
   whatsapp_blocked_leak: "Blocked WA leak",
   client_message_received: "Client WA reply",
+};
+
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  site_name: "Site",
+  issue: "Issue",
+  criticality: "Priority",
+  current_status: "Status",
+  responsibility: "Responsibility",
+  impact: "Impact",
+  opened_on: "Start date",
+  timeline: "Timeline",
+  ceo_name: "CEO",
+  gm_planning: "GM",
+  photo_key: "Attachment",
+  resolved: "Resolved",
+  client_hold: "Hold",
 };
 
 function formatIstTime(iso: string): string {
@@ -177,11 +202,41 @@ function formatIstTime(iso: string): string {
   }
 }
 
+function fmtChangeVal(val: unknown): string {
+  if (val === null || val === undefined || val === "") return "empty";
+  return typeof val === "string" ? val : typeof val === "number" || typeof val === "boolean" ? String(val) : JSON.stringify(val);
+}
+
+function formatFieldChanges(rawChanges: unknown): string {
+  if (typeof rawChanges !== "object" || rawChanges === null || Array.isArray(rawChanges)) return "";
+  const items: string[] = [];
+  for (const [k, pair] of Object.entries(rawChanges as Record<string, unknown>)) {
+    if (typeof pair !== "object" || pair === null || Array.isArray(pair)) continue;
+    const p = pair as Record<string, unknown>;
+    const label = FIELD_LABELS[k] ?? k;
+    items.push(`${label}: "${fmtChangeVal(p["from"])}" → "${fmtChangeVal(p["to"])}"`);
+  }
+  return items.join("; ");
+}
+
+function nonEmptyStr(obj: Record<string, unknown>, key: string): string {
+  const v = obj[key];
+  return typeof v === "string" ? v : "";
+}
+
 function summarizeIssueAudit(obj: Record<string, unknown>): string {
   const parts: string[] = [];
-  if (typeof obj["issue"] === "string" && obj["issue"] !== "") parts.push(obj["issue"]);
-  if (typeof obj["current_status"] === "string" && obj["current_status"] !== "") parts.push(`Status: ${obj["current_status"]}`);
-  if (typeof obj["text"] === "string" && obj["text"] !== "") parts.push(obj["text"]);
+  const changesText = formatFieldChanges(obj["changes"]);
+  if (changesText !== "") parts.push(`Changed: ${changesText}`);
+  const changedObj = typeof obj["changes"] === "object" && obj["changes"] !== null ? (obj["changes"] as Record<string, unknown>) : null;
+  const issueTxt = nonEmptyStr(obj, "issue");
+  if (issueTxt !== "" && changedObj?.["issue"] === undefined) parts.push(issueTxt);
+  const statusTxt = nonEmptyStr(obj, "current_status");
+  if (changesText === "" && statusTxt !== "") parts.push(`Status: ${statusTxt}`);
+  const reasonTxt = nonEmptyStr(obj, "reason");
+  if (reasonTxt !== "") parts.push(`Reason: ${reasonTxt}`);
+  const textTxt = nonEmptyStr(obj, "text");
+  if (textTxt !== "") parts.push(textTxt);
   if (typeof obj["role"] === "string") {
     const sites = Array.isArray(obj["allowed_sites"]) ? obj["allowed_sites"].join(", ") : "";
     parts.push(`Role: ${obj["role"]}${sites ? ` (${sites})` : ""}`);

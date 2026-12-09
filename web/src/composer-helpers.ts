@@ -115,6 +115,7 @@ export function buildCriticalityControl(): { readonly node: HTMLElement; readonl
     el("option", { value: "" }, ["Select criticality"]),
     el("option", { value: "High" }, ["High"]),
     el("option", { value: "Medium" }, ["Medium"]),
+    el("option", { value: "Low" }, ["Low"]),
   ]) as HTMLSelectElement;
   const pills: Array<{ readonly value: string; readonly button: HTMLButtonElement }> = (["High", "Medium"] as const).map(
     (level) => {

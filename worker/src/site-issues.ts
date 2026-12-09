@@ -2,6 +2,12 @@
 import { daysBetween, isRealDate, istToday } from "./dates";
 import { HttpError } from "./http";
 import type { TeamMember } from "./auth";
+import {
+  buildIssueAuditDetail,
+  resolveIssueAuditAction,
+  snapshotFromFields,
+  type SiteIssueSnapshot,
+} from "./site-issues-audit";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import photoByKeySql from "./sql/photo_by_key.sql";
 import siteIssuesByActorPageSql from "./sql/site_issues_by_actor_page.sql";
@@ -110,6 +116,7 @@ interface TargetIssueRow {
   readonly client_hold: 0 | 1;
   readonly attachment_name: string;
   readonly attachment_mime: string;
+  readonly deleted: number;
   readonly replaced_by: string | null;
 }
 
@@ -401,13 +408,19 @@ async function resolveSupersedesMeta(
   readonly clientHold: 0 | 1;
   readonly attachmentName: string;
   readonly attachmentMime: string;
+  readonly prev: SiteIssueSnapshot | null;
 }> {
   const prev = await db.prepare(siteIssuesTargetSql).bind(supersedesId).first<TargetIssueRow>();
   if (prev === null) throw new HttpError(404, "entry_not_found");
   if (member.role !== "admin" && findAssignedSite(member.allowedSites, prev.site_name) === null) {
     throw new HttpError(403, "forbidden", "Cannot update or resolve another site's issue");
   }
-  if (prev.replaced_by !== null) throw new HttpError(409, "not_current", "the issue was already updated; reload and try again");
+  if (member.role !== "admin" && member.allowedSites.length > 0 && findAssignedSite(member.allowedSites, entry.siteName) === null) {
+    throw new HttpError(403, "forbidden", "Cannot move issue to an unassigned site");
+  }
+  if (prev.replaced_by !== null || prev.deleted === 1) {
+    throw new HttpError(409, "not_current", "the issue was already updated or deleted; reload and try again");
+  }
   const att = await resolveSupersededAttachment(db, prev, entry);
   const prevHold: 0 | 1 = prev.client_hold === 1 ? 1 : 0;
   const clientHold: 0 | 1 = member.role === "admin" && entry.clientHold !== null ? entry.clientHold : prevHold;
@@ -418,6 +431,7 @@ async function resolveSupersedesMeta(
     clientHold,
     attachmentName: att.name,
     attachmentMime: att.mime,
+    prev: snapshotFromFields(prev),
   };
 }
 
@@ -433,13 +447,14 @@ async function resolveIssueMeta(
   readonly clientHold: 0 | 1;
   readonly attachmentName: string;
   readonly attachmentMime: string;
+  readonly prev: SiteIssueSnapshot | null;
 }> {
   if (entry.supersedes !== null) {
     return resolveSupersedesMeta(db, member, entry, entry.supersedes);
   }
   const hold: 0 | 1 = member.role === "admin" && entry.clientHold === 1 ? 1 : 0;
   const att = await resolveAttachmentMeta(db, entry.photoKey, entry.attachmentName, entry.attachmentMime);
-  return { issueKey: newEntryId("IK", now), openedOn: entry.openedOn, photoKey: entry.photoKey, clientHold: hold, attachmentName: att.name, attachmentMime: att.mime };
+  return { issueKey: newEntryId("IK", now), openedOn: entry.openedOn, photoKey: entry.photoKey, clientHold: hold, attachmentName: att.name, attachmentMime: att.mime, prev: null };
 }
 
 function assertWriteSite(member: TeamMember, siteName: string): string {
@@ -452,30 +467,72 @@ function assertWriteSite(member: TeamMember, siteName: string): string {
   return findAssignedSite(member.allowedSites, siteName) ?? siteName;
 }
 
-async function recordIssueAudit(
-  db: D1Database,
-  actorEmail: string,
-  targetSite: string,
-  entryId: string,
-  issueKey: string,
-  entry: SiteIssueEntryInput,
-  clientHold: 0 | 1,
-  nowUtc: string,
-): Promise<void> {
-  const auditAction = entry.resolved === 1 ? "issue_resolved" : entry.supersedes !== null ? "issue_updated" : "issue_created";
-  const auditDetail = JSON.stringify({
+async function recordIssueAudit(opts: {
+  readonly db: D1Database;
+  readonly actorEmail: string;
+  readonly targetSite: string;
+  readonly entryId: string;
+  readonly issueKey: string;
+  readonly openedOn: string;
+  readonly photoKey: string;
+  readonly clientHold: 0 | 1;
+  readonly prev: SiteIssueSnapshot | null;
+  readonly entry: SiteIssueEntryInput;
+  readonly nowUtc: string;
+}): Promise<void> {
+  const { db, actorEmail, targetSite, entryId, issueKey, openedOn, photoKey, clientHold, prev, entry, nowUtc } = opts;
+  const nextSnap: SiteIssueSnapshot = {
     site_name: targetSite,
-    issue_key: issueKey,
     issue: entry.issue,
-    criticality: entry.criticality,
-    current_status: entry.currentStatus,
-    responsibility: entry.responsibility,
     timeline: entry.timeline,
-    supersedes: entry.supersedes,
+    responsibility: entry.responsibility,
+    opened_on: openedOn,
+    criticality: entry.criticality,
+    impact: entry.impact,
+    current_status: entry.currentStatus,
+    ceo_name: entry.ceoName,
+    gm_planning: entry.gmPlanning,
     resolved: entry.resolved,
+    photo_key: photoKey,
     client_hold: clientHold,
-  });
+  };
+  const auditAction = resolveIssueAuditAction(prev, entry.resolved);
+  const auditDetail = buildIssueAuditDetail({ issueKey, supersedes: entry.supersedes, prev, next: nextSnap });
   await db.prepare(auditLogInsertSql).bind(nowUtc, actorEmail, auditAction, `${targetSite}/${entryId}`, auditDetail).run();
+}
+
+function buildSavedIssueRow(
+  entryId: string,
+  targetSite: string,
+  entry: SiteIssueEntryInput,
+  meta: { readonly issueKey: string; readonly openedOn: string; readonly photoKey: string; readonly clientHold: 0 | 1; readonly attachmentName: string; readonly attachmentMime: string },
+  actorEmail: string,
+  nowUtc: string,
+  now: Date,
+): SiteIssueRow {
+  return {
+    entry_id: entryId,
+    issue_key: meta.issueKey,
+    site_name: targetSite,
+    issue: entry.issue,
+    timeline: entry.timeline,
+    responsibility: entry.responsibility,
+    opened_on: meta.openedOn,
+    criticality: entry.criticality,
+    impact: entry.impact,
+    current_status: entry.currentStatus,
+    ceo_name: entry.ceoName,
+    gm_planning: entry.gmPlanning,
+    resolved: entry.resolved,
+    supersedes: entry.supersedes,
+    entered_by: actorEmail,
+    entered_utc: nowUtc,
+    photo_key: meta.photoKey,
+    client_hold: meta.clientHold,
+    attachment_name: meta.attachmentName,
+    attachment_mime: meta.attachmentMime,
+    aging_days: agingDays(meta.openedOn, istToday(now)),
+  };
 }
 
 export async function saveSiteIssue(
@@ -493,26 +550,10 @@ export async function saveSiteIssue(
     await db
       .prepare(siteIssuesInsertSql)
       .bind(
-        entryId,
-        meta.issueKey,
-        targetSite,
-        entry.issue,
-        entry.timeline,
-        entry.responsibility,
-        meta.openedOn,
-        entry.criticality,
-        entry.impact,
-        entry.currentStatus,
-        entry.ceoName,
-        entry.gmPlanning,
-        entry.resolved,
-        entry.supersedes,
-        member.email,
-        nowUtc,
-        meta.photoKey,
-        meta.clientHold,
-        meta.attachmentName,
-        meta.attachmentMime,
+        entryId, meta.issueKey, targetSite, entry.issue, entry.timeline, entry.responsibility,
+        meta.openedOn, entry.criticality, entry.impact, entry.currentStatus, entry.ceoName, entry.gmPlanning,
+        entry.resolved, entry.supersedes, member.email, nowUtc, meta.photoKey, meta.clientHold,
+        meta.attachmentName, meta.attachmentMime,
       )
       .run();
   } catch (err) {
@@ -521,34 +562,8 @@ export async function saveSiteIssue(
     }
     throw err;
   }
-
-  await recordIssueAudit(db, member.email, targetSite, entryId, meta.issueKey, entry, meta.clientHold, nowUtc);
-  return {
-    status: "saved",
-    entry: {
-      entry_id: entryId,
-      issue_key: meta.issueKey,
-      site_name: targetSite,
-      issue: entry.issue,
-      timeline: entry.timeline,
-      responsibility: entry.responsibility,
-      opened_on: meta.openedOn,
-      criticality: entry.criticality,
-      impact: entry.impact,
-      current_status: entry.currentStatus,
-      ceo_name: entry.ceoName,
-      gm_planning: entry.gmPlanning,
-      resolved: entry.resolved,
-      supersedes: entry.supersedes,
-      entered_by: member.email,
-      entered_utc: nowUtc,
-      photo_key: meta.photoKey,
-      client_hold: meta.clientHold,
-      attachment_name: meta.attachmentName,
-      attachment_mime: meta.attachmentMime,
-      aging_days: agingDays(meta.openedOn, istToday(now)),
-    },
-  };
+  await recordIssueAudit({ db, actorEmail: member.email, targetSite, entryId, issueKey: meta.issueKey, openedOn: meta.openedOn, photoKey: meta.photoKey, clientHold: meta.clientHold, prev: meta.prev, entry, nowUtc });
+  return { status: "saved", entry: buildSavedIssueRow(entryId, targetSite, entry, meta, member.email, nowUtc, now) };
 }
 
 function parseHoldRequest(rawBody: string): { readonly targetId: string; readonly hold: 0 | 1 } {
@@ -580,7 +595,9 @@ export async function toggleIssueHold(
   const { targetId, hold } = parseHoldRequest(rawBody);
   const prev = await db.prepare(siteIssuesTargetSql).bind(targetId).first<TargetIssueRow>();
   if (prev === null) throw new HttpError(404, "entry_not_found");
-  if (prev.replaced_by !== null) throw new HttpError(409, "not_current", "the issue was already updated; reload and try again");
+  if (prev.replaced_by !== null || prev.deleted === 1) {
+    throw new HttpError(409, "not_current", "the issue was already updated or deleted; reload and try again");
+  }
   const entryId = newEntryId("SI", now);
   const nowUtc = now.toISOString();
   await db.batch([

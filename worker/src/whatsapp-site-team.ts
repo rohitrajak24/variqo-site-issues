@@ -257,8 +257,8 @@ async function handleSiteCommonControls(opts: {
   if (id === "site:no_issues" || /^no new issues today$/i.test(txt)) {
     return handleNoIssuesCheckin(env, fetcher, actor, msg.senderPhone, now);
   }
-  if (id === "site:issues" || /^update issues$/i.test(txt)) {
-    await sendSiteIssuesMenu(env, fetcher, actor, msg.senderPhone, defaultSite, now);
+  if (id === "site:issues" || /^(issues|edit issues|manage issues|update issues)$/i.test(txt)) {
+    await sendSiteIssuesMenu(env, fetcher, actor, msg.senderPhone, defaultSite, now, actor.allowedSites);
     return true;
   }
   if (id === "site:prog_menu" || /^(fix a number|fix progress)$/i.test(txt)) {
@@ -301,7 +301,7 @@ export async function tryHandleSiteTeamWebhook(
   const session = await getWhatsappSession(env.DB_ISSUES, senderPhone);
 
   if (await handleSiteCommonControls({ msg, actor, defaultSite, env, now, fetcher })) return true;
-  if (await tryHandleSiteIssueAction({ msg, actor, channels, session, defaultSite, env, now, fetcher })) return true;
+  if (await tryHandleSiteIssueAction({ msg, actor, channels, session, defaultSite, allSites: actor.allowedSites, env, now, fetcher })) return true;
   if (msg.buttonId === "prog_ok" && session?.pending_action === "prog_confirm") {
     return handleProgressConfirm(env, fetcher, actor, senderPhone, session, now);
   }
