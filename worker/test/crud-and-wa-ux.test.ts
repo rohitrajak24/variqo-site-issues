@@ -213,7 +213,7 @@ describe("Soft-Delete CRUD, Tap-Only Admin Review, Direct Site WhatsApp CRUD & V
 
   it("runs 1-tap check-in, tap-only Admin Hold/Reply, Site WhatsApp CRUD/Progress & Virtual Group with zero DB chat bloat", async () => {
     await seedMember("partner@variqo.in", "Vinay Sir", "admin", "+919800002001", []);
-    await seedMember("ed@variqo.in", "Prasun Sir", "admin", "+919800002002", []);
+    await seedMember("ed@variqo.in", "Prasoon Sir", "admin", "+919800002002", []);
     await seedMember("amit.slb@variqo.in", "Amit Sharma", "editor", "+919800002003", ["SLB"]);
     await seedMember("neha.slb@variqo.in", "Neha", "editor", "+919800002004", ["SLB"]);
     await seedChannel("ceo_pawan_ux", "Mr. Pawan Saluja", "+919800002099", ["SLB"]);

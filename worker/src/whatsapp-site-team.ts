@@ -234,7 +234,7 @@ async function relayVirtualSiteGroupMessage(opts: {
       await sendNativeText(env, fetcher, target, body);
     }
   }
-  await sendNativeText(env, fetcher, msg.senderPhone, "Shared with Vinay & Prasun sir.");
+  await sendNativeText(env, fetcher, msg.senderPhone, "Shared with Vinay & Prasoon sir.");
   return true;
 }
 
@@ -267,7 +267,7 @@ async function handleSiteCommonControls(opts: {
   }
   if (id === "site:reply_admin") {
     await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "site_reply_admin", "", defaultSite, now, "");
-    await sendNativeText(env, fetcher, msg.senderPhone, "Send your message or voice note for Vinay & Prasun sir:");
+    await sendNativeText(env, fetcher, msg.senderPhone, "Send your message or voice note for Vinay & Prasoon sir:");
     return true;
   }
   if (/^(hi|hello|menu|help)$/i.test(txt)) {
