@@ -81,7 +81,7 @@ function routeLead(stations: readonly Station[], briefTime: string): { readonly 
 export function routeCard(list: SiteIssueList, automation: AutomationState | null, totals: HTMLElement | null, onPickSite: (site: string) => void): HTMLElement {
   const stations = stationsFrom(list, automation);
   const done = stations.filter((s) => s.state !== "waiting").length;
-  const { lead, sub } = routeLead(stations, (automation?.schedule.daily_client_brief_ist ?? "").replace(/\s*IST$/i, ""));
+  const { lead, sub } = routeLead(stations, (automation?.schedule.daily_client_brief_ist ?? "").replace(/\s*\(.*\)\s*$/, "").replace(/\s*IST$/i, ""));
   const route = el("ol", { class: "route", "aria-label": "Site check-in, in order" }, stations.map((s, i) => stationNode(s, i, onPickSite)));
   route.style.setProperty("--n", String(Math.max(stations.length, 1)));
   route.style.setProperty("--done", String(done));

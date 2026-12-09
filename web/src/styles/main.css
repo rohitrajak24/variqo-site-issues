@@ -4171,3 +4171,314 @@ h2 {
 .ledger .lrow-add[hidden] {
   display: none;
 }
+
+/* ==========================================================================
+   Professional pass: calm slate neutrals, a true red instead of pink,
+   glass chrome over a soft lit backdrop, layered drop shadows, aligned phone layout.
+   ========================================================================== */
+
+:root {
+  --paper: #eef1f5;
+  --surface-2: #f7f8fa;
+  --surface-3: #eef0f3;
+  --ink: #0f1724;
+  --ink-2: #344054;
+  --muted: #667085;
+  --line: #e3e7ec;
+  --line-strong: #cfd5dd;
+  /* High priority: a firm red, used for marks and text, not for big washes. */
+  --high: #b42318;
+  --high-dot: #e0362b;
+  --high-soft: #fdf4f3;
+  --high-line: #f4cfcb;
+  --age-old: #e0362b;
+  --med: #93590a;
+  --med-dot: #f0a30a;
+  --med-soft: #fffaeb;
+  --med-line: #fbe3a8;
+  --glass: rgba(255, 255, 255, 0.68);
+  --glass-edge: rgba(255, 255, 255, 0.75);
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px -6px rgba(16, 24, 40, 0.08);
+  --shadow-2: 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 32px -12px rgba(16, 24, 40, 0.16);
+  --r-lg: 20px;
+  --r-md: 14px;
+}
+
+/* A soft lit backdrop so the glass chrome has colour to pick up as content scrolls under it. */
+body {
+  background:
+    radial-gradient(1200px 520px at 12% -8%, rgba(37, 106, 191, 0.09), transparent 60%),
+    radial-gradient(900px 480px at 100% 0%, rgba(241, 90, 34, 0.06), transparent 55%),
+    var(--paper);
+  background-attachment: fixed;
+}
+
+/* Glass header: lighter material, bright top edge, scroll-edge fade instead of a rule. */
+.app-header {
+  background: color-mix(in srgb, var(--paper) 62%, transparent);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.app-header::after {
+  background: linear-gradient(color-mix(in srgb, var(--paper) 55%, transparent), transparent);
+}
+
+/* Cards: solid white, hairline edge, layered drop shadow. One radius per level of hierarchy. */
+.card,
+.form-card,
+.route-card,
+.ledger,
+.issue-card {
+  border-color: rgba(16, 24, 40, 0.06);
+  box-shadow: var(--shadow-1);
+}
+
+.route-card,
+.ledger {
+  box-shadow: var(--shadow-2);
+}
+
+/* Issue cards: a slim priority rail and an even action grid. */
+.issue-card {
+  gap: 14px;
+  padding: 18px 18px 16px 22px;
+}
+
+.issue-card::before {
+  top: 14px;
+  bottom: 14px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+}
+
+.issue-status {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+
+.issue-actions {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.issue-actions .btn {
+  grid-column: span 2;
+  min-height: 42px;
+  border-radius: 12px;
+  font-size: 0.9375rem;
+}
+
+.issue-actions .btn-no-change,
+.issue-actions .btn-update {
+  grid-column: span 3;
+  min-height: 46px;
+  font-weight: 600;
+}
+
+.issue-actions .btn-no-change { order: 1; }
+.issue-actions .btn-update { order: 2; }
+.issue-actions .btn-resolve { order: 3; }
+.issue-actions .btn-ghost { order: 4; }
+.issue-actions .btn-danger-soft { order: 5; }
+.issue-actions .btn-hold,
+.issue-actions .btn-release { order: 6; grid-column: 1 / -1; min-height: 40px; }
+
+/* Secondary actions share one quiet surface; only their text carries colour. */
+.issue-actions .btn-resolve,
+.issue-actions .btn-ghost,
+.issue-actions .btn-danger-soft {
+  background: var(--surface-2);
+  border-color: var(--line);
+  font-weight: 600;
+}
+
+.issue-actions .btn-ghost {
+  color: var(--ink-2);
+}
+
+.issue-actions .btn-resolve:hover,
+.issue-actions .btn-ghost:hover,
+.issue-actions .btn-danger-soft:hover {
+  background: var(--surface-3);
+}
+
+.issue-actions .btn-hold {
+  background: transparent;
+  border-color: var(--held-line);
+  font-weight: 600;
+}
+
+.issue-card.is-resolved .issue-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.issue-card.is-resolved .issue-actions .btn {
+  grid-column: auto;
+}
+
+/* Tags: a calmer red tint. */
+.tag[data-tone="high"],
+.tag[data-tone="age-urgent"] {
+  background: var(--high-soft);
+  border-color: var(--high-line);
+  color: var(--high);
+}
+
+/* Ledger bands: white header with a tone dot and accent edge, not a pink wash. */
+.lsite {
+  border-color: var(--line);
+  box-shadow: var(--shadow-1);
+}
+
+.lband {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name add" "meta add";
+  gap: 2px 12px;
+  padding: 12px 14px 12px 18px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.lband::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--tone);
+}
+
+.lband-name {
+  grid-area: name;
+  color: var(--ink);
+}
+
+.lband-name::before {
+  display: none;
+}
+
+.lband-meta {
+  grid-area: meta;
+  color: var(--muted);
+}
+
+.lband-add {
+  grid-area: add;
+  align-self: center;
+  margin-left: 0;
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--btn-bg);
+}
+
+.lband-add:hover {
+  background: var(--info-soft);
+  border-color: var(--info-line);
+}
+
+.lrow.is-saved {
+  background: var(--ok-soft);
+}
+
+/* Floating glass tab bar on phones, in the spirit of iOS: inset from the edges, lifted by a shadow. */
+@media (max-width: 759px) {
+  .mobile-bottom-nav {
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    height: var(--nav-h);
+    padding: 6px;
+    border-radius: 26px;
+    background: var(--glass);
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    border: 1px solid var(--glass-edge);
+    box-shadow: 0 10px 30px -8px rgba(16, 24, 40, 0.28), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+  }
+
+  .mnav-primary .mnav-icon {
+    box-shadow: 0 8px 18px rgba(241, 90, 34, 0.34), 0 0 0 4px rgba(255, 255, 255, 0.85);
+  }
+
+  .app-shell {
+    padding-bottom: calc(var(--nav-h) + 40px + env(safe-area-inset-bottom));
+  }
+
+  /* KPI pills: an even two-by-two grid instead of a row that runs off the edge. */
+  .route-head .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    gap: 8px;
+  }
+
+  .route-head .kpi-card {
+    min-width: 0;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 14px;
+  }
+
+  .route-head .kpi-card * {
+    white-space: normal;
+  }
+
+  .route-head .kpi-label {
+    font-size: 0.75rem;
+    line-height: 1.2;
+  }
+
+  /* The route fades at the edge so it reads as "scroll for more", not "cut off". */
+  .route-scroll {
+    -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent);
+    mask-image: linear-gradient(90deg, #000 86%, transparent);
+  }
+
+  /* Ledger on phones: grouped inset list. The section loses its card chrome; each site is the card. */
+  .ledger {
+    padding: 4px 0 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .ledger-head {
+    padding: 0 4px;
+  }
+
+  .lchips-sites {
+    margin: 0 -16px;
+    padding: 0 16px 2px;
+  }
+
+  .lsummary {
+    padding: 0 4px;
+  }
+
+  .lrow {
+    padding: 12px 12px 14px;
+  }
+
+  .lband {
+    padding: 12px 12px 12px 16px;
+  }
+
+  .issue-card {
+    padding: 16px 14px 14px 18px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .mobile-bottom-nav {
+    background: var(--surface);
+  }
+}
