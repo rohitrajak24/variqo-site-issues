@@ -6,7 +6,8 @@ import { isCheckedToday, siteIssuesCard } from "../src/forms-site-issues";
 import { mountSiteIssuesApp } from "../src/main";
 import type { SiteIssueList, SiteIssueRow } from "../src/site-issues-schema";
 import { istDayOf, longDay, shortDay } from "../src/ui-format";
-import { ageBuckets, priorityDonut, prioritySlices } from "../src/overview-charts";
+import { resetLedgerFilters, siteLedger } from "../src/site-ledger";
+import { byUrgency } from "../src/triage";
 
 const BASE: SiteIssueRow = {
   entry_id: "E_OLD",
@@ -38,6 +39,7 @@ function json(body: unknown): Response {
 
 let root: HTMLElement;
 beforeEach(() => {
+  resetLedgerFilters();
   document.body.innerHTML = '<div id="root"></div>';
   root = document.getElementById("root") as HTMLElement;
 });
@@ -86,8 +88,9 @@ describe("redesigned issues workspace", () => {
     const issues = root.querySelector('[data-panel="issues"]') as HTMLElement;
     expect(overview.hidden).toBe(false);
     expect(issues.hidden).toBe(true);
-    expect(overview.querySelector('[data-card="overview-hero"]')?.textContent).toContain("2 issues open");
-    expect(overview.querySelector("[data-kpi-strip]")).not.toBeNull();
+    const hero = overview.querySelector('[data-card="overview-hero"]') as HTMLElement;
+    expect(hero.querySelector("[data-kpi-strip]")).not.toBeNull();
+    expect(overview.querySelector('[data-card="site-ledger"]')).not.toBeNull();
     (overview.querySelector('button[data-kpi="high"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
     expect(overview.hidden).toBe(true);
@@ -102,20 +105,16 @@ describe("redesigned issues workspace", () => {
     (root.querySelector('button[data-mode-tab="admin"]') as HTMLButtonElement).click();
     expect((root.querySelector('[data-panel="admin"]') as HTMLElement).hidden).toBe(false);
   });
-  it("labels the follow-up person as Responsibility and counts the overview charts", () => {
+  it("labels the follow-up person as Responsibility and sorts by urgency", () => {
     const card = siteIssuesCard(LIST, true, { save: async () => BASE, reload: () => {} }, ["SLB"]);
     const terms = [...card.querySelectorAll('[data-entry="E_OLD"] dt')].map((n) => n.textContent);
     expect(terms).toContain("Responsibility");
     expect(terms).not.toContain("Owner");
-    expect(prioritySlices(LIST.rows).map((s) => s.count)).toEqual([1, 1, 0]);
-    const age = ageBuckets([...LIST.rows, { ...BASE, entry_id: "E_FRESH", aging_days: 0 }, { ...BASE, entry_id: "E_DONE", aging_days: 3, resolved: 1 }]);
-    expect(age.map((b) => b.count)).toEqual([1, 0, 2, 0, 0]);
-    const donut = priorityDonut(LIST.rows);
-    expect(donut.querySelector(".donut-centre strong")?.textContent).toBe("2");
-    expect(donut.querySelectorAll(".donut-seg").length).toBe(2);
+    const sorted = [{ ...BASE, entry_id: "A", criticality: "Medium" as const, aging_days: 90 }, { ...BASE, entry_id: "B", aging_days: 3 }, { ...BASE, entry_id: "C", aging_days: 30 }].sort(byUrgency);
+    expect(sorted.map((r) => r.entry_id)).toEqual(["C", "B", "A"]);
   });
 
-  it("shows site-team added points on Overview and resets stale CEO filters on site drill-down", async () => {
+  it("shows open issues in the site ledger, filters it from the route line, and resets stale CEO filters", async () => {
     const ujjain1: SiteIssueRow = {
       ...BASE,
       entry_id: "U_1",
@@ -171,34 +170,84 @@ describe("redesigned issues workspace", () => {
     await mountSiteIssuesApp(root, api);
     const overview = root.querySelector('[data-panel="overview"]') as HTMLElement;
     const issues = root.querySelector('[data-panel="issues"]') as HTMLElement;
-    const pointsCard = overview.querySelector('[data-card="overview-issues"]') as HTMLElement;
-    expect(pointsCard).not.toBeNull();
-    expect(pointsCard.textContent).toContain("Pond Ash Approval Pending");
-    expect(pointsCard.textContent).toContain("WMM & HM Plant Setup Pending");
-    expect(pointsCard.textContent).toContain("Schedule delay");
-    expect(pointsCard.textContent).toContain("Awaiting approval");
-    expect(pointsCard.textContent).toContain("Mr. Ramakant Sagar");
-    expect(pointsCard.textContent).toContain("gopesh.kapoor");
+    const ledger = overview.querySelector('[data-card="site-ledger"]') as HTMLElement;
+    const values = [...ledger.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(".lcell")].map((n) => n.value);
+    expect(values).toContain("Pond Ash Approval Pending");
+    expect(values).toContain("WMM & HM Plant Setup Pending");
+    expect(values).toContain("Awaiting approval");
+    expect(values).toContain("Mr. Ramakant Sagar");
+    const bands = [...ledger.querySelectorAll("[data-ledger-site]")].map((n) => n.getAttribute("data-ledger-site"));
+    expect(bands).toEqual(["MP Ujjain", "SLB"]);
 
-    const siteGroups = [...pointsCard.querySelectorAll("[data-overview-site]")].map((n) => n.getAttribute("data-overview-site"));
-    expect(siteGroups).toEqual(["MP Ujjain", "SLB"]);
+    // Route line: checked-in sites come first along the line.
+    const stations = [...overview.querySelectorAll("button[data-compliance-site]")].map((n) => [n.getAttribute("data-compliance-site"), n.getAttribute("data-state")]);
+    expect(stations).toEqual([["MP Ujjain", "checked"], ["SLB", "waiting"]]);
+    expect(overview.querySelector(".route-lead")?.textContent).toBe("1 of 2 sites checked in today");
 
     // Select a CEO scope (Veerendra Singh has 0 issues here), then switch back and click MP Ujjain chip.
     (overview.querySelector('button[data-ceo-queue="ceo_veerendra_singh"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
     expect(issues.querySelectorAll("[data-entry]").length).toBe(0);
 
+    // A station on the route filters the ledger in place.
     (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
-    (overview.querySelector('button[data-compliance-site="MP Ujjain"]') as HTMLButtonElement).click();
-    expect(issues.hidden).toBe(false);
-    expect(issues.querySelectorAll("[data-entry]").length).toBe(2);
-    expect(issues.textContent).not.toContain("No issues match");
+    (overview.querySelector('button[data-compliance-site="SLB"]') as HTMLButtonElement).click();
+    expect(overview.hidden).toBe(false);
+    expect([...ledger.querySelectorAll("[data-ledger-site]")].map((n) => n.getAttribute("data-ledger-site"))).toEqual(["SLB"]);
 
-    // Also verify clicking "Manage in Issues" from the overview site group filters to that site.
-    (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
-    (pointsCard.querySelector('[data-overview-site="SLB"] button[data-action="overview-manage-site"]') as HTMLButtonElement).click();
+    // The open icon jumps to the full card in Issues, filtered to its site.
+    (ledger.querySelector('[data-entry-row="S_OLD"] button[data-action="ledger-open"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
     expect(issues.querySelectorAll("[data-entry]").length).toBe(1);
     expect((issues.querySelector('select[name="site_filter"]') as HTMLSelectElement).value).toBe("SLB");
+  });
+
+  it("edits a cell in place, adds an issue, and deletes one from the site ledger", async () => {
+    const saved: unknown[] = [];
+    const deleted: string[] = [];
+    const notices: string[] = [];
+    const ledger = siteLedger(LIST, ["SLB", "DBK"], {
+      save: async (entry) => {
+        saved.push(entry);
+        return { ...BASE, ...entry, entry_id: "E_SAVED", supersedes: entry.supersedes ?? null } as SiteIssueRow;
+      },
+      reload: (n) => notices.push(n ?? ""),
+      onOpen: () => {},
+      deleteIssue: async (id) => { deleted.push(id); },
+    });
+    document.body.append(ledger.node);
+    const row = ledger.node.querySelector('[data-entry-row="E_OLD"]') as HTMLElement;
+    const status = row.querySelector('textarea[data-field="current_status"]') as HTMLTextAreaElement;
+    status.value = "  RFI   sent to IE ";
+    status.dispatchEvent(new Event("change"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(saved[0]).toMatchObject({ current_status: "RFI sent to IE", supersedes: "E_OLD", resolved: 0, site_name: "SLB" });
+    expect(row.dataset["entryRow"]).toBe("E_SAVED");
+
+    // A blank issue title is refused rather than saved.
+    const title = row.querySelector('textarea[data-field="issue"]') as HTMLTextAreaElement;
+    title.value = "  ";
+    title.dispatchEvent(new Event("change"));
+    expect(saved.length).toBe(1);
+    expect(title.value).toBe(BASE.issue);
+
+    // Quick add on a tracked site with no open issues.
+    (ledger.node.querySelector('button[data-ledger-chip="DBK"]') as HTMLButtonElement).click();
+    const add = ledger.node.querySelector('form[data-ledger-add="DBK"]') as HTMLFormElement;
+    (add.querySelector('input[name="ledger_new_issue"]') as HTMLInputElement).value = "Launcher idle";
+    add.dispatchEvent(new Event("submit", { cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(saved[1]).toMatchObject({ site_name: "DBK", issue: "Launcher idle", criticality: "High", opened_on: "2026-12-08", resolved: 0 });
+    expect(notices).toContain("Added: new issue at DBK");
+
+    // Delete asks first, then removes.
+    (ledger.node.querySelector('button[data-ledger-chip=""]') as HTMLButtonElement).click();
+    window.confirm = () => true;
+    (ledger.node.querySelector('[data-entry-row="E_NEW"] button[data-action="ledger-delete"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(deleted).toEqual(["E_NEW"]);
   });
 });

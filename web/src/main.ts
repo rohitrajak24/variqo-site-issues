@@ -1,9 +1,9 @@
 // Browser entrypoint: role-based workspace (site team "Today" check-in vs admin Overview), compact app bar,
 // PWA install, offline queue, and admin tools grouped under one Admin tab.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
-import { ageBars, priorityDonut } from "./overview-charts";
-import { overviewIssuesPanel } from "./overview-issues";
-import { automationAdminCard, clientMessagesCard, clientRepliesPreview, siteComplianceStrip } from "./automation-view";
+import { automationAdminCard, clientMessagesCard, clientRepliesPreview } from "./automation-view";
+import { routeCard } from "./overview-home";
+import { siteLedger, type LedgerActions } from "./site-ledger";
 import {
   createSiteIssuesApi,
   type AuthConfig,
@@ -15,13 +15,13 @@ import {
 } from "./client";
 import { btn, el } from "./dom";
 import { ApiError, errorText } from "./forms-common";
-import { isCheckedToday, siteIssuesCard } from "./forms-site-issues";
+import { siteIssuesCard } from "./forms-site-issues";
 import { mobileBottomNav, tabLabel, type WorkspaceTab } from "./mobile-nav";
 import { enqueueOfflineIssue, flushOfflineQueue, isOfflineNetworkError, loadOfflineQueue } from "./offline-queue";
 import { dailyProgressSection } from "./progress-view";
 import { registerVariqoPwa } from "./pwa";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
-import { laneBar, longDay, plural } from "./ui-format";
+import { longDay, plural } from "./ui-format";
 import { whatsappAdminCard } from "./whatsapp-admin-view";
 
 function initialsFor(name: string): string {
@@ -268,61 +268,41 @@ async function renderProgressNodes(
   });
 }
 
-/** One-sentence status of the day, plus a lane bar of sites checked. */
-function overviewHero(list: SiteIssueList, automationState: AutomationState | null): HTMLElement {
-  const open = list.rows.filter((r) => r.resolved === 0);
-  let checkedSites: number;
-  let totalSites: number;
-  if (automationState !== null) {
-    checkedSites = automationState.compliance.updated_today_count;
-    totalSites = automationState.compliance.total_sites;
-  } else {
-    const sites = [...new Set(open.map((r) => r.site_name))];
-    totalSites = sites.length;
-    checkedSites = sites.filter((s) => open.some((r) => r.site_name === s && isCheckedToday(r, list.as_on))).length;
-  }
-  const high = open.filter((r) => r.criticality === "High").length;
-  const aged = open.filter((r) => r.aging_days >= 14).length;
-  const pending = totalSites - checkedSites;
-  const lead = pending === 0 && totalSites > 0 ? "Every site has checked in today." : `${checkedSites} of ${plural(totalSites, "site")} checked in today.`;
-  const detail: string[] = [`${plural(open.length, "issue")} open`];
-  if (high > 0) detail.push(`${high} high priority`);
-  if (aged > 0) detail.push(`${aged} older than 14 days`);
-  const waiting = automationState === null ? [] : automationState.compliance.sites.filter((s) => !s.updated_today).map((s) => s.site_name);
-  return el("section", { class: "overview-hero", "data-card": "overview-hero" }, [
-    el("p", { class: "hero-lead" }, [lead]),
-    laneBar(checkedSites, totalSites, "Sites checked in today"),
-    el("p", { class: "hero-detail" }, [`${detail.join(", ")}.`]),
-    ...(waiting.length > 0
-      ? [el("div", { class: "hero-waiting" }, [el("span", { class: "hero-waiting-label" }, ["Waiting on"]), ...waiting.map((n) => el("span", { class: "waiting-chip" }, [n]))])]
-      : []),
-  ]);
-}
-
 function buildOverviewPanel(parts: {
   readonly list: SiteIssueList;
   readonly automationState: AutomationState | null;
   readonly issuesCard: HTMLElement;
   readonly clientMessages: readonly ClientWhatsappMessage[];
-  readonly onPickSite: (site: string) => void;
+  readonly ledgerActions: LedgerActions;
   readonly onShowIssues: () => void;
   readonly onSeeAllReplies: () => void;
 }): HTMLElement {
-  const kids: HTMLElement[] = [overviewHero(parts.list, parts.automationState)];
-  if (parts.automationState !== null) kids.push(siteComplianceStrip(parts.automationState.compliance, parts.onPickSite));
-  kids.push(overviewIssuesPanel(parts.list, parts.onPickSite, parts.onShowIssues));
-  const kpi = parts.issuesCard.querySelector("[data-kpi-strip]");
-  if (kpi instanceof HTMLElement) kids.push(kpi);
-  kids.push(priorityDonut(parts.list.rows), ageBars(parts.list.rows));
+  const totals = parts.issuesCard.querySelector("[data-kpi-strip]");
+  const tracked = parts.automationState?.compliance.sites.map((s) => s.site_name) ?? [];
+  const ledger = siteLedger(parts.list, tracked, parts.ledgerActions);
+  const kids: HTMLElement[] = [
+    routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite),
+    ledger.node,
+  ];
   const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
   if (queue instanceof HTMLElement) kids.push(queue);
   kids.push(clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies));
-  const panel = el("div", { class: "overview-grid" }, kids);
+  const panel = el("div", { class: "overview-home" }, kids);
   panel.addEventListener("click", (ev) => {
     const target = ev.target instanceof Element ? ev.target.closest("[data-kpi], [data-ceo-queue]") : null;
     if (target !== null) parts.onShowIssues();
   });
   return panel;
+}
+
+/** Open an issue from the Overview: filter Issues to its site, then scroll to the card and flash it. */
+function focusEntry(card: HTMLElement, row: SiteIssueRow): void {
+  card.dispatchEvent(new CustomEvent("variqo:pick-site", { detail: row.site_name }));
+  const target = Array.from(card.querySelectorAll<HTMLElement>("[data-entry]")).find((n) => n.dataset["entry"] === row.entry_id);
+  if (target === undefined) return;
+  target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  target.classList.add("is-flash");
+  window.setTimeout(() => target.classList.remove("is-flash"), 1800);
 }
 
 interface DashState {
@@ -416,6 +396,7 @@ function buildIssuesCardFor(
 function buildAdminPanels(
   tabs: TabController,
   api: SiteIssuesApi,
+  member: MemberInfo,
   card: HTMLElement,
   data: Awaited<ReturnType<typeof fetchDashboardData>>,
   state: DashState,
@@ -436,9 +417,16 @@ function buildAdminPanels(
     automationState,
     issuesCard: card,
     clientMessages,
-    onPickSite: (site) => {
-      card.dispatchEvent(new CustomEvent("variqo:pick-site", { detail: site }));
-      tabs.showTab("issues");
+    ledgerActions: {
+      save: saveWithOfflineFallback(api, list.as_on, member, () => {}),
+      reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
+      onOpen: (row) => {
+        tabs.showTab("issues");
+        focusEntry(card, row);
+      },
+      ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
+      ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
+      ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
     },
     onShowIssues: () => tabs.showTab("issues"),
     onSeeAllReplies: () => openDrawer("replies"),
@@ -476,7 +464,7 @@ async function renderDashboardScreen(
   } else {
     const trackedSites = data[4]?.compliance.sites.map((s) => s.site_name);
     const card = buildIssuesCardFor(api, member, list, canEnter, state, trackedSites);
-    nodes.push(...(isAdmin ? buildAdminPanels(tabs, api, card, data, state) : [tabs.panelFor("issues", [card])]));
+    nodes.push(...(isAdmin ? buildAdminPanels(tabs, api, member, card, data, state) : [tabs.panelFor("issues", [card])]));
   }
 
   const nav = mobileBottomNav({

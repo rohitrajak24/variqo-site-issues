@@ -2,6 +2,7 @@
 import { btn, el } from "./dom";
 import { noData } from "./forms-common";
 import type { SiteIssueRow } from "./site-issues-schema";
+import { byUrgency } from "./triage";
 import { istDayOf, laneBar, plural, shortDay } from "./ui-format";
 
 function ageTone(days: number): string {
@@ -174,23 +175,24 @@ export function renderGroups(host: HTMLElement, visible: readonly SiteIssueRow[]
     host.replaceChildren(noData("No issues match. Clear the search or filters to see everything."));
     return;
   }
+  const groups: HTMLElement[] = [];
+  const group = (title: string, rows: readonly SiteIssueRow[], key: string, hint = ""): void => {
+    if (rows.length === 0) return;
+    groups.push(
+      el("section", { class: "issue-group", "data-group": key }, [
+        el("h3", { class: "group-title" }, [title, el("span", { class: "group-count" }, [String(rows.length)]), ...(hint !== "" ? [el("span", { class: "group-hint" }, [hint])] : [])]),
+        el("div", { class: "issue-list" }, rows.map((r) => issueCard(r, opts))),
+      ]),
+    );
+  };
   if (isAdmin) {
-    host.replaceChildren(el("div", { class: "issue-list" }, visible.map((r) => issueCard(r, opts))));
+    const ordered = [...visible].sort((a, b) => a.resolved - b.resolved || byUrgency(a, b));
+    host.replaceChildren(el("div", { class: "issue-list" }, ordered.map((r) => issueCard(r, opts))));
     return;
   }
   const todo = visible.filter((r) => r.resolved === 0 && !isCheckedToday(r, opts.asOn));
   const checked = visible.filter((r) => isCheckedToday(r, opts.asOn));
   const resolved = visible.filter((r) => r.resolved === 1);
-  const groups: HTMLElement[] = [];
-  const group = (title: string, rows: readonly SiteIssueRow[], key: string): void => {
-    if (rows.length === 0) return;
-    groups.push(
-      el("section", { class: "issue-group", "data-group": key }, [
-        el("h3", { class: "group-title" }, [title, el("span", { class: "group-count" }, [String(rows.length)])]),
-        el("div", { class: "issue-list" }, rows.map((r) => issueCard(r, opts))),
-      ]),
-    );
-  };
   group("To check", todo, "todo");
   group("Checked today", checked, "checked");
   group("Resolved", resolved, "resolved");
