@@ -222,6 +222,7 @@ async function fetchDashboardData(api: SiteIssuesApi, isAdmin: boolean, includeR
     isAdmin ? api.listAuditLogs() : Promise.resolve([]),
     isAdmin ? (api.getAutomation?.().catch(() => null) ?? Promise.resolve(null)) : Promise.resolve(null),
     isAdmin ? (api.listClientMessages?.().catch(() => []) ?? Promise.resolve([])) : Promise.resolve([]),
+    isAdmin ? (api.listIssueApprovals?.().then((r) => r.approvals).catch(() => []) ?? Promise.resolve([])) : Promise.resolve([]),
   ]);
 }
 
@@ -260,6 +261,7 @@ async function renderProgressNodes(
   return dailyProgressSection(progList, canEnter, member.role === "admin", defaultSitesFor(member), {
     save: (input) => api.saveProgress!(input),
     reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
+    isFinalApprover: member.isFinalApprover === true,
     ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
     ...(api.reviewProgress === undefined ? {} : { reviewProgress: api.reviewProgress }),
     ...(api.deleteProgress === undefined ? {} : { deleteProgress: api.deleteProgress }),
@@ -376,6 +378,7 @@ function buildIssuesCardFor(
   canEnter: boolean,
   state: DashState,
   trackedSites?: readonly string[],
+  issueApprovals?: readonly import("./client").SiteIssueApprovalRow[],
 ): HTMLElement {
   const isAdmin = member.role === "admin";
   let offlineOverride: string | null = null;
@@ -384,6 +387,10 @@ function buildIssuesCardFor(
     reload: (notice) => { state.setNotice(offlineOverride ?? notice ?? null); offlineOverride = null; void state.rerender(); },
     includeResolved: state.includeResolved,
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
+    isFinalApprover: member.isFinalApprover === true,
+    ...(issueApprovals === undefined ? {} : { issueApprovals }),
+    ...(isAdmin && api.approveIssuePdf !== undefined ? { onApprovePdf: api.approveIssuePdf } : {}),
+    ...(isAdmin && api.sendIssuePdf !== undefined ? { onSendIssuePdf: api.sendIssuePdf } : {}),
     ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
     ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
     ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
@@ -463,7 +470,7 @@ async function renderDashboardScreen(
     nodes.push(tabs.panelFor("progress", [await renderProgressNodes(api, member, canEnter, list.as_on, state)]));
   } else {
     const trackedSites = data[4]?.compliance.sites.map((s) => s.site_name);
-    const card = buildIssuesCardFor(api, member, list, canEnter, state, trackedSites);
+    const card = buildIssuesCardFor(api, member, list, canEnter, state, trackedSites, data[6]);
     nodes.push(...(isAdmin ? buildAdminPanels(tabs, api, member, card, data, state) : [tabs.panelFor("issues", [card])]));
   }
 

@@ -57,6 +57,10 @@ export function sanitizePdfText(raw: string): string {
   return ascii.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
 }
 
+export function sanitizePdfUri(raw: string): string {
+  return raw.replaceAll(/[\r\n\t ]+/g, "").replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
+}
+
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 export function formatShortDate(iso: string): string {

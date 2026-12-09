@@ -1,4 +1,5 @@
 // Partner/ED & Admin WhatsApp tap-only approval, hold/update feedback loop & Virtual Group reply.
+import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { HttpError } from "./http";
 import type { MemberRow } from "./members";
@@ -111,6 +112,10 @@ async function handleApproveCommand(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<void> {
+  if (!isFinalApprover({ email: reviewer.email })) {
+    await sendNativeText(env, fetcher, reviewer.phone, `Only ${FINAL_APPROVER_LABEL} can grant final approval, sir.`);
+    return;
+  }
   const nowUtc = now.toISOString();
   for (const r of targets) {
     await applyReportReviewDb(env.DB_ISSUES, r.report_id, "approved", reviewer.label, "", nowUtc, r.site_name);
@@ -314,13 +319,11 @@ export async function tryHandleProgressReviewWebhook(
   return false;
 }
 
-export async function reviewSiteProgress(
-  env: WorkerEnv,
-  actor: TeamMember,
-  rawBody: string,
-  now: Date,
-  fetcher: KeyFetcher,
-): Promise<{ readonly status: "reviewed"; readonly report: ProgressReportOut }> {
+function parseReviewRequest(actor: TeamMember, rawBody: string): {
+  readonly reportId: string;
+  readonly decision: "approved" | "held" | "rejected";
+  readonly feedback: string;
+} {
   if (actor.role !== "admin") throw new HttpError(403, "forbidden", "Admin role required to review progress");
   let body: Record<string, unknown>;
   try {
@@ -333,8 +336,21 @@ export async function reviewSiteProgress(
   const reportId = typeof body["report_id"] === "string" ? body["report_id"].trim() : "";
   if (reportId === "") throw new HttpError(400, "bad_entry", "report_id is required");
   const decision = assertValidReviewDecision(body["decision"]);
+  if (decision === "approved" && !isFinalApprover(actor)) {
+    throw new HttpError(403, "forbidden", `Only ${FINAL_APPROVER_LABEL} can grant final approval.`);
+  }
   const feedback = typeof body["feedback"] === "string" ? body["feedback"].trim().slice(0, 400) : "";
+  return { reportId, decision, feedback };
+}
 
+export async function reviewSiteProgress(
+  env: WorkerEnv,
+  actor: TeamMember,
+  rawBody: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<{ readonly status: "reviewed"; readonly report: ProgressReportOut }> {
+  const { reportId, decision, feedback } = parseReviewRequest(actor, rawBody);
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   const nowUtc = now.toISOString();

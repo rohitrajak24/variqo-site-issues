@@ -324,4 +324,146 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
     expect(sentPayloads.slice(beforeRepeat).some((m) => m.rawBody.includes("approved site progress"))).toBe(false);
   });
+
+  it("enforces Vinay Sir / Prasoon Sir final approval and supports manual PDF send anytime for both Issues and Progress", async () => {
+    await seedTestMember("partner@variqo.in", "Vinay Sir", "admin", "+919800007701", []);
+    await seedTestMember("ed@variqo.in", "Prasoon Sir", "admin", "+919800007702", []);
+    await seedTestMember("rohit.rajak@variqo.in", "Rohit Rajak", "admin", "+919800007703", []);
+    await seedTestMember("sab.eng@variqo.in", "SAB Engineer", "editor", "+919800007704", ["SAB"]);
+    await TEST_ENV.DB_ISSUES.batch([
+      TEST_ENV.DB_ISSUES.prepare(
+        "INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES ('ceo_pawan_man', 'Mr. Pawan Saluja', '+919800007799', '', '[]', 1, ?1, 'partner@variqo.in')",
+      ).bind(NOW.toISOString()),
+      TEST_ENV.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('SAB', 'ceo_pawan_man', ?1)").bind(NOW.toISOString()),
+    ]);
+
+    // 1. Seed a SAB site issue & a pending SAB progress report
+    const issSave = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ site_name: "SAB", issue: "Subgrade compaction pending Ch 4+100", criticality: "High", current_status: "Roller deployed" }),
+      }),
+      localEnv("sab.eng@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(issSave.status).toBe(200);
+
+    const progSave = await handleRequest(
+      new Request("http://localhost/api/v2/progress", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...SAMPLE_PROGRESS, site_name: "SAB", report_date: "2026-12-07" }),
+      }),
+      localEnv("sab.eng@variqo.in"),
+      { now: () => NOW },
+    );
+    const reportId = ((await progSave.json()) as { report: { report_id: string } }).report.report_id;
+
+    // 2. GET /api/v2/auth/me exposes is_final_approver only for partner@variqo.in & ed@variqo.in
+    const rohitMe = (await (await handleRequest(new Request("http://localhost/api/v2/auth/me"), localEnv("rohit.rajak@variqo.in"), { now: () => NOW })).json()) as { member: { is_final_approver: boolean } };
+    const partnerMe = (await (await handleRequest(new Request("http://localhost/api/v2/auth/me"), localEnv("partner@variqo.in"), { now: () => NOW })).json()) as { member: { is_final_approver: boolean } };
+    expect(rohitMe.member.is_final_approver).toBe(false);
+    expect(partnerMe.member.is_final_approver).toBe(true);
+
+    // 3. GET /api/v2/forms/site_issues/pdf?site=SAB returns new white-canvas PDF
+    const issPdfRes = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues/pdf?site=SAB"),
+      localEnv("rohit.rajak@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(issPdfRes.status).toBe(200);
+    expect(issPdfRes.headers.get("content-type")).toBe("application/pdf");
+    const issPdfRaw = new TextDecoder("latin1").decode(await issPdfRes.arrayBuffer());
+    expect(issPdfRaw).toContain("Site Issue Sheet");
+    expect(issPdfRaw).toContain("Open issues \\(1\\)");
+
+    // 4. Non-Partner/ED admin gets 403 on both progress approval and issue PDF approval
+    const nonAppProg = await handleRequest(
+      new Request("http://localhost/api/v2/progress/review", { method: "POST", body: JSON.stringify({ report_id: reportId, decision: "approved" }) }),
+      localEnv("rohit.rajak@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(nonAppProg.status).toBe(403);
+    const nonAppIss = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/approve", { method: "POST", body: JSON.stringify({ site_name: "SAB", decision: "approved" }) }),
+      localEnv("rohit.rajak@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(nonAppIss.status).toBe(403);
+
+    // 5. Sending to CEO before approval fails with 409 for both Issues and Progress
+    const waBodies: string[] = [];
+    const metaEnvBase = {
+      WHATSAPP_TRANSPORT: "meta",
+      META_WHATSAPP_ACCESS_TOKEN: "tok",
+      META_WHATSAPP_PHONE_NUMBER_ID: "123456",
+      EMAIL_TRANSPORT: "off",
+    } satisfies Partial<WorkerEnv>;
+    const mockMeta = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.endsWith("/media")) return new Response(JSON.stringify({ id: `m_${waBodies.length}` }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/messages")) {
+        waBodies.push(String(init?.body ?? "{}"));
+        return new Response(JSON.stringify({ messages: [{ id: `wamid.${waBodies.length}` }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 200 });
+    };
+
+    const blockedProgSend = await handleRequest(
+      new Request("http://localhost/api/v2/progress/send", { method: "POST", body: JSON.stringify({ report_id: reportId, audience: "ceo" }) }),
+      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(blockedProgSend.status).toBe(409);
+    const blockedIssSend = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/send", { method: "POST", body: JSON.stringify({ site_name: "SAB", audience: "ceo" }) }),
+      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(blockedIssSend.status).toBe(409);
+
+    // Self preview PDF works anytime even before approval
+    const selfIssSend = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/send", { method: "POST", body: JSON.stringify({ site_name: "SAB", audience: "self" }) }),
+      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(selfIssSend.status).toBe(200);
+    expect(waBodies.at(-1)).toContain("919800007703");
+
+    // 6. Prasoon Sir (ED) approves Progress; Vinay Sir (Partner) approves SAB Issue Sheet -> manual CEO send succeeds anytime!
+    const edApp = await handleRequest(
+      new Request("http://localhost/api/v2/progress/review", { method: "POST", body: JSON.stringify({ report_id: reportId, decision: "approved" }) }),
+      localEnv("ed@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(edApp.status).toBe(200);
+
+    const vinayApp = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/approve", { method: "POST", body: JSON.stringify({ site_name: "SAB", decision: "approved" }) }),
+      localEnv("partner@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(vinayApp.status).toBe(200);
+
+    const beforeManual = waBodies.length;
+    const progCeoSend = await handleRequest(
+      new Request("http://localhost/api/v2/progress/send", { method: "POST", body: JSON.stringify({ report_id: reportId, audience: "ceo" }) }),
+      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(progCeoSend.status).toBe(200);
+    const issCeoSend = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/send", { method: "POST", body: JSON.stringify({ site_name: "SAB", audience: "ceo" }) }),
+      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(issCeoSend.status).toBe(200);
+    expect(waBodies.slice(beforeManual).filter((b) => b.includes("919800007799")).length).toBe(2);
+
+    const progRow = await TEST_ENV.DB_ISSUES.prepare("SELECT dispatched_to_ceo_at FROM site_progress_reports WHERE report_id = ?1").bind(reportId).first<{ dispatched_to_ceo_at: string }>();
+    expect(progRow?.dispatched_to_ceo_at).not.toBe("");
+    const issAppRow = await TEST_ENV.DB_ISSUES.prepare("SELECT status, approved_by, last_sent_by FROM site_issue_approvals WHERE site_name = 'SAB' AND approval_date = '2026-12-07'").first<{ status: string; approved_by: string; last_sent_by: string }>();
+    expect(issAppRow).toEqual({ status: "approved", approved_by: "partner@variqo.in", last_sent_by: "Rohit Rajak" });
+  });
 });

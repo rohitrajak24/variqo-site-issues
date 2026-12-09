@@ -215,8 +215,11 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(raw).toContain("Page 2 of ");
     expect(raw).toContain("HIGH PRIORITY");
     expect(raw).toContain("Rs.1.8L");
-    expect(raw).toContain("1 0.373 0.016 rg");
-    expect(raw).not.toContain("0.059 0.090 0.165 rg");
+    expect(raw).toContain("Site Issue Sheet");
+    expect(raw).toContain("Open issues \\(18\\)");
+    expect(raw).toContain("Variqo Consulting LLP");
+    expect(raw).toContain("0.945 0.353 0.133 rg");
+    expect(raw).not.toContain("ACTIVE ESCALATIONS");
     expect(raw.trimEnd().endsWith("%%EOF")).toBe(true);
 
     // Multi-site editor gets 1-tap site chips synced with input[name="site_name"] and can still type/pick another site
@@ -829,5 +832,94 @@ function handleMockWaAdmin(
     expect(logEl.textContent).toContain("Reopened issue");
     expect(logEl.textContent).toContain("Deleted issue");
     expect(logEl.textContent).toContain("Reason: Entered twice");
+  });
+
+  it("gates Site Issue PDF Approve button to Prasoon/Vinay and enables Send PDF to CEO only after approval", async () => {
+    const approvedCalls: Array<{ site: string; decision: string }> = [];
+    const sentCalls: Array<{ site: string; audience: string }> = [];
+
+    // Non-approver admin sees awaiting badge, no Approve button, and disabled Send-to-CEO button
+    const nonApprover = siteIssuesCard(
+      LIST,
+      true,
+      {
+        save: async () => ROW_1,
+        reload: () => {},
+        isFinalApprover: false,
+        issueApprovals: [],
+        onApprovePdf: async (site, decision) => {
+          approvedCalls.push({ site, decision });
+          return { site_name: site, approval_date: "2026-12-04", status: decision, approved_by: "partner@variqo.in", approved_by_name: "Vinay Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
+        },
+        onSendIssuePdf: async (site, audience) => {
+          sentCalls.push({ site, audience });
+          return { status: "dispatched", site_name: site, audience, transport: "meta", results: [] };
+        },
+      },
+      null,
+      [],
+    );
+    expect(nonApprover.querySelector('[data-issue-approval-badge]')?.textContent).toContain("Awaiting Vinay Sir / Prasoon Sir approval");
+    expect((nonApprover.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement).hidden).toBe(true);
+    expect((nonApprover.querySelector('button[data-action="send-issue-ceo"]') as HTMLButtonElement).disabled).toBe(true);
+
+    // Vinay Sir / Prasoon Sir sees Approve button while pending
+    const approverPending = siteIssuesCard(
+      LIST,
+      true,
+      {
+        save: async () => ROW_1,
+        reload: () => {},
+        isFinalApprover: true,
+        issueApprovals: [],
+        onApprovePdf: async (site, decision) => {
+          approvedCalls.push({ site, decision });
+          return { site_name: site, approval_date: "2026-12-04", status: decision, approved_by: "ed@variqo.in", approved_by_name: "Prasoon Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
+        },
+        onSendIssuePdf: async (site, audience) => {
+          sentCalls.push({ site, audience });
+          return { status: "dispatched", site_name: site, audience, transport: "meta", results: [] };
+        },
+      },
+      null,
+      [],
+    );
+    const appBtn = approverPending.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement;
+    expect(appBtn.hidden).toBe(false);
+    appBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(approvedCalls).toEqual([{ site: "Jaipur Corridor", decision: "approved" }]);
+
+    // Once approved, any admin can click Send PDF to CEO
+    const approvedCard = siteIssuesCard(
+      LIST,
+      true,
+      {
+        save: async () => ROW_1,
+        reload: () => {},
+        isFinalApprover: false,
+        issueApprovals: [
+          { site_name: "Jaipur Corridor", approval_date: "2026-12-04", status: "approved", approved_by: "ed@variqo.in", approved_by_name: "Prasoon Sir", approved_utc: "2026-12-04T09:10:00Z", last_sent_utc: "", last_sent_by: "" },
+        ],
+        onSendIssuePdf: async (site, audience) => {
+          sentCalls.push({ site, audience });
+          return { status: "dispatched", site_name: site, audience, transport: "meta", results: [{ recipient_name: "CEO", target: "+919800001234", status: "sent", error_detail: "" }] };
+        },
+      },
+      null,
+      [],
+    );
+    const sendCeoBtn = approvedCard.querySelector('button[data-action="send-issue-ceo"]') as HTMLButtonElement;
+    expect(sendCeoBtn.disabled).toBe(false);
+    expect(sendCeoBtn.textContent).toBe("Send PDF to CEO");
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      sendCeoBtn.click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.confirm = prevConfirm;
+    }
+    expect(sentCalls).toEqual([{ site: "Jaipur Corridor", audience: "ceo" }]);
   });
 });

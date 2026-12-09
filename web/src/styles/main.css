@@ -4482,3 +4482,33 @@ body {
     background: var(--surface);
   }
 }
+
+.pdf-dispatch-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.pdf-dispatch-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pdf-dispatch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.pdf-dispatch-actions .btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

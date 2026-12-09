@@ -76,7 +76,7 @@ const CRON_LEADERSHIP_DIGEST = "0 4 * * *";
 const CRON_DAILY_CLIENT_BRIEF = "30 4 * * *";
 const CLOSED_LOOKBACK_MS = 48 * 3600 * 1000;
 
-function isRecentlyClosed(row: SiteIssueRow, now: Date): boolean {
+export function isRecentlyClosed(row: SiteIssueRow, now: Date): boolean {
   if (row.resolved !== 1 || row.client_hold !== 0) return false;
   const ts = Date.parse(row.entered_utc);
   return Number.isFinite(ts) && now.getTime() - ts <= CLOSED_LOOKBACK_MS;
@@ -89,7 +89,7 @@ function deriveRunStatus(dispatches: readonly PendingDispatchRecord[]): "complet
   return failed === dispatches.length ? "failed" : "partial";
 }
 
-async function persistRunAndDispatches(
+export async function persistRunAndDispatches(
   db: D1Database,
   opts: {
     readonly runId: string;
@@ -173,7 +173,7 @@ async function dispatchCeoScope(
   return records;
 }
 
-function collectGmWhatsappTargets(env: WorkerEnv, channels: readonly WhatsappChannel[]): Array<{ name: string; target: string }> {
+export function collectGmWhatsappTargets(env: WorkerEnv, channels: readonly WhatsappChannel[]): Array<{ name: string; target: string }> {
   const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
   const seen = new Set<string>();
   const out: Array<{ name: string; target: string }> = [];

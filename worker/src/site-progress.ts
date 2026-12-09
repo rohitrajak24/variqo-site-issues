@@ -16,6 +16,7 @@ import progressByIdSql from "./sql/progress_by_id.sql";
 import progressFindCurrentSql from "./sql/progress_find_current.sql";
 import progressInsertSql from "./sql/progress_insert.sql";
 import progressListCurrentSql from "./sql/progress_list_current.sql";
+import progressMarkDispatchedSql from "./sql/progress_mark_dispatched.sql";
 import progressMarkSupersededSql from "./sql/progress_mark_superseded.sql";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels } from "./whatsapp-routes";
@@ -327,36 +328,23 @@ async function resolveProgressTargets(
   return out;
 }
 
-export async function sendSiteProgressWhatsapp(
-  env: WorkerEnv,
-  member: TeamMember,
-  rawBody: string,
-  now: Date,
-  fetcher: KeyFetcher,
-): Promise<{
-  readonly status: "dispatched";
-  readonly transport: string;
-  readonly report_id: string;
-  readonly audience: string;
-  readonly results: ReadonlyArray<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }>;
-}> {
-  if (member.role !== "admin") throw new HttpError(403, "forbidden", "Admin role required to dispatch progress WhatsApp");
-  let body: Record<string, unknown>;
-  try {
-    body = JSON.parse(rawBody) as Record<string, unknown>;
-  } catch {
-    throw bad("Invalid JSON payload");
-  }
-  const reportId = cleanStr(body["report_id"], 80);
-  const rawAud = cleanStr(body["audience"], 20) || "self";
-  const audience = rawAud === "leadership" || rawAud === "ceo" || rawAud === "both" ? rawAud : "self";
-  if (reportId === "") throw bad("report_id is required");
+interface ProgressSendTargetResult {
+  readonly recipient_name: string;
+  readonly target: string;
+  readonly status: string;
+  readonly error_detail: string;
+}
 
-  const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
-  if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
-  const report = toOutReport(raw, env);
+async function dispatchProgressPdfToTargets(opts: {
+  readonly env: WorkerEnv;
+  readonly report: ProgressReportOut;
+  readonly targets: readonly ProgressTarget[];
+  readonly audience: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<ProgressSendTargetResult[]> {
+  const { env, report, targets, audience, now, fetcher } = opts;
   const pdfBytes = buildProgressPdfBytes([report], report.report_date);
-  const targets = await resolveProgressTargets(env, member, report.site_name, audience);
   const slug = report.site_name.replaceAll(/[^A-Za-z0-9_-]+/g, "_");
   const filename = `Progress_Sheet_${slug}_${report.report_date}.pdf`;
   const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
@@ -369,8 +357,7 @@ export async function sendSiteProgressWhatsapp(
     `Attached is ${report.site_name}'s daily site progress PDF.`,
     "Reply directly if you have any question.",
   ];
-
-  const results: Array<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }> = [];
+  const results: ProgressSendTargetResult[] = [];
   for (const t of targets) {
     const res = await deliverWhatsappDirect(
       env,
@@ -392,6 +379,60 @@ export async function sendSiteProgressWhatsapp(
     );
     results.push({ recipient_name: t.name, target: t.target, status: res.status, error_detail: res.errorDetail });
   }
-  await env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), member.email, "progress_whatsapp_sent", report.report_id, JSON.stringify({ audience, count: results.length })).run();
+  return results;
+}
+
+function parseSendProgressReq(rawBody: string): {
+  readonly reportId: string;
+  readonly audience: "self" | "leadership" | "ceo" | "both";
+} {
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(rawBody) as Record<string, unknown>;
+  } catch {
+    throw bad("Invalid JSON payload");
+  }
+  const reportId = cleanStr(body["report_id"], 80);
+  if (reportId === "") throw bad("report_id is required");
+  const rawAud = cleanStr(body["audience"], 20) || "self";
+  const audience = rawAud === "leadership" || rawAud === "ceo" || rawAud === "both" ? rawAud : "self";
+  return { reportId, audience };
+}
+
+export async function sendSiteProgressWhatsapp(
+  env: WorkerEnv,
+  member: TeamMember,
+  rawBody: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<{
+  readonly status: "dispatched";
+  readonly transport: string;
+  readonly report_id: string;
+  readonly audience: string;
+  readonly results: readonly ProgressSendTargetResult[];
+}> {
+  if (member.role !== "admin") throw new HttpError(403, "forbidden", "Admin role required to dispatch progress WhatsApp");
+  const { reportId, audience } = parseSendProgressReq(rawBody);
+  const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
+  if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
+  const report = toOutReport(raw, env);
+  const toCeo = audience === "ceo" || audience === "both";
+  if (toCeo && report.approval_status !== "approved") {
+    throw new HttpError(409, "approval_required", "Final approval from Vinay Sir or Prasoon Sir is required before sending to CEO.");
+  }
+  const targets = await resolveProgressTargets(env, member, report.site_name, audience);
+  if (toCeo && targets.length === 0) {
+    throw new HttpError(400, "bad_entry", `No CEO or GM WhatsApp number configured for ${report.site_name}.`);
+  }
+  const results = await dispatchProgressPdfToTargets({ env, report, targets, audience, now, fetcher });
+  const auditDetail = JSON.stringify({ site_name: report.site_name, audience, approved_by: report.reviewed_by, count: results.length });
+  const stmts = [
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), member.email, toCeo ? "progress_manual_send_ceo" : "progress_whatsapp_sent", report.report_id, auditDetail),
+  ];
+  if (toCeo && results.some((r) => r.status === "sent" || r.status === "queued")) {
+    stmts.push(env.DB_ISSUES.prepare(progressMarkDispatchedSql).bind(now.toISOString(), report.report_id));
+  }
+  await env.DB_ISSUES.batch(stmts);
   return { status: "dispatched", transport: normalizeTransport(env.WHATSAPP_TRANSPORT), report_id: report.report_id, audience, results };
 }

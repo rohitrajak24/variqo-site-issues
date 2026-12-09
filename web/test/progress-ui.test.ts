@@ -278,4 +278,60 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     }
     expect(deleted).toEqual(["PR_DRAFT"]);
   });
+
+  it("gates progress Approve button to Partner/ED and enables Send PDF to CEO only when approved", async () => {
+    const sent: Array<{ id: string; aud: string }> = [];
+    const baseRow = {
+      report_id: "PR_PEND",
+      site_name: "SAB",
+      report_date: "2026-12-08",
+      greeting: "",
+      plan_month_cr: 30,
+      plan_till_date_cr: 10,
+      achieved_till_date_cr: 8,
+      achieved_day_cr: 0.5,
+      activities: [{ name: "EW", unit: "Cum Lacs", plan_ftm: 5, ach_ftm: 2, ach_day: 0.2 }],
+      remarks: "",
+      financial_pct: 27,
+      whatsapp_text: "",
+      card_url: "",
+      entered_by: "sab.eng@variqo.in",
+      entered_utc: "2026-12-09T04:00:00Z",
+      approval_status: "pending" as const,
+      reviewed_by: "",
+      dispatched_to_ceo_at: "",
+    };
+    const appRow = { ...baseRow, report_id: "PR_APP", site_name: "SLB", approval_status: "approved" as const, reviewed_by: "Prasoon Sir" };
+
+    const sec = dailyProgressSection({ as_on: "2026-12-09", rows: [baseRow, appRow] }, true, true, [], {
+      save: async () => baseRow,
+      reload: () => {},
+      isFinalApprover: false,
+      reviewProgress: async () => baseRow,
+      sendWhatsapp: async (id, aud) => {
+        sent.push({ id, aud });
+        return { status: "dispatched", transport: "meta", report_id: id, audience: aud, results: [{ recipient_name: "CEO", target: "+9198", status: "sent", error_detail: "" }] };
+      },
+    });
+    root.replaceChildren(sec);
+
+    // Non-approver admin cannot see Approve/Hold/Reject buttons
+    expect(root.querySelector('[data-progress-card="PR_PEND"] button[data-action="review-approve"]')).toBeNull();
+    // Send-to-CEO disabled on pending card, enabled on approved card
+    const pendSend = root.querySelector('[data-progress-card="PR_PEND"] button[data-action="send-progress-ceo"]') as HTMLButtonElement;
+    const appSend = root.querySelector('[data-progress-card="PR_APP"] button[data-action="send-progress-ceo"]') as HTMLButtonElement;
+    expect(pendSend.disabled).toBe(true);
+    expect(appSend.disabled).toBe(false);
+    expect(appSend.textContent).toBe("Send PDF to CEO");
+
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      appSend.click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.confirm = prevConfirm;
+    }
+    expect(sent).toEqual([{ id: "PR_APP", aud: "ceo" }]);
+  });
 });

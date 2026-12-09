@@ -1,4 +1,5 @@
 // Standalone Cloudflare Worker entrypoint for Variqo Daily Site Escalation Issues.
+import { isFinalApprover } from "./approval-gate";
 import {
   JwksKeyRing,
   authenticatePerson,
@@ -17,6 +18,7 @@ import { handleMicrosoftCallback, startMicrosoftLogin } from "./microsoft-auth";
 import { reviewSiteProgress } from "./progress-workflow";
 import { notifyPartnerEdOfProgressResubmission } from "./progress-workflow-dispatch";
 import { deleteSiteIssue } from "./site-issues-delete";
+import { listSiteIssueApprovals, sendSiteIssuePdfManual, serveSiteIssuesPdf, setSiteIssueApproval } from "./site-issues-dispatch";
 import { listSiteIssues, listSiteIssuesForMember, saveSiteIssue, toggleIssueHold } from "./site-issues";
 import { deleteSiteProgress } from "./site-progress-delete";
 import { listSiteProgressForMember, saveSiteProgress, sendSiteProgressWhatsapp, serveProgressPdf } from "./site-progress";
@@ -134,6 +136,34 @@ async function routeAdminWhatsapp(
   return null;
 }
 
+async function routeAdminIssues(
+  request: Request,
+  env: WorkerEnv,
+  member: Awaited<ReturnType<typeof authenticatePerson>>,
+  now: Date,
+  fetcher: KeyFetcher,
+  requestId: string,
+  pathname: string,
+): Promise<Response | null> {
+  if (pathname === "/api/v2/admin/issues/hold") {
+    if (request.method === "POST") return jsonResponse(200, await toggleIssueHold(env.DB_ISSUES, member, await request.text(), now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/issues/approvals") {
+    if (request.method === "GET") return jsonResponse(200, await listSiteIssueApprovals(env.DB_ISSUES, member, now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/issues/approve") {
+    if (request.method === "POST") return jsonResponse(200, await setSiteIssueApproval(env, member, await request.text(), now), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (pathname === "/api/v2/admin/issues/send") {
+    if (request.method === "POST") return jsonResponse(200, await sendSiteIssuePdfManual(env, member, await request.text(), now, fetcher), requestId);
+    throw new HttpError(405, "method_not_allowed");
+  }
+  return null;
+}
+
 async function routeAdminEndpoints(
   request: Request,
   env: WorkerEnv,
@@ -156,10 +186,8 @@ async function routeAdminEndpoints(
     if (request.method === "POST") return jsonResponse(200, await runManualAutomationJob(env, member, await request.text(), now, fetcher), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
-  if (pathname === "/api/v2/admin/issues/hold") {
-    if (request.method === "POST") return jsonResponse(200, await toggleIssueHold(env.DB_ISSUES, member, await request.text(), now), requestId);
-    throw new HttpError(405, "method_not_allowed");
-  }
+  const issuesRes = await routeAdminIssues(request, env, member, now, fetcher, requestId, pathname);
+  if (issuesRes !== null) return issuesRes;
   return routeAdminWhatsapp(request, env, member, now, fetcher, requestId, pathname);
 }
 
@@ -274,6 +302,7 @@ async function buildAuthMeResponse(
         allowed_sites: member.role === "admin" ? null : member.allowedSites,
         assigned_sites: member.allowedSites,
         whatsapp_phone: member.whatsappPhone ?? "",
+        is_final_approver: isFinalApprover(member),
       },
     },
     requestId,
@@ -298,6 +327,9 @@ async function routePersonEndpoints(
   const progressRes = await routeProgressEndpoints(request, env, member, now, fetcher, requestId, url);
   if (progressRes !== null) return progressRes;
   if (url.pathname === "/api/v2/forms/site_issues") return routeSiteIssuesForm(request, env, member, now, requestId, url);
+  if (url.pathname === "/api/v2/forms/site_issues/pdf" && request.method === "GET") {
+    return serveSiteIssuesPdf(env, member, url.searchParams.get("site") ?? "", now);
+  }
   if (url.pathname === "/api/v2/forms/site_issues/delete" && request.method === "POST") {
     return jsonResponse(200, await deleteSiteIssue(env.DB_ISSUES, member, await request.text(), now), requestId);
   }

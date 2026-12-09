@@ -1,6 +1,16 @@
 // API client for the standalone Worker endpoints under /api/v2/.
 import { ApiError } from "./forms-common";
+import {
+  parseClientMessages,
+  parseIssueApprovalRow,
+  parseIssueApprovalsList,
+  parseIssuePdfSendResult,
+  type ClientWhatsappMessage,
+  type IssuePdfSendResult,
+  type SiteIssueApprovalRow,
+} from "./issue-dispatch-api";
 import type { ProgressReportInput, ProgressReportRow } from "./progress-parser";
+export type { ClientWhatsappMessage, IssuePdfSendResult, SiteIssueApprovalRow };
 import { parseProgressList, parseProgressReviewed, parseProgressSaved, parseProgressSendResult } from "./progress-api-parsers";
 import { intReq, list, optText, record, text } from "./schema-kit";
 import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type SiteIssueList, type SiteIssueRow } from "./site-issues-schema";
@@ -28,6 +38,7 @@ export interface MemberInfo {
   readonly allowedSites: readonly string[] | null;
   readonly assignedSites?: readonly string[];
   readonly whatsapp_phone?: string;
+  readonly isFinalApprover?: boolean;
   readonly authMode?: AuthMode;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGmPlanning?: string;
@@ -190,25 +201,6 @@ export interface AutomationState {
   readonly recent_dispatches: readonly DailyBriefDispatchRow[];
 }
 
-export interface ClientWhatsappMessage {
-  readonly msg_id: string;
-  readonly wa_message_id: string;
-  readonly sender_phone: string;
-  readonly sender_name: string;
-  readonly sender_role: string;
-  readonly channel_key: string;
-  readonly sites_csv: string;
-  readonly message_type: string;
-  readonly message_text: string;
-  readonly media_key: string;
-  readonly media_name: string;
-  readonly media_mime: string;
-  readonly media_url?: string;
-  readonly forwarded_wa_status: string;
-  readonly forwarded_email_status: string;
-  readonly received_at: string;
-}
-
 export type ProgressAudience = "self" | "leadership" | "ceo" | "both";
 
 export interface ProgressList {
@@ -248,6 +240,9 @@ export interface SiteIssuesApi {
   readonly deleteProgress?: (reportId: string) => Promise<{ readonly status: string; readonly report_id: string }>;
   readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback?: string) => Promise<ProgressReportRow>;
   readonly sendProgressWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
+  readonly listIssueApprovals?: () => Promise<{ readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] }>;
+  readonly approveIssuePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
+  readonly sendIssuePdf?: (siteName: string, audience: "ceo" | "self") => Promise<IssuePdfSendResult>;
 }
 
 function parseSitesField(raw: unknown): readonly string[] | null {
@@ -292,8 +287,10 @@ function parseAuthMember(body: unknown): MemberInfo {
   const authMode: AuthMode = modeRaw === "access" ? "access" : modeRaw === "microsoft" ? "microsoft" : "passcode";
   const siteExecMap = parseSiteExecMap(root["site_exec_map"]);
   const defaultGmPlanning = optText(root, "default_gm_planning", "auth") ?? undefined;
+  const rawMember = record(root["member"], "auth_member");
   return {
-    ...parseMember(root["member"]),
+    ...parseMember(rawMember),
+    isFinalApprover: rawMember["is_final_approver"] === true,
     authMode,
     ...(siteExecMap === undefined ? {} : { siteExecMap }),
     ...(defaultGmPlanning === undefined ? {} : { defaultGmPlanning }),
@@ -541,31 +538,6 @@ function parseAutomationState(body: unknown): AutomationState {
   };
 }
 
-function parseClientMessages(body: unknown): readonly ClientWhatsappMessage[] {
-  const root = record(body, "client_msgs");
-  return list(root, "rows", "client_msgs").map((r) => {
-    const obj = record(r, "client_msg");
-    return {
-      msg_id: text(obj, "msg_id", "client_msg"),
-      wa_message_id: optText(obj, "wa_message_id", "client_msg") ?? "",
-      sender_phone: text(obj, "sender_phone", "client_msg"),
-      sender_name: optText(obj, "sender_name", "client_msg") ?? "",
-      sender_role: optText(obj, "sender_role", "client_msg") ?? "unknown",
-      channel_key: optText(obj, "channel_key", "client_msg") ?? "",
-      sites_csv: optText(obj, "sites_csv", "client_msg") ?? "",
-      message_type: optText(obj, "message_type", "client_msg") ?? "text",
-      message_text: optText(obj, "message_text", "client_msg") ?? "",
-      media_key: optText(obj, "media_key", "client_msg") ?? "",
-      media_name: optText(obj, "media_name", "client_msg") ?? "",
-      media_mime: optText(obj, "media_mime", "client_msg") ?? "",
-      media_url: optText(obj, "media_url", "client_msg") ?? "",
-      forwarded_wa_status: optText(obj, "forwarded_wa_status", "client_msg") ?? "",
-      forwarded_email_status: optText(obj, "forwarded_email_status", "client_msg") ?? "",
-      received_at: text(obj, "received_at", "client_msg"),
-    };
-  });
-}
-
 export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, init)): SiteIssuesApi {
   return {
     authConfig: () => callApi(fetcher, "/auth/config", "GET", parseAuthConfig),
@@ -627,5 +599,10 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       callApi(fetcher, "/progress/review", "POST", parseProgressReviewed, { report_id: reportId, decision, feedback }),
     sendProgressWhatsapp: (reportId: string, audience: ProgressAudience) =>
       callApi(fetcher, "/progress/send", "POST", parseProgressSendResult, { report_id: reportId, audience }),
+    listIssueApprovals: () => callApi(fetcher, "/admin/issues/approvals", "GET", parseIssueApprovalsList),
+    approveIssuePdf: (siteName: string, decision: "approved" | "revoked") =>
+      callApi(fetcher, "/admin/issues/approve", "POST", (b) => parseIssueApprovalRow(record(b, "issue_app_wrap")["approval"]), { site_name: siteName, decision }),
+    sendIssuePdf: (siteName: string, audience: "ceo" | "self") =>
+      callApi(fetcher, "/admin/issues/send", "POST", parseIssuePdfSendResult, { site_name: siteName, audience }),
   };
 }

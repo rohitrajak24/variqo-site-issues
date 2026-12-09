@@ -42,12 +42,13 @@ function appendAdminProgressActions(
   row: ProgressReportRow,
   statusEl: HTMLElement,
   opts: {
+    readonly canApprove: boolean;
     readonly onSendWa?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
     readonly onReview?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
     readonly onReviewed?: (msg: string) => void;
   },
 ): void {
-  if (opts.onReview !== undefined) {
+  if (opts.onReview !== undefined && opts.canApprove) {
     const triggerReview = (decision: "approved" | "held" | "rejected", b: HTMLButtonElement): void => {
       let fb = "";
       if (decision !== "approved" && typeof window !== "undefined" && typeof window.prompt === "function") {
@@ -68,19 +69,39 @@ function appendAdminProgressActions(
     actions.push(holdBtn, rejBtn);
   }
   if (opts.onSendWa !== undefined) {
-    const triggerSend = (aud: ProgressAudience, label: string, b: HTMLButtonElement): void => {
-      b.disabled = true;
-      void opts.onSendWa!(row.report_id, aud).then(
+    const isApproved = row.approval_status === "approved";
+    const ceoLabel = isApproved ? (row.dispatched_to_ceo_at ? "Resend PDF to CEO" : "Send PDF to CEO") : "Send to CEO (Needs Approval)";
+    const ceoBtn = btn("btn btn-main", [ceoLabel], () => {
+      if (!isApproved) return;
+      const msg = `Send ${row.site_name} Daily Progress PDF (approved by ${row.reviewed_by || "Partner/ED"}) to CEO & GM on WhatsApp now?`;
+      if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
+      ceoBtn.disabled = true;
+      void opts.onSendWa!(row.report_id, "ceo").then(
         (res) => {
-          b.disabled = false;
           const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-          statusEl.textContent = `${label}: ${okCount}/${res.results.length} dispatched (${res.transport})`;
+          const summary = `Sent ${row.site_name} PDF to CEO/GM: ${okCount}/${res.results.length} (${res.transport})`;
+          statusEl.textContent = summary;
+          statusEl.hidden = false;
+          opts.onReviewed?.(summary);
+        },
+        (err: unknown) => { ceoBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+      );
+    }, { "data-action": "send-progress-ceo", title: isApproved ? "Send approved PDF to CEO & GM now" : "Requires final approval from Vinay Sir or Prasoon Sir" });
+    ceoBtn.disabled = !isApproved;
+    actions.push(ceoBtn);
+
+    const selfBtn = btn("btn btn-ghost", ["Test WhatsApp"], () => {
+      selfBtn.disabled = true;
+      void opts.onSendWa!(row.report_id, "self").then(
+        (res) => {
+          selfBtn.disabled = false;
+          const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
+          statusEl.textContent = `My WhatsApp: ${okCount}/${res.results.length} dispatched (${res.transport})`;
           statusEl.hidden = false;
         },
-        (err: unknown) => { b.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+        (err: unknown) => { selfBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
       );
-    };
-    const selfBtn = btn("btn btn-ghost", ["Test WhatsApp"], () => triggerSend("self", "My WhatsApp", selfBtn), { "data-action": "send-progress-self" });
+    }, { "data-action": "send-progress-self" });
     actions.push(selfBtn);
   }
 }
@@ -90,6 +111,7 @@ function buildProgressCardActions(
   statusEl: HTMLElement,
   opts: {
     readonly isAdmin: boolean;
+    readonly canApprove: boolean;
     readonly canEnter: boolean;
     readonly asOn: string;
     readonly onCarryForward: (input: ProgressReportInput) => void;
@@ -157,6 +179,7 @@ function renderProgressCardTile(
   row: ProgressReportRow,
   opts: {
     readonly isAdmin: boolean;
+    readonly canApprove: boolean;
     readonly canEnter: boolean;
     readonly asOn: string;
     readonly onCarryForward: (input: ProgressReportInput) => void;
@@ -226,6 +249,7 @@ export function dailyProgressSection(
   actions: {
     readonly save: (input: ProgressReportInput) => Promise<ProgressReportRow>;
     readonly reload: (notice?: string) => void;
+    readonly isFinalApprover?: boolean;
     readonly sendWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
     readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
     readonly deleteProgress?: (reportId: string) => Promise<unknown>;
@@ -233,6 +257,7 @@ export function dailyProgressSection(
     readonly defaultGm?: string;
   },
 ): HTMLElement {
+  const canApprove = actions.isFinalApprover ?? isAdmin;
   const gallery = el("div", { class: "progress-gallery" });
   const knownSites = [...new Set(list.rows.map((r) => r.site_name))];
   const toastEl = el("div", { class: "toast-ok", role: "status", hidden: "" });
@@ -254,6 +279,7 @@ export function dailyProgressSection(
       ...list.rows.map((row) =>
         renderProgressCardTile(row, {
           isAdmin,
+          canApprove,
           canEnter,
           asOn: list.as_on,
           onCarryForward: (pref) => formUi?.prefill(pref),

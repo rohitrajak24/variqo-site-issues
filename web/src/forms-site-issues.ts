@@ -2,12 +2,13 @@
 // - Site team: "checked today" lane bar, issues split into To check / Checked today, big one-tap actions.
 // - Admin: KPI strip + 10:00 AM queue preview (main.ts lifts both into the Overview tab), filters, Hold/Include.
 // - Issue composer sheet, attachments, Variqo PDF and 11-column Excel export.
-import type { PhotoUploadResult, SiteExecEntry } from "./client";
+import type { IssuePdfSendResult, PhotoUploadResult, SiteExecEntry, SiteIssueApprovalRow } from "./client";
 import { btn, el, sel } from "./dom";
 import { haptic } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, showMessage } from "./forms-common";
-import { buildCheckinHeader, renderGroups, type CardOpts } from "./issue-cards";
+import { renderGroups, buildCheckinHeader, type CardOpts } from "./issue-cards";
 import { issueComposerBlock } from "./issue-composer";
+import { buildIssuePdfDispatchBar } from "./issue-dispatch-bar";
 import { ICONS, svgIcon } from "./mobile-nav";
 import { buildVariqoIssuesPdfBytes, downloadVariqoIssuesPdf } from "./pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
@@ -24,6 +25,10 @@ export interface SiteIssuesActions {
   readonly onToggleResolved?: (include: boolean) => void;
   readonly exportXlsx?: (filename: string, sheets: readonly XlsxSheet[]) => void;
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
+  readonly isFinalApprover?: boolean;
+  readonly issueApprovals?: readonly SiteIssueApprovalRow[];
+  readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
+  readonly onSendIssuePdf?: (siteName: string, audience: "ceo" | "self") => Promise<IssuePdfSendResult>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
   readonly trackedSites?: readonly string[];
@@ -281,12 +286,39 @@ function resolvePdfExport(
 ): { readonly filename: string; readonly bytes: Uint8Array } {
   const targetSite = (selectedSite || siteFilterValue || sites[0] || list.rows[0]?.site_name || "Site").trim();
   const siteLower = targetSite.toLowerCase();
-  const scopedRows = list.rows.filter((r) => r.resolved === 0 && r.client_hold !== 1 && r.site_name.trim().toLowerCase() === siteLower);
+  const siteRows = list.rows.filter((r) => r.client_hold !== 1 && r.site_name.trim().toLowerCase() === siteLower);
+  const scopedRows = siteRows.filter((r) => r.resolved === 0);
+  const closedCutoffMs = Date.parse(`${list.as_on}T23:59:59Z`) - 48 * 3600 * 1000;
+  const closedRows = siteRows.filter((r) => {
+    if (r.resolved !== 1) return false;
+    const ts = Date.parse(r.entered_utc);
+    return !Number.isFinite(ts) || !Number.isFinite(closedCutoffMs) || ts >= closedCutoffMs;
+  });
   const slug = targetSite.replaceAll(/[^A-Za-z0-9_-]+/g, "_") || "Site";
   return {
     filename: `Site_Issue_Sheet_${slug}_${list.as_on}.pdf`,
-    bytes: buildVariqoIssuesPdfBytes({ title: "VARIQO - SITE ISSUE SHEET", scopeLabel: targetSite, asOn: list.as_on, rows: scopedRows, showCeoCol }),
+    bytes: buildVariqoIssuesPdfBytes({ scopeLabel: targetSite, asOn: list.as_on, rows: scopedRows, closedRows, showCeoCol }),
   };
+}
+
+function maybeBuildDispatchBar(
+  allowedSites: readonly string[] | null,
+  actions: SiteIssuesActions,
+  targetSite: () => string,
+  scopeSel: HTMLSelectElement | null,
+): { readonly node: HTMLElement; readonly sync: () => void } | null {
+  if (allowedSites !== null) return null;
+  if (actions.onApprovePdf === undefined && actions.onSendIssuePdf === undefined && actions.isFinalApprover !== true) return null;
+  const dispatchBar = buildIssuePdfDispatchBar({
+    isFinalApprover: actions.isFinalApprover === true,
+    approvals: actions.issueApprovals ?? [],
+    getTargetSite: targetSite,
+    onReload: actions.reload,
+    ...(actions.onApprovePdf === undefined ? {} : { onApprove: actions.onApprovePdf }),
+    ...(actions.onSendIssuePdf === undefined ? {} : { onSend: actions.onSendIssuePdf }),
+  });
+  scopeSel?.addEventListener("change", () => dispatchBar.sync());
+  return dispatchBar;
 }
 
 function buildExportControls(
@@ -295,7 +327,11 @@ function buildExportControls(
   sites: readonly string[],
   actions: SiteIssuesActions,
   getSiteFilter: () => string,
-): HTMLElement[] {
+): {
+  readonly controls: HTMLElement[];
+  readonly scopeSel: HTMLSelectElement | null;
+  readonly dispatchBar: { readonly node: HTMLElement; readonly sync: () => void } | null;
+} {
   const exporterXlsx = actions.exportXlsx ?? exportWorkbookXlsx;
   const exporterPdf = actions.exportPdf ?? downloadVariqoIssuesPdf;
   const pdfSites = sites.length > 0 ? sites : [...new Set(list.rows.map((r) => r.site_name))];
@@ -304,6 +340,7 @@ function buildExportControls(
       ? sel({ name: "pdf_scope", "aria-label": "Site PDF" }, pdfSites.map((s) => [s, s] as const))
       : null;
 
+  const targetSite = (): string => (scopeSel?.value || getSiteFilter() || pdfSites[0] || list.rows[0]?.site_name || "").trim();
   const pdfBtn = btn("btn btn-pdf", ["Download Site PDF"], () => {
     const payload = resolvePdfExport(list, scopeSel?.value ?? "", pdfSites, getSiteFilter(), allowedSites === null);
     exporterPdf(payload.filename, payload.bytes);
@@ -311,17 +348,18 @@ function buildExportControls(
   const excelBtn = btn("btn", ["Download Excel"], () => {
     exporterXlsx(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
   }, { "data-action": "export-xlsx" });
-  const out: HTMLElement[] = scopeSel !== null ? [field("PDF for", scopeSel), pdfBtn, excelBtn] : [pdfBtn, excelBtn];
+  const controls: HTMLElement[] = scopeSel !== null ? [field("PDF for", scopeSel), pdfBtn, excelBtn] : [pdfBtn, excelBtn];
   if (actions.onToggleResolved !== undefined) {
     const active = actions.includeResolved === true;
-    out.push(
+    controls.push(
       btn(active ? "btn is-on" : "btn", [active ? "Hide resolved" : "Show resolved"], () => actions.onToggleResolved?.(!active), {
         "data-action": "toggle-resolved",
         "aria-pressed": active ? "true" : "false",
       }),
     );
   }
-  return out;
+  const dispatchBar = maybeBuildDispatchBar(allowedSites, actions, targetSite, scopeSel);
+  return { controls, scopeSel, dispatchBar };
 }
 
 function buildSectionHeader(parts: {
@@ -332,6 +370,7 @@ function buildSectionHeader(parts: {
   readonly critNode: HTMLElement;
   readonly countPill: HTMLElement;
   readonly exportControls: readonly HTMLElement[];
+  readonly dispatchNode: HTMLElement | null;
   readonly onNewIssue: (() => void) | null;
 }): HTMLElement {
   const siteField = field("Site", parts.filterSelect);
@@ -347,11 +386,9 @@ function buildSectionHeader(parts: {
     titleKids.push(btn("btn btn-main btn-new", ["New issue"], parts.onNewIssue, { "data-action": "new-issue" }));
   }
   const wide = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 760px)").matches;
-  const tools = el("details", { class: "list-tools", ...(parts.isAdmin && wide ? { open: "" } : {}) }, [
-    el("summary", {}, ["Search, filter and download"]),
-    filterBar,
-    exportBar,
-  ]);
+  const toolKids: HTMLElement[] = [el("summary", {}, ["Search, filter and download"]), filterBar, exportBar];
+  if (parts.dispatchNode !== null) toolKids.push(parts.dispatchNode);
+  const tools = el("details", { class: "list-tools", ...(parts.isAdmin && wide ? { open: "" } : {}) }, toolKids);
   return el("div", { class: "issues-section-head" }, [el("div", { class: "issues-title-row" }, titleKids), tools]);
 }
 
@@ -532,11 +569,15 @@ export function siteIssuesCard(
     renderFilterNote(filterNote, [f.ceoLabel() !== "" ? `${f.ceoLabel()}'s brief` : "", site, f.crit() !== "" ? `${f.crit()} priority` : "", searchInput.value.trim() !== "" ? `"${searchInput.value.trim()}"` : ""], f.clearAll);
   };
 
-  filterSelect.addEventListener("change", redraw);
+  const exp = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
+  const syncSiteScope = (): void => {
+    if (exp.scopeSel !== null && filterSelect.value !== "") selectSiteOption(exp.scopeSel, filterSelect.value);
+    exp.dispatchBar?.sync();
+  };
+  filterSelect.addEventListener("change", () => { syncSiteScope(); redraw(); });
   searchInput.addEventListener("input", redraw);
-  const exportControls = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
   const onNewIssue = editor !== null ? (): void => editor.startNew(filterSelect.value) : null;
-  const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: f.critGroup.node, countPill, exportControls, onNewIssue });
+  const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: f.critGroup.node, countPill, exportControls: exp.controls, dispatchNode: exp.dispatchBar?.node ?? null, onNewIssue });
   redraw();
 
   const children: HTMLElement[] = [isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on)];
@@ -548,6 +589,7 @@ export function siteIssuesCard(
     const site = ev instanceof CustomEvent && typeof ev.detail === "string" ? ev.detail : "";
     f.resetNonSite();
     selectSiteOption(filterSelect, site);
+    syncSiteScope();
     redraw();
   });
   return root;
