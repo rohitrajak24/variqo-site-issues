@@ -1,5 +1,5 @@
 // Daily 09:00 AM / 09:30 AM / 10:00 AM IST automation engine, native PDF/attachment delivery & dashboard.
-import { isFinalApprover } from "./approval-gate";
+import { isFinalApprover, resolvePartnerEdReviewers } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import {
   buildDispatchRecord,
@@ -377,6 +377,7 @@ export async function runLeadershipDigestJob(
     asOn: compliance.as_on,
     portalUrl,
     waTargets: leadership.waTargets,
+    approverPhones: new Set(resolvePartnerEdReviewers(members).map((r) => r.phone).filter((p) => p !== "")),
     now,
     fetcher,
   });

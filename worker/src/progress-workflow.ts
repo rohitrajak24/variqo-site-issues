@@ -208,7 +208,7 @@ async function promptProgressChangesRequired(
     return;
   }
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "admin_feedback", reportId, siteName, now, JSON.stringify({ decision: "held" }));
-  await sendNativeText(env, fetcher, reviewer.phone, `Please describe the changes required for ${siteName}'s Daily Progress, sir (you can type or send a voice note):`);
+  await sendNativeText(env, fetcher, reviewer.phone, `Please describe what should be changed for ${siteName}'s Daily Progress, sir (you can type or send a voice note):`);
 }
 
 async function handleApproveIssueFromWhatsapp(
@@ -359,7 +359,7 @@ function parseDecisionPayload(raw: string): "held" | "rejected" {
   }
 }
 
-const EXIT_SESSION_WORDS = /^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site|pending approvals?|approvals?|cancel)$/i;
+const EXIT_SESSION_WORDS = /^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site|pending approvals?|approvals?|approve|hold\s*\/\s*(give\s+)?feedback|changes?\s+required|cancel)$/i;
 
 async function tryHandleQuickApprovalText(opts: {
   readonly txt: string;
@@ -377,7 +377,7 @@ async function tryHandleQuickApprovalText(opts: {
     await handleApproveIssueFromWhatsapp(env, reviewer, members, issueApproveMatch[1]!, now, fetcher);
     return true;
   }
-  if (/^changes?\s+required$/i.test(txt)) {
+  if (/^(hold\s*\/\s*(give\s+)?feedback|changes?\s+required)$/i.test(txt)) {
     const target = await resolveLatestApprovalTarget(env.DB_ISSUES, reviewer.phone, msg.replyToMsgId);
     if (target?.kind === "issue") await promptIssueChangesRequired(env, fetcher, reviewer, target.siteName, now);
     else if (target?.kind === "progress") await promptProgressChangesRequired(env, fetcher, reviewer, target.reportId, target.siteName, now);
@@ -418,9 +418,10 @@ async function tryHandleSessionOrIssueText(opts: {
   const action = session?.pending_action ?? "";
   const site = session?.pending_site ?? "";
   if ((action === "reply_to_site" || action === "admin_issue_changes") && site !== "") {
-    if (EXIT_SESSION_WORDS.test(txt)) {
+    if (msg.messageType === "button" || EXIT_SESSION_WORDS.test(txt)) {
       await setWhatsappSessionPending(env.DB_ISSUES, senderPhone, "", "", "", now, "");
-      return /^cancel$/i.test(txt);
+      if (/^cancel$/i.test(txt)) return true;
+      return tryHandleQuickApprovalText({ txt, msg, reviewer, members, reviewables, env, now, fetcher });
     }
     if (action === "admin_issue_changes") {
       return handleIssueChangesFeedbackReply({ env, fetcher, members, reviewer, siteName: site, msg, now });

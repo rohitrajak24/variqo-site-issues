@@ -698,10 +698,10 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     const cardSlice = waBodies.slice(beforeCard);
     expect(cardSlice.some((b) => b.includes("adm:approve_issue:SAB") && b.includes("adm:changes_issue:SAB"))).toBe(true);
 
-    // Tapping Changes Required prompts to define changes; replying forwards to SAB team & notifies Prasoon Sir + Rohit
+    // Tapping Hold / Feedback prompts to define changes; replying forwards to SAB team & notifies Prasoon Sir + Rohit
     const beforePrompt = waBodies.length;
-    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "adm:changes_issue:SAB", title: "Changes Required" } } });
-    expect(waBodies.slice(beforePrompt).at(-1)).toContain("Please describe the changes required for SAB's Site Issue Sheet");
+    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "adm:changes_issue:SAB", title: "Hold / Feedback" } } });
+    expect(waBodies.slice(beforePrompt).at(-1)).toContain("Please describe what should be changed for SAB's Site Issue Sheet");
 
     const beforeFbText = waBodies.length;
     await sendWh("919800007701", { type: "text", text: { body: "Update Pier P12 date" } });
@@ -744,13 +744,58 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     );
     const p2Id = ((await p2Save.json()) as { report: { report_id: string } }).report.report_id;
     const beforeProgChg = waBodies.length;
-    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `adm:changes_prog:${p2Id}`, title: "Changes Required" } } });
-    expect(waBodies.slice(beforeProgChg).at(-1)).toContain("Please describe the changes required for SAB's Daily Progress");
+    await sendWh("919800007701", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `adm:changes_prog:${p2Id}`, title: "Hold / Feedback" } } });
+    expect(waBodies.slice(beforeProgChg).at(-1)).toContain("Please describe what should be changed for SAB's Daily Progress");
     const beforeProgFb = waBodies.length;
     await sendWh("919800007701", { type: "text", text: { body: "Re-check DBM qty" } });
     const progFbSlice = waBodies.slice(beforeProgFb);
     expect(progFbSlice.some((b) => b.includes("919800007704") && b.includes("Re-check DBM qty"))).toBe(true);
     expect(progFbSlice.some((b) => b.includes("919800007702") && b.includes("Re-check DBM qty"))).toBe(true);
     expect(progFbSlice.some((b) => b.includes("919800007703") && b.includes("Re-check DBM qty"))).toBe(true);
+
+    // 13. 09:30 AM cron sends default Approve + Hold / Feedback buttons under Site Issue Review PDFs inside 24h window,
+    //     and Meta Template Quick-Reply button taps (type="button" + context.id) resolve the exact PDF with zero typing!
+    const before0930 = waBodies.length;
+    await handleScheduledCron("0 4 * * *", localEnv("partner@variqo.in", gmEnvBase), new Date(NOW.getTime() + 7000), mockMeta);
+    const slice0930 = waBodies.slice(before0930);
+    expect(slice0930.some((b) => b.includes("919800007701") && b.includes("adm:approve_issue:SAB") && b.includes("adm:changes_issue:SAB"))).toBe(true);
+
+    // Cold outside-24h Prasoon Sir (after >24h) taps Meta template Quick Reply buttons on a Site Issue submission PDF
+    const coldLater = new Date(NOW.getTime() + 26 * 3600 * 1000);
+    const beforeColdSub = waBodies.length;
+    await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues/submit-review", { method: "POST", body: JSON.stringify({ site_name: "SAB" }) }),
+      localEnv("sab.eng@variqo.in", metaEnvBase),
+      { now: () => coldLater, keyFetcher: mockMeta },
+    );
+    const prasoonSubIdx = waBodies.findIndex((b, i) => i >= beforeColdSub && b.includes("919800007702") && b.includes("SAB — Site Issue Sheet for Approval"));
+    expect(prasoonSubIdx).toBeGreaterThanOrEqual(beforeColdSub);
+    const prasoonWamid = `wamid.${prasoonSubIdx + 1}`;
+
+    const beforeTplHold = waBodies.length;
+    await handleRequest(
+      new Request("http://localhost/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: "Prasoon Sir" } }], messages: [{ id: "wh_tpl_hold", from: "919800007702", type: "button", context: { id: prasoonWamid }, button: { text: "Hold / Feedback" } }] } }] }] }),
+      }),
+      localEnv("ed@variqo.in", gmEnvBase),
+      { now: () => new Date(coldLater.getTime() + 1000), keyFetcher: mockMeta },
+    );
+    expect(waBodies.slice(beforeTplHold).at(-1)).toContain("Please describe what should be changed for SAB's Site Issue Sheet");
+
+    const beforeTplApprove = waBodies.length;
+    await handleRequest(
+      new Request("http://localhost/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: "Prasoon Sir" } }], messages: [{ id: "wh_tpl_app", from: "919800007702", type: "button", context: { id: prasoonWamid }, button: { text: "Approve" } }] } }] }] }),
+      }),
+      localEnv("ed@variqo.in", gmEnvBase),
+      { now: () => new Date(coldLater.getTime() + 2000), keyFetcher: mockMeta },
+    );
+    const tplAppSlice = waBodies.slice(beforeTplApprove);
+    expect(tplAppSlice.some((b) => b.includes("919800007702") && b.includes("SAB Site Issue Sheet approved"))).toBe(true);
+    expect(tplAppSlice.some((b) => b.includes("919800007799"))).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 // Site-wise PDF builders and separate per-site dispatchers for CEOs, GM Planning & 09:30 AM Leadership Review.
-import { sendApproverCopyPdf } from "./approver-notify";
+import { approvalTemplateName, sendApproverCopyPdf } from "./approver-notify";
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import {
   buildDispatchRecord,
@@ -14,8 +14,11 @@ import type { EmailAttachment } from "./email-dispatch";
 import type { MemberRow } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import type { SiteIssueRow } from "./site-issues";
+import progressReviewMsgInsertSql from "./sql/progress_review_msg_insert.sql";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import { sendInteractiveButtons } from "./whatsapp-interactive-ui";
 import type { WhatsappChannel } from "./whatsapp-routes";
+import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
 
 const MAX_EMAIL_ATTACHMENTS_BYTES = 10 * 1024 * 1024;
 const DELTA_LOOKBACK_MS = 24 * 3600 * 1000;
@@ -205,6 +208,59 @@ export async function dispatchSingleGmSite(opts: {
   return { records, pdf: { filename: pdfFilename, bytes: pdfBytes }, loaded };
 }
 
+async function sendSiteReviewToLeader(opts: {
+  readonly env: WorkerEnv;
+  readonly site: string;
+  readonly leader: { readonly name: string; readonly target: string };
+  readonly isApprover: boolean;
+  readonly fmt: { readonly messageText: string; readonly templateParams: readonly string[] };
+  readonly pdfBytes: Uint8Array;
+  readonly pdfFilename: string;
+  readonly r2Key: string;
+  readonly openCount: number;
+  readonly highCount: number;
+  readonly heldCount: number;
+  readonly briefTpl: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<PendingDispatchRecord> {
+  const { env, site, leader, isApprover, fmt, pdfBytes, pdfFilename, r2Key, openCount, highCount, heldCount, briefTpl, now, fetcher } = opts;
+  const waId = newAutoId("BD", now);
+  const mediaAttachment = { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" as const };
+  let waRes: { status: string; transport: string; providerMsgId: string; errorDetail: string };
+  if (isApprover) {
+    const smart = await sendSmartWhatsapp(
+      env,
+      { refId: waId, siteName: site, channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: approvalTemplateName(env), mediaAttachment },
+      fetcher,
+      now,
+    );
+    const phone = normalizePhoneE164(leader.target);
+    if (smart.providerMsgId !== "" && phone !== "") {
+      await env.DB_ISSUES.prepare(progressReviewMsgInsertSql).bind(smart.providerMsgId, `ISSUE:${site}`, site, phone, now.toISOString()).run();
+    }
+    if (smart.usedFreeWindow) {
+      const heldPart = heldCount > 0 ? `, ${heldCount} on hold` : "";
+      await sendInteractiveButtons(env, fetcher, leader.target, {
+        body: `Approve ${site}'s Site Issue Sheet (${openCount} open${heldPart}) to send to CEO & GM?`,
+        buttons: [
+          { id: `adm:approve_issue:${site}`, title: "Approve" },
+          { id: `adm:changes_issue:${site}`, title: "Hold / Feedback" },
+        ],
+      });
+    }
+    waRes = smart;
+  } else {
+    waRes = await deliverWhatsappDirect(
+      env,
+      { refId: waId, siteName: site, channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: briefTpl, mediaAttachment, otherCeoSites: [] },
+      fetcher,
+      now,
+    );
+  }
+  return buildDispatchRecord(waId, { scopeKey: `review_${siteSlugLower(site)}`, scopeLabel: `09:30 AM Review - ${site}`, recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key, issueCount: openCount, highCount }, waRes);
+}
+
 export async function dispatchLeadershipSiteReviewPdfs(opts: {
   readonly env: WorkerEnv;
   readonly sites: readonly string[];
@@ -215,6 +271,7 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
   readonly asOn: string;
   readonly portalUrl: string;
   readonly waTargets: ReadonlyArray<{ readonly name: string; readonly target: string }>;
+  readonly approverPhones?: ReadonlySet<string>;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<{
@@ -222,7 +279,7 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
   readonly emailPdfs: EmailAttachment[];
   readonly firstR2Key: string;
 }> {
-  const { env, sites, readyRows, heldRows, closedRows, signedUrls, asOn, portalUrl, waTargets, now, fetcher } = opts;
+  const { env, sites, readyRows, heldRows, closedRows, signedUrls, asOn, portalUrl, waTargets, approverPhones, now, fetcher } = opts;
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const records: PendingDispatchRecord[] = [];
   const emailPdfs: EmailAttachment[] = [];
@@ -240,14 +297,8 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
     const fmt = formatSiteLeadershipReviewBrief(site, asOn, siteReady.length, siteHeld.length, portalUrl);
     const highCount = siteReady.filter((r) => r.criticality === "High").length;
     for (const leader of waTargets) {
-      const waId = newAutoId("BD", now);
-      const waRes = await deliverWhatsappDirect(
-        env,
-        { refId: waId, siteName: site, channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] },
-        fetcher,
-        now,
-      );
-      records.push(buildDispatchRecord(waId, { scopeKey: `review_${siteSlugLower(site)}`, scopeLabel: `09:30 AM Review - ${site}`, recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key, issueCount: siteReady.length, highCount }, waRes));
+      const isApprover = approverPhones?.has(normalizePhoneE164(leader.target)) ?? false;
+      records.push(await sendSiteReviewToLeader({ env, site, leader, isApprover, fmt, pdfBytes, pdfFilename, r2Key, openCount: siteReady.length, highCount, heldCount: siteHeld.length, briefTpl, now, fetcher }));
     }
   }
   return { records, emailPdfs, firstR2Key };

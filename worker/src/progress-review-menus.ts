@@ -98,7 +98,7 @@ export async function sendReportPdfToAdmin(
     body: `Action for ${report.site_name}:`,
     buttons: [
       { id: `adm:approve:${report.report_id}`, title: "Approve" },
-      { id: `adm:changes_prog:${report.report_id}`, title: "Changes Required" },
+      { id: `adm:changes_prog:${report.report_id}`, title: "Hold / Feedback" },
       { id: `adm:reply_site:${report.site_name}`, title: `Reply ${report.site_name}`.slice(0, 20) },
     ],
   });

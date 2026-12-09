@@ -171,7 +171,18 @@ async function dispatchBatchedReviewToAdmin(opts: {
       fetcher,
       now,
     );
-    if (out.usedFreeWindow) anyFree = true;
+    if (out.usedFreeWindow) {
+      anyFree = true;
+      if (admin.isFinalApprover && pending.length === 1) {
+        await sendInteractiveButtons(env, fetcher, admin.phone, {
+          body: `Approve ${rep.site_name}'s Daily Progress (${pct}% achieved) to send to CEO & GM?`,
+          buttons: [
+            { id: `adm:approve:${rep.report_id}`, title: "Approve" },
+            { id: `adm:changes_prog:${rep.report_id}`, title: "Hold / Feedback" },
+          ],
+        });
+      }
+    }
     if (admin.isFinalApprover && out.providerMsgId !== "") {
       await env.DB_ISSUES.prepare(progressReviewMsgInsertSql)
         .bind(out.providerMsgId, rep.report_id, rep.site_name, admin.phone, now.toISOString())
@@ -185,12 +196,12 @@ async function dispatchBatchedReviewToAdmin(opts: {
       ),
     );
   }
-  if (admin.isFinalApprover && anyFree) {
+  if (admin.isFinalApprover && anyFree && pending.length > 1) {
     await sendInteractiveButtons(env, fetcher, admin.phone, {
       body: `Review ${pending.map((r) => r.site_name).join(", ")}:`,
       buttons: [
         { id: "adm:approve_all", title: "Approve All" },
-        { id: "adm:update_pick", title: "Changes Required" },
+        { id: "adm:update_pick", title: "Hold / Feedback" },
         { id: "adm:hold_pick", title: "Hold / Reject Site" },
       ],
     });

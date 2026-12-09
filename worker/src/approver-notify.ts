@@ -152,8 +152,8 @@ async function sendSingleIssueSubmissionAlert(opts: {
     ? [
         sanitizeParam(`${siteName} — Site Issue Sheet for Approval (${dateLbl})`, 140),
         sanitizeParam(`${sender} submitted ${siteName}'s Site Issue Sheet (${openCount} open ${issueWord}).`, 220),
-        sanitizeParam(`Reply "Approve" to send to CEO & GM, or "Changes Required" to request edits.`, 220),
-        sanitizeParam(`Send "Hi" here for 1-tap Approve / Changes Required buttons (${portalUrl}/)`, 220),
+        sanitizeParam("Tap Approve to send to CEO & GM, or Hold / Feedback to request edits.", 220),
+        sanitizeParam(`Send "Hi" here for 1-tap Approve / Hold / Feedback buttons (${portalUrl}/)`, 220),
       ]
     : [
         sanitizeParam(`${siteName} — Site Issue Sheet Submitted (${dateLbl})`, 140),
@@ -188,7 +188,7 @@ async function sendSingleIssueSubmissionAlert(opts: {
       body: `Approve ${siteName}'s Site Issue Sheet (${openCount} open ${issueWord}) to send automatically to CEO & GM?`,
       buttons: [
         { id: `adm:approve_issue:${siteName}`, title: "Approve" },
-        { id: `adm:changes_issue:${siteName}`, title: "Changes Required" },
+        { id: `adm:changes_issue:${siteName}`, title: "Hold / Feedback" },
       ],
     });
   }
@@ -251,8 +251,8 @@ function buildProgressSubmissionCopy(opts: {
     templateParams: [
       sanitizeParam(tplLine1, 140),
       sanitizeParam(tplLine2, 220),
-      sanitizeParam(`Reply "Approve" to send to CEO & GM, or "Changes Required" to request edits.`, 220),
-      sanitizeParam(`Send "Hi" here for 1-tap Approve / Changes Required buttons (${portalUrl}/)`, 220),
+      sanitizeParam("Tap Approve to send to CEO & GM, or Hold / Feedback to request edits.", 220),
+      sanitizeParam(`Send "Hi" here for 1-tap Approve / Hold / Feedback buttons (${portalUrl}/)`, 220),
     ],
   };
 }
@@ -297,7 +297,7 @@ async function sendSingleProgressSubmissionAlert(opts: {
       body: copy.messageText,
       buttons: [
         { id: `adm:approve:${report.report_id}`, title: "Approve" },
-        { id: `adm:changes_prog:${report.report_id}`, title: "Changes Required" },
+        { id: `adm:changes_prog:${report.report_id}`, title: "Hold / Feedback" },
       ],
     });
   }

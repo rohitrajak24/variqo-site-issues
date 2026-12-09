@@ -88,7 +88,7 @@ export async function sendSingleIssueApprovalCard(
     body: `Please review ${siteName}'s Site Issue Sheet (${readyRows.length} open) above, sir:`,
     buttons: [
       { id: `adm:approve_issue:${siteName}`, title: "Approve" },
-      { id: `adm:changes_issue:${siteName}`, title: "Changes Required" },
+      { id: `adm:changes_issue:${siteName}`, title: "Hold / Feedback" },
     ],
   });
 }
@@ -106,7 +106,7 @@ export async function sendSingleProgressApprovalCard(
     body: `Please review ${report.site_name}'s Daily Progress (${report.financial_pct}% achieved) above, sir:`,
     buttons: [
       { id: `adm:approve:${report.report_id}`, title: "Approve" },
-      { id: `adm:changes_prog:${report.report_id}`, title: "Changes Required" },
+      { id: `adm:changes_prog:${report.report_id}`, title: "Hold / Feedback" },
     ],
   });
 }
@@ -181,7 +181,7 @@ export async function promptIssueChangesRequired(
   }
   const cleanSite = siteName.trim();
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "admin_issue_changes", "", cleanSite, now, "");
-  await sendNativeText(env, fetcher, reviewer.phone, `Please describe the changes required for ${cleanSite}'s Site Issue Sheet, sir (you can type or send a voice note):`);
+  await sendNativeText(env, fetcher, reviewer.phone, `Please describe what should be changed for ${cleanSite}'s Site Issue Sheet, sir (you can type or send a voice note):`);
 }
 
 export async function handleIssueChangesFeedbackReply(opts: {
