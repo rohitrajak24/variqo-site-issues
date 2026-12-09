@@ -88,7 +88,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
 
     expect(root.querySelectorAll("[data-entry]").length).toBe(2);
     expect(root.textContent).toContain("10 days");
-    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Started today (4 Dec)");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Start date blank (optional)");
     expect(root.querySelector('[data-entry] [data-label="Issue"]')).not.toBeNull();
 
     const filter = root.querySelector('select[name="site_filter"]') as HTMLSelectElement;
@@ -263,7 +263,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
       expect(root.querySelector('button[data-site-chip="DBK"]')).not.toBeNull();
       expect(root.querySelector('button[data-action="toggle-site-input"]')).not.toBeNull();
       expect(root.querySelector("details.more-details")).toBeNull();
-      expect((root.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
+      expect((root.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("");
       siteInput.value = "SLB";
       siteInput.dispatchEvent(new Event("input"));
       expect(siteInput.value).toBe("SLB");
@@ -681,7 +681,7 @@ function handleMockWaAdmin(
     expect(mountedShell.classList.contains("is-open")).toBe(true);
   });
 
-  it("supports default High priority, live site_exec_map auto-fill, client role chips, 5s Quick-Update & 1-tap No Change", async () => {
+  it("supports optional blank priority, live site_exec_map auto-fill, client role chips, 5s Quick-Update & 1-tap No Change", async () => {
     const saved: SiteIssueInput[] = [];
     const api = createSiteIssuesApi(async (url, init) => {
       if (url.endsWith("/auth/me")) {
@@ -705,7 +705,7 @@ function handleMockWaAdmin(
 
     await mountSiteIssuesApp(root, api);
     const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
-    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
+    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("");
     expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Mr. Live CEO");
     expect(form.querySelector("button[data-resp-chip]")).toBeNull();
     const respInput = form.querySelector('input[name="responsibility"]') as HTMLInputElement;
@@ -884,13 +884,22 @@ function handleMockWaAdmin(
       null,
       [],
     );
+    expect(approverPending.querySelector('details.list-tools [data-card="issue-pdf-dispatch"]')).toBeNull();
+    expect(approverPending.querySelector('.issues-section-head > [data-card="issue-pdf-dispatch"]')).not.toBeNull();
+
     const appBtn = approverPending.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement;
     expect(appBtn.hidden).toBe(false);
-    appBtn.click();
-    await new Promise((r) => setTimeout(r, 0));
+    const prevConfirmApp = window.confirm;
+    window.confirm = () => true;
+    try {
+      appBtn.click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.confirm = prevConfirmApp;
+    }
     expect(approvedCalls).toEqual([{ site: "Jaipur Corridor", decision: "approved" }]);
 
-    // Once approved, any admin can click Send PDF to CEO
+    // Once approved, any admin can send/resend to Both (CEO + GM), CEO only, or GM only
     const approvedCard = siteIssuesCard(
       LIST,
       true,
@@ -910,16 +919,110 @@ function handleMockWaAdmin(
       [],
     );
     const sendCeoBtn = approvedCard.querySelector('button[data-action="send-issue-ceo"]') as HTMLButtonElement;
+    const audSel = approvedCard.querySelector('select[name="issue_send_audience"]') as HTMLSelectElement;
     expect(sendCeoBtn.disabled).toBe(false);
-    expect(sendCeoBtn.textContent).toBe("Send PDF to CEO");
+    expect(sendCeoBtn.textContent).toBe("Send PDF");
     const prevConfirm = window.confirm;
     window.confirm = () => true;
     try {
       sendCeoBtn.click();
       await new Promise((r) => setTimeout(r, 0));
+      audSel.value = "ceo_only";
+      sendCeoBtn.click();
+      await new Promise((r) => setTimeout(r, 0));
     } finally {
       window.confirm = prevConfirm;
     }
-    expect(sentCalls).toEqual([{ site: "Jaipur Corridor", audience: "ceo" }]);
+    expect(sentCalls).toEqual([
+      { site: "Jaipur Corridor", audience: "ceo" },
+      { site: "Jaipur Corridor", audience: "ceo_only" },
+    ]);
+  });
+
+  it("allows saving with only site + issue (all optional fields blank) and renders clean blank PDF rows", async () => {
+    const savedPayloads: Array<Record<string, unknown>> = [];
+    const card = siteIssuesCard(
+      LIST,
+      true,
+      {
+        save: async (entry) => {
+          savedPayloads.push(entry as unknown as Record<string, unknown>);
+          return {
+            ...ROW_1,
+            site_name: entry.site_name,
+            issue: entry.issue,
+            timeline: entry.timeline ?? null,
+            opened_on: entry.opened_on ?? "",
+            criticality: entry.criticality ?? "",
+            responsibility: entry.responsibility ?? "",
+            impact: entry.impact ?? "",
+            current_status: entry.current_status ?? "",
+            aging_days: 0,
+          };
+        },
+        reload: () => {},
+      },
+      null,
+      ["Site Alpha"],
+    );
+    root.replaceChildren(card);
+    const form = root.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    (root.querySelector('button[data-action="new-issue"]') as HTMLButtonElement).click();
+
+    // Tapping High twice toggles priority back to blank; Clear date chip clears timeline to blank
+    const highBtn = form.querySelector('button[data-crit-pill="High"]') as HTMLButtonElement;
+    highBtn.click();
+    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("High");
+    highBtn.click();
+    expect((form.querySelector('select[name="criticality"]') as HTMLSelectElement).value).toBe("");
+
+    (form.querySelector('button[data-date-offset="-7"]') as HTMLButtonElement).click();
+    expect((form.querySelector('input[name="timeline"]') as HTMLInputElement).value).toBe("2026-11-27");
+    (form.querySelector('button[data-date-clear="true"]') as HTMLButtonElement).click();
+    expect((form.querySelector('input[name="timeline"]') as HTMLInputElement).value).toBe("");
+
+    (form.querySelector('textarea[name="issue"]') as HTMLTextAreaElement).value = "Minimal blank-optional issue";
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(savedPayloads.length).toBe(1);
+    expect(savedPayloads[0]).toMatchObject({
+      site_name: "Site Alpha",
+      issue: "Minimal blank-optional issue",
+      criticality: "",
+      timeline: null,
+      opened_on: "",
+      responsibility: "",
+      impact: "",
+      current_status: "",
+    });
+
+    const blankRow: SiteIssueRow = {
+      ...ROW_1,
+      entry_id: "SI_BLANK",
+      criticality: "",
+      timeline: null,
+      opened_on: "",
+      responsibility: "",
+      impact: "",
+      current_status: "",
+      aging_days: 0,
+    };
+    const pdfBytes = buildVariqoIssuesPdfBytes({
+      title: "VARIQO - SITE ISSUE SHEET",
+      scopeLabel: "Site Alpha",
+      asOn: "2026-12-04",
+      rows: [blankRow],
+      showCeoCol: false,
+    });
+    const pdfRaw = new TextDecoder("latin1").decode(pdfBytes);
+    expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdfRaw).toContain("(Current status)");
+    expect(pdfRaw).toContain("(Responsibility)");
+    expect(pdfRaw).toContain("(Start date)");
+    expect(pdfRaw).not.toContain("PRIORITY NOT SET");
+    expect(pdfRaw).not.toContain("Waiting for an update from site");
+    expect(pdfRaw).not.toContain("Not assigned yet");
+    expect(pdfRaw).not.toContain("Opened today");
   });
 });

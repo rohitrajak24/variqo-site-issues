@@ -2,15 +2,16 @@
 import { ApiError } from "./forms-common";
 import {
   parseClientMessages,
-  parseIssueApprovalRow,
+  parseIssueApproveResponse,
   parseIssueApprovalsList,
   parseIssuePdfSendResult,
   type ClientWhatsappMessage,
+  type IssueAudience,
   type IssuePdfSendResult,
   type SiteIssueApprovalRow,
 } from "./issue-dispatch-api";
 import type { ProgressReportInput, ProgressReportRow } from "./progress-parser";
-export type { ClientWhatsappMessage, IssuePdfSendResult, SiteIssueApprovalRow };
+export type { ClientWhatsappMessage, IssueAudience, IssuePdfSendResult, SiteIssueApprovalRow };
 import { parseProgressList, parseProgressReviewed, parseProgressSaved, parseProgressSendResult } from "./progress-api-parsers";
 import { intReq, list, optText, record, text } from "./schema-kit";
 import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type SiteIssueList, type SiteIssueRow } from "./site-issues-schema";
@@ -201,7 +202,7 @@ export interface AutomationState {
   readonly recent_dispatches: readonly DailyBriefDispatchRow[];
 }
 
-export type ProgressAudience = "self" | "leadership" | "ceo" | "both";
+export type ProgressAudience = "self" | "leadership" | "ceo" | "ceo_only" | "gm_only" | "both";
 
 export interface ProgressList {
   readonly as_on: string;
@@ -242,7 +243,7 @@ export interface SiteIssuesApi {
   readonly sendProgressWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
   readonly listIssueApprovals?: () => Promise<{ readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] }>;
   readonly approveIssuePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
-  readonly sendIssuePdf?: (siteName: string, audience: "ceo" | "self") => Promise<IssuePdfSendResult>;
+  readonly sendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
 }
 
 function parseSitesField(raw: unknown): readonly string[] | null {
@@ -601,8 +602,8 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
       callApi(fetcher, "/progress/send", "POST", parseProgressSendResult, { report_id: reportId, audience }),
     listIssueApprovals: () => callApi(fetcher, "/admin/issues/approvals", "GET", parseIssueApprovalsList),
     approveIssuePdf: (siteName: string, decision: "approved" | "revoked") =>
-      callApi(fetcher, "/admin/issues/approve", "POST", (b) => parseIssueApprovalRow(record(b, "issue_app_wrap")["approval"]), { site_name: siteName, decision }),
-    sendIssuePdf: (siteName: string, audience: "ceo" | "self") =>
+      callApi(fetcher, "/admin/issues/approve", "POST", parseIssueApproveResponse, { site_name: siteName, decision }),
+    sendIssuePdf: (siteName: string, audience: IssueAudience) =>
       callApi(fetcher, "/admin/issues/send", "POST", parseIssuePdfSendResult, { site_name: siteName, audience }),
   };
 }

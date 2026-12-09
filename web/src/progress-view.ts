@@ -1,7 +1,7 @@
 // Executive Daily Site Progress gallery: Zero greeting, approval badges, feedback banners & Admin review actions.
 import type { ProgressAudience, ProgressList, ProgressSendResult, SiteExecEntry } from "./client";
 import { addDaysIso } from "./composer-helpers";
-import { btn, el } from "./dom";
+import { btn, el, sel } from "./dom";
 import { errorText, noData } from "./forms-common";
 import { progressFormBlock } from "./progress-form";
 import {
@@ -37,6 +37,105 @@ function approvalBadgeFor(row: ProgressReportRow): { readonly label: string; rea
   return { label: "Waiting for Partner/ED", cls: "badge badge-med" };
 }
 
+const PROGRESS_AUD_LABELS: Readonly<Record<string, string>> = {
+  ceo: "CEO & GM",
+  ceo_only: "CEO",
+  gm_only: "GM",
+};
+
+function appendReviewButtons(
+  actions: HTMLElement[],
+  row: ProgressReportRow,
+  statusEl: HTMLElement,
+  opts: {
+    readonly onReview: (reportId: string, decision: "approved" | "held" | "rejected", feedback: string) => Promise<ProgressReportRow>;
+    readonly onReviewed?: (msg: string) => void;
+  },
+): void {
+  const triggerReview = (decision: "approved" | "held" | "rejected", b: HTMLButtonElement): void => {
+    let fb = "";
+    if (decision === "approved") {
+      const msg = `Approve ${row.site_name} Daily Progress and automatically send PDF to CEO & GM now?`;
+      if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
+    } else if (typeof window !== "undefined" && typeof window.prompt === "function") {
+      fb = (window.prompt(`Enter feedback for ${row.site_name} site team (${decision}):`, row.review_feedback ?? "") ?? "").trim();
+    }
+    b.disabled = true;
+    void opts.onReview(row.report_id, decision, fb).then(
+      (res) => {
+        const msg =
+          decision === "approved" && res.dispatched_to_ceo_at
+            ? `${row.site_name} approved & sent to CEO + GM`
+            : `${row.site_name} marked ${decision}`;
+        opts.onReviewed?.(msg);
+      },
+      (err: unknown) => { b.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+    );
+  };
+  if (row.approval_status !== "approved") {
+    const appBtn = btn("btn btn-resolve", ["Approve & Send"], () => triggerReview("approved", appBtn), { "data-action": "review-approve" });
+    actions.push(appBtn);
+  }
+  const holdBtn = btn("btn btn-hold", ["Hold"], () => triggerReview("held", holdBtn), { "data-action": "review-hold" });
+  const rejBtn = btn("btn btn-danger-soft", ["Reject"], () => triggerReview("rejected", rejBtn), { "data-action": "review-reject" });
+  actions.push(holdBtn, rejBtn);
+}
+
+function appendProgressSendButtons(
+  actions: HTMLElement[],
+  row: ProgressReportRow,
+  statusEl: HTMLElement,
+  opts: {
+    readonly onSendWa: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
+    readonly onReviewed?: (msg: string) => void;
+  },
+): void {
+  const isApproved = row.approval_status === "approved";
+  const audSel = sel(
+    { name: "progress_send_audience", class: "dispatch-aud-select", "aria-label": "Send recipient", "data-progress-audience": "true" },
+    [
+      ["ceo", "Both (CEO + GM)"],
+      ["ceo_only", "CEO only"],
+      ["gm_only", "GM only"],
+    ],
+  );
+  audSel.hidden = !isApproved;
+  const ceoLabel = isApproved ? (row.dispatched_to_ceo_at ? "Resend PDF" : "Send PDF") : "Send (Needs Approval)";
+  const ceoBtn = btn("btn btn-main", [ceoLabel], () => {
+    if (!isApproved) return;
+    const aud = (audSel.value || "ceo") as ProgressAudience;
+    const audLabel = PROGRESS_AUD_LABELS[aud] ?? "CEO & GM";
+    const msg = `Send ${row.site_name} Daily Progress PDF (approved by ${row.reviewed_by || "Partner/ED"}) to ${audLabel} on WhatsApp now?`;
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
+    ceoBtn.disabled = true;
+    void opts.onSendWa(row.report_id, aud).then(
+      (res) => {
+        ceoBtn.disabled = false;
+        const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
+        const summary = `Sent ${row.site_name} PDF to ${audLabel}: ${okCount}/${res.results.length} (${res.transport})`;
+        statusEl.textContent = summary;
+        statusEl.hidden = false;
+        opts.onReviewed?.(summary);
+      },
+      (err: unknown) => { ceoBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+    );
+  }, { "data-action": "send-progress-ceo", title: isApproved ? "Send approved PDF now" : "Requires final approval from Vinay Sir or Prasoon Sir" });
+  ceoBtn.disabled = !isApproved;
+  const selfBtn = btn("btn btn-ghost", ["Test WhatsApp"], () => {
+    selfBtn.disabled = true;
+    void opts.onSendWa(row.report_id, "self").then(
+      (res) => {
+        selfBtn.disabled = false;
+        const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
+        statusEl.textContent = `My WhatsApp: ${okCount}/${res.results.length} dispatched (${res.transport})`;
+        statusEl.hidden = false;
+      },
+      (err: unknown) => { selfBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+    );
+  }, { "data-action": "send-progress-self" });
+  actions.push(audSel, ceoBtn, selfBtn);
+}
+
 function appendAdminProgressActions(
   actions: HTMLElement[],
   row: ProgressReportRow,
@@ -49,60 +148,16 @@ function appendAdminProgressActions(
   },
 ): void {
   if (opts.onReview !== undefined && opts.canApprove) {
-    const triggerReview = (decision: "approved" | "held" | "rejected", b: HTMLButtonElement): void => {
-      let fb = "";
-      if (decision !== "approved" && typeof window !== "undefined" && typeof window.prompt === "function") {
-        fb = (window.prompt(`Enter feedback for ${row.site_name} site team (${decision}):`, row.review_feedback ?? "") ?? "").trim();
-      }
-      b.disabled = true;
-      void opts.onReview!(row.report_id, decision, fb).then(
-        () => opts.onReviewed?.(`${row.site_name} marked ${decision}`),
-        (err: unknown) => { b.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
-      );
-    };
-    if (row.approval_status !== "approved") {
-      const appBtn = btn("btn btn-resolve", ["Approve"], () => triggerReview("approved", appBtn), { "data-action": "review-approve" });
-      actions.push(appBtn);
-    }
-    const holdBtn = btn("btn btn-hold", ["Hold"], () => triggerReview("held", holdBtn), { "data-action": "review-hold" });
-    const rejBtn = btn("btn btn-danger-soft", ["Reject"], () => triggerReview("rejected", rejBtn), { "data-action": "review-reject" });
-    actions.push(holdBtn, rejBtn);
+    appendReviewButtons(actions, row, statusEl, {
+      onReview: opts.onReview,
+      ...(opts.onReviewed === undefined ? {} : { onReviewed: opts.onReviewed }),
+    });
   }
   if (opts.onSendWa !== undefined) {
-    const isApproved = row.approval_status === "approved";
-    const ceoLabel = isApproved ? (row.dispatched_to_ceo_at ? "Resend PDF to CEO" : "Send PDF to CEO") : "Send to CEO (Needs Approval)";
-    const ceoBtn = btn("btn btn-main", [ceoLabel], () => {
-      if (!isApproved) return;
-      const msg = `Send ${row.site_name} Daily Progress PDF (approved by ${row.reviewed_by || "Partner/ED"}) to CEO & GM on WhatsApp now?`;
-      if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
-      ceoBtn.disabled = true;
-      void opts.onSendWa!(row.report_id, "ceo").then(
-        (res) => {
-          const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-          const summary = `Sent ${row.site_name} PDF to CEO/GM: ${okCount}/${res.results.length} (${res.transport})`;
-          statusEl.textContent = summary;
-          statusEl.hidden = false;
-          opts.onReviewed?.(summary);
-        },
-        (err: unknown) => { ceoBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
-      );
-    }, { "data-action": "send-progress-ceo", title: isApproved ? "Send approved PDF to CEO & GM now" : "Requires final approval from Vinay Sir or Prasoon Sir" });
-    ceoBtn.disabled = !isApproved;
-    actions.push(ceoBtn);
-
-    const selfBtn = btn("btn btn-ghost", ["Test WhatsApp"], () => {
-      selfBtn.disabled = true;
-      void opts.onSendWa!(row.report_id, "self").then(
-        (res) => {
-          selfBtn.disabled = false;
-          const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-          statusEl.textContent = `My WhatsApp: ${okCount}/${res.results.length} dispatched (${res.transport})`;
-          statusEl.hidden = false;
-        },
-        (err: unknown) => { selfBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
-      );
-    }, { "data-action": "send-progress-self" });
-    actions.push(selfBtn);
+    appendProgressSendButtons(actions, row, statusEl, {
+      onSendWa: opts.onSendWa,
+      ...(opts.onReviewed === undefined ? {} : { onReviewed: opts.onReviewed }),
+    });
   }
 }
 

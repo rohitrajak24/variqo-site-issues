@@ -124,7 +124,7 @@ export function buildCriticalityControl(): { readonly node: HTMLElement; readonl
         "crit-pill",
         [el("span", { class: dotCls, "aria-hidden": "true" }), el("span", { class: "crit-pill-text" }, [level])],
         () => {
-          select.value = level;
+          select.value = select.value === level ? "" : level;
           syncPills(select.value);
         },
         { "data-crit-pill": level, "aria-pressed": "false" },
@@ -141,7 +141,7 @@ export function buildCriticalityControl(): { readonly node: HTMLElement; readonl
   };
   select.addEventListener("change", () => syncPills(select.value));
   const row = el("div", { class: "crit-pills", role: "group", "aria-label": "Criticality" }, [...pills.map((p) => p.button), select]);
-  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority"]), row]), syncPills };
+  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority (optional)"]), row]), syncPills };
 }
 
 export function buildTimelineControl(
@@ -149,10 +149,14 @@ export function buildTimelineControl(
   formAccessor: () => HTMLFormElement,
   onChange: () => void,
 ): { readonly node: HTMLElement; readonly syncLabel: () => void } {
-  const dateInput = el("input", { name: "timeline", type: "date", max: asOn, value: asOn }) as HTMLInputElement;
-  const summaryEl = el("span", { class: "timeline-summary-text" }, [`Started today`]);
+  const dateInput = el("input", { name: "timeline", type: "date", max: asOn, value: "" }) as HTMLInputElement;
+  const summaryEl = el("span", { class: "timeline-summary-text" }, ["Start date blank (optional)"]);
   const syncLabel = (): void => {
-    const val = dateInput.value || asOn;
+    const val = dateInput.value.trim();
+    if (val === "") {
+      summaryEl.textContent = "Start date blank (optional)";
+      return;
+    }
     const days = agingDaysFrom(val, asOn);
     summaryEl.textContent = days === 0 ? `Started today` : `Started ${val} (${days} ${days === 1 ? "day" : "days"} ago)`;
   };
@@ -170,17 +174,29 @@ export function buildTimelineControl(
     ["15d ago", -15],
     ["30d ago", -30],
   ];
-  const chipNodes = chips.map(([label, offset]) =>
-    btn(
-      "date-chip",
-      [label],
-      () => {
-        setValue(formAccessor(), "timeline", addDaysIso(asOn, offset));
-        fire();
-      },
-      { "data-date-offset": String(offset) },
-    ),
+  const clearChip = btn(
+    "date-chip",
+    ["Clear"],
+    () => {
+      setValue(formAccessor(), "timeline", "");
+      fire();
+    },
+    { "data-date-clear": "true" },
   );
+  const chipNodes = [
+    clearChip,
+    ...chips.map(([label, offset]) =>
+      btn(
+        "date-chip",
+        [label],
+        () => {
+          setValue(formAccessor(), "timeline", addDaysIso(asOn, offset));
+          fire();
+        },
+        { "data-date-offset": String(offset) },
+      ),
+    ),
+  ];
   const details = el("details", { class: "timeline-expander" }, [
     el("summary", { class: "timeline-expander-summary" }, [summaryEl, el("span", { class: "timeline-change-pill" }, ["Change date"])]),
     el("div", { class: "timeline-wrap" }, [dateInput, el("div", { class: "date-chips" }, chipNodes)]),
@@ -203,7 +219,7 @@ export function buildResponsibilityField(knownOwners: readonly string[]): {
   });
   return {
     node: el("label", { class: "form-field" }, [
-      el("span", {}, ["Responsibility"]),
+      el("span", {}, ["Responsibility (optional)"]),
       el("div", { class: "site-input-wrap" }, [input, datalist]),
     ]),
     syncChips: () => {},
@@ -220,8 +236,8 @@ export function composerSection(title: string, children: readonly HTMLElement[])
 export function populateFormValues(form: HTMLFormElement, row: SiteIssueRow): void {
   setValue(form, "site_name", row.site_name);
   setValue(form, "issue", row.issue);
-  setValue(form, "criticality", row.criticality || "High");
-  setValue(form, "timeline", row.opened_on);
+  setValue(form, "criticality", row.criticality);
+  setValue(form, "timeline", row.opened_on || row.timeline || "");
   setValue(form, "responsibility", row.responsibility);
   setValue(form, "impact", row.impact);
   setValue(form, "current_status", row.current_status);

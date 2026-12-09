@@ -19,7 +19,13 @@ import {
   resolvePartnerEdReviewers,
   type PartnerEdReviewer,
 } from "./progress-workflow-dispatch";
-import { toOutReport, type ProgressReportOut, type RawProgressRow } from "./site-progress";
+import {
+  autoDispatchApprovedProgressReport,
+  toOutReport,
+  type ProgressAutoDispatchOutcome,
+  type ProgressReportOut,
+  type RawProgressRow,
+} from "./site-progress";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import progressByIdSql from "./sql/progress_by_id.sql";
 import progressReviewMsgByWamidSql from "./sql/progress_review_msg_by_wamid.sql";
@@ -117,18 +123,22 @@ async function handleApproveCommand(
     return;
   }
   const nowUtc = now.toISOString();
+  let autoSentCount = 0;
   for (const r of targets) {
     await applyReportReviewDb(env.DB_ISSUES, r.report_id, "approved", reviewer.label, "", nowUtc, r.site_name);
+    const out = await autoDispatchApprovedProgressReport(env, reviewer.email, { ...r, approval_status: "approved", reviewed_by: reviewer.label, reviewed_at: nowUtc }, now, fetcher);
+    if (out.sent_count > 0) autoSentCount += 1;
   }
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
   const sitesCsv = targets.map((t) => t.site_name).join(", ");
-  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${sitesCsv} approved and queued for 10:00 AM.`);
+  const statusPhrase = autoSentCount > 0 ? "approved and sent to CEO & GM" : "approved and queued for 10:00 AM";
+  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${sitesCsv} ${statusPhrase}.`);
   await notifyOtherReviewers(
     env,
     allReviewers,
     reviewer.phone,
     sitesCsv,
-    `${reviewer.label} approved today's ${sitesCsv} sheets.`,
+    `${reviewer.label} approved today's ${sitesCsv} sheets${autoSentCount > 0 ? " (sent to CEO & GM)" : ""}.`,
     `${reviewer.label} approved ${sitesCsv}.`,
     now,
     fetcher,
@@ -349,19 +359,24 @@ export async function reviewSiteProgress(
   rawBody: string,
   now: Date,
   fetcher: KeyFetcher,
-): Promise<{ readonly status: "reviewed"; readonly report: ProgressReportOut }> {
+): Promise<{ readonly status: "reviewed"; readonly report: ProgressReportOut; readonly dispatch?: ProgressAutoDispatchOutcome }> {
   const { reportId, decision, feedback } = parseReviewRequest(actor, rawBody);
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   const nowUtc = now.toISOString();
   const reviewerLabel = actor.name.trim() || actor.email;
   await applyReportReviewDb(env.DB_ISSUES, reportId, decision, reviewerLabel, decision === "approved" ? "" : feedback, nowUtc, raw.site_name);
-  const updated = toOutReport(
+  const baseUpdated = toOutReport(
     { ...raw, approval_status: decision, reviewed_by: reviewerLabel, reviewed_at: nowUtc, review_feedback: decision === "approved" ? "" : feedback },
     env,
   );
-  if (decision !== "approved" && feedback !== "") {
-    await notifySiteTeamOfProgressFeedback(env, updated, reviewerLabel, decision, feedback, now, fetcher);
+  if (decision === "approved") {
+    const dispatch = await autoDispatchApprovedProgressReport(env, actor.email, baseUpdated, now, fetcher);
+    const updated = dispatch.sent_count > 0 ? { ...baseUpdated, dispatched_to_ceo_at: nowUtc } : baseUpdated;
+    return { status: "reviewed", report: updated, dispatch };
   }
-  return { status: "reviewed", report: updated };
+  if (feedback !== "") {
+    await notifySiteTeamOfProgressFeedback(env, baseUpdated, reviewerLabel, decision, feedback, now, fetcher);
+  }
+  return { status: "reviewed", report: baseUpdated };
 }

@@ -226,8 +226,14 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     // Cards display Queued 10:00 AM badge, feedback banner & Admin Approve button
     expect(root.querySelector('[data-progress-card="PR_PRIOR"] [data-approval-badge]')?.textContent).toContain("Approved by ED · Queued 10:00 AM");
     expect(root.querySelector('[data-progress-card="PR_YEST_REJ"] [data-review-feedback="true"]')?.textContent).toContain("Re-check EW qty with survey sheet");
-    (root.querySelector('[data-progress-card="PR_YEST_REJ"] button[data-action="review-approve"]') as HTMLButtonElement).click();
-    await new Promise((r) => setTimeout(r, 0));
+    const prevConfirmApprove = window.confirm;
+    window.confirm = () => true;
+    try {
+      (root.querySelector('[data-progress-card="PR_YEST_REJ"] button[data-action="review-approve"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      window.confirm = prevConfirmApprove;
+    }
     expect(reviewedCalls).toEqual([{ id: "PR_YEST_REJ", decision: "approved", fb: "" }]);
   });
 
@@ -317,21 +323,26 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
 
     // Non-approver admin cannot see Approve/Hold/Reject buttons
     expect(root.querySelector('[data-progress-card="PR_PEND"] button[data-action="review-approve"]')).toBeNull();
-    // Send-to-CEO disabled on pending card, enabled on approved card
+    // Send disabled on pending card, enabled on approved card with Both / CEO only / GM only audience selector
     const pendSend = root.querySelector('[data-progress-card="PR_PEND"] button[data-action="send-progress-ceo"]') as HTMLButtonElement;
     const appSend = root.querySelector('[data-progress-card="PR_APP"] button[data-action="send-progress-ceo"]') as HTMLButtonElement;
+    const audSel = root.querySelector('[data-progress-card="PR_APP"] select[data-progress-audience]') as HTMLSelectElement;
     expect(pendSend.disabled).toBe(true);
     expect(appSend.disabled).toBe(false);
-    expect(appSend.textContent).toBe("Send PDF to CEO");
+    expect(appSend.textContent).toBe("Send PDF");
+    expect(audSel.value).toBe("ceo");
 
     const prevConfirm = window.confirm;
     window.confirm = () => true;
     try {
       appSend.click();
       await new Promise((r) => setTimeout(r, 0));
+      audSel.value = "gm_only";
+      appSend.click();
+      await new Promise((r) => setTimeout(r, 0));
     } finally {
       window.confirm = prevConfirm;
     }
-    expect(sent).toEqual([{ id: "PR_APP", aud: "ceo" }]);
+    expect(sent).toEqual([{ id: "PR_APP", aud: "ceo" }, { id: "PR_APP", aud: "gm_only" }]);
   });
 });

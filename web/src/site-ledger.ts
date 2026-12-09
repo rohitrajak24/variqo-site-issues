@@ -187,7 +187,12 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
     });
   }
   const [issueBox, whoBox, statusBox] = boxes;
-  const age = el("span", { class: "lcell-age", "data-age": ageTone(row.aging_days), title: `Open since ${row.opened_on}` }, [ageLabel(row.aging_days)]);
+  const hasStart = row.opened_on.trim() !== "";
+  const age = el(
+    "span",
+    { class: "lcell-age", "data-age": hasStart ? ageTone(row.aging_days) : "unset", title: hasStart ? `Open since ${row.opened_on}` : "Start date not set" },
+    [hasStart ? ageLabel(row.aging_days) : "—"],
+  );
   rowEl.append(
     el("div", { class: "lcol lcol-prio" }, [prio]),
     el("div", { class: "lcol lcol-issue" }, [issueBox!]),

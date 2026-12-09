@@ -4512,3 +4512,15 @@ body {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+.dispatch-aud-select,
+.pdf-dispatch-site {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 500;
+}

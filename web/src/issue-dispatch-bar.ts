@@ -1,16 +1,24 @@
-// Admin site PDF approval status & manual CEO/self WhatsApp dispatch bar for Site Issue Sheets.
-import type { IssuePdfSendResult, SiteIssueApprovalRow } from "./client";
-import { btn, el } from "./dom";
+// Admin site PDF approval status & instant/manual CEO+GM WhatsApp dispatch bar for Site Issue Sheets.
+import type { IssueAudience, IssuePdfSendResult, SiteIssueApprovalRow } from "./client";
+import { btn, el, sel } from "./dom";
 import { errorText } from "./forms-common";
 
 export interface IssueDispatchBarOpts {
   readonly isFinalApprover: boolean;
   readonly approvals: readonly SiteIssueApprovalRow[];
+  readonly sites?: readonly string[];
   readonly getTargetSite: () => string;
+  readonly onPickSite?: (site: string) => void;
   readonly onApprove?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
-  readonly onSend?: (siteName: string, audience: "ceo" | "self") => Promise<IssuePdfSendResult>;
+  readonly onSend?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
   readonly onReload: (notice?: string) => void;
 }
+
+const AUDIENCE_LABELS: Readonly<Record<string, string>> = {
+  ceo: "CEO & GM",
+  ceo_only: "CEO",
+  gm_only: "GM",
+};
 
 function findApproval(rows: readonly SiteIssueApprovalRow[], site: string): SiteIssueApprovalRow | undefined {
   const want = site.trim().toLowerCase();
@@ -44,43 +52,71 @@ function wireApproveButtons(
   opts: IssueDispatchBarOpts,
   statusEl: HTMLElement,
 ): { readonly approveBtn: HTMLButtonElement; readonly revokeBtn: HTMLButtonElement } {
-  const runDecision = (decision: "approved" | "revoked", targetBtn: HTMLButtonElement): void => {
+  const approveBtn = btn("btn btn-resolve", ["Approve & Send PDF"], () => {
     const site = opts.getTargetSite();
     if (!site || opts.onApprove === undefined) return;
-    targetBtn.disabled = true;
-    void opts.onApprove(site, decision).then(
-      (saved) => opts.onReload(decision === "approved" ? `Approved ${saved.site_name} Site Issue Sheet PDF` : `Revoked approval for ${saved.site_name} PDF`),
-      (err: unknown) => { targetBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+    const msg = `Approve ${site} Site Issue Sheet and automatically send PDF to CEO & GM now?`;
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
+    approveBtn.disabled = true;
+    void opts.onApprove(site, "approved").then(
+      (saved) => {
+        const tail = saved.dispatch_summary ? ` — ${saved.dispatch_summary}` : "";
+        opts.onReload(`Approved ${saved.site_name} PDF${tail}`);
+      },
+      (err: unknown) => { approveBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
     );
-  };
-  const approveBtn = btn("btn btn-resolve", ["Approve Site PDF"], () => runDecision("approved", approveBtn), { "data-action": "approve-issue-pdf" });
-  const revokeBtn = btn("btn btn-ghost", ["Revoke Approval"], () => runDecision("revoked", revokeBtn), { "data-action": "revoke-issue-pdf" });
+  }, { "data-action": "approve-issue-pdf" });
+
+  const revokeBtn = btn("btn btn-ghost", ["Revoke"], () => {
+    const site = opts.getTargetSite();
+    if (!site || opts.onApprove === undefined) return;
+    revokeBtn.disabled = true;
+    void opts.onApprove(site, "revoked").then(
+      (saved) => opts.onReload(`Revoked approval for ${saved.site_name} PDF`),
+      (err: unknown) => { revokeBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
+    );
+  }, { "data-action": "revoke-issue-pdf" });
   return { approveBtn, revokeBtn };
+}
+
+function buildAudienceSelect(): HTMLSelectElement {
+  return sel(
+    { name: "issue_send_audience", class: "dispatch-aud-select", "aria-label": "Send recipient" },
+    [
+      ["ceo", "Both (CEO + GM)"],
+      ["ceo_only", "CEO only"],
+      ["gm_only", "GM only"],
+    ],
+  );
 }
 
 function wireSendButtons(
   opts: IssueDispatchBarOpts,
   approvals: readonly SiteIssueApprovalRow[],
+  audSel: HTMLSelectElement,
   statusEl: HTMLElement,
   sync: () => void,
 ): { readonly sendCeoBtn: HTMLButtonElement; readonly testSelfBtn: HTMLButtonElement } {
-  const sendCeoBtn = btn("btn btn-main", ["Send PDF to CEO"], () => {
+  const sendCeoBtn = btn("btn btn-main", ["Send PDF"], () => {
     const site = opts.getTargetSite();
     const row = findApproval(approvals, site);
     if (!site || opts.onSend === undefined || row?.status !== "approved") return;
-    const msg = `Send ${site} Site Issue Sheet PDF (approved by ${row.approved_by_name || "Partner/ED"}) to CEO & GM on WhatsApp now?`;
+    const aud = (audSel.value || "ceo") as IssueAudience;
+    const audLabel = AUDIENCE_LABELS[aud] ?? "CEO & GM";
+    const msg = `Send ${site} Site Issue Sheet PDF (approved by ${row.approved_by_name || "Partner/ED"}) to ${audLabel} on WhatsApp now?`;
     if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
     sendCeoBtn.disabled = true;
-    void opts.onSend(site, "ceo").then(
+    void opts.onSend(site, aud).then(
       (res) => {
+        sendCeoBtn.disabled = false;
         const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-        opts.onReload(`Sent ${site} PDF to CEO/GM: ${okCount}/${res.results.length} (${res.transport})`);
+        opts.onReload(`Sent ${site} PDF to ${audLabel}: ${okCount}/${res.results.length} (${res.transport})`);
       },
       (err: unknown) => { sync(); statusEl.textContent = errorText(err); statusEl.hidden = false; },
     );
   }, { "data-action": "send-issue-ceo" });
 
-  const testSelfBtn = btn("btn btn-ghost", ["Test PDF on WhatsApp"], () => {
+  const testSelfBtn = btn("btn btn-ghost", ["Test WhatsApp"], () => {
     const site = opts.getTargetSite();
     if (!site || opts.onSend === undefined) return;
     testSelfBtn.disabled = true;
@@ -97,33 +133,68 @@ function wireSendButtons(
   return { sendCeoBtn, testSelfBtn };
 }
 
+function syncControlsState(opts: {
+  readonly isFinalApprover: boolean;
+  readonly hasApprove: boolean;
+  readonly hasSend: boolean;
+  readonly site: string;
+  readonly row: SiteIssueApprovalRow | undefined;
+  readonly approveBtn: HTMLButtonElement;
+  readonly revokeBtn: HTMLButtonElement;
+  readonly audSel: HTMLSelectElement;
+  readonly sendCeoBtn: HTMLButtonElement;
+  readonly testSelfBtn: HTMLButtonElement;
+}): void {
+  const approved = opts.row?.status === "approved";
+  opts.approveBtn.hidden = !opts.isFinalApprover || approved || !opts.hasApprove;
+  opts.approveBtn.disabled = false;
+  opts.approveBtn.textContent = opts.site ? `Approve & Send ${opts.site} PDF` : "Approve & Send PDF";
+  opts.revokeBtn.hidden = !opts.isFinalApprover || !approved || !opts.hasApprove;
+  opts.revokeBtn.disabled = false;
+  opts.audSel.hidden = !approved || !opts.hasSend;
+  opts.sendCeoBtn.hidden = !opts.hasSend;
+  opts.sendCeoBtn.disabled = !approved || opts.site === "";
+  opts.sendCeoBtn.textContent = approved ? (opts.row?.last_sent_utc ? "Resend PDF" : "Send PDF") : "Send (Needs Approval)";
+  opts.sendCeoBtn.title = approved ? "Send approved PDF now" : "Requires final approval from Vinay Sir or Prasoon Sir";
+  opts.testSelfBtn.hidden = !opts.hasSend;
+}
+
 export function buildIssuePdfDispatchBar(opts: IssueDispatchBarOpts): { readonly node: HTMLElement; readonly sync: () => void } {
   const badgeEl = el("span", { class: "badge badge-med", "data-issue-approval-badge": "true" }, []);
   const statusEl = el("p", { class: "prog-card-feedback", hidden: "" });
   const { approveBtn, revokeBtn } = wireApproveButtons(opts, statusEl);
+  const audSel = buildAudienceSelect();
+  const siteList = opts.sites ?? [];
+  const siteSel = siteList.length > 1
+    ? sel({ name: "dispatch_site", class: "pdf-dispatch-site", "aria-label": "Select site PDF" }, siteList.map((s) => [s, s] as const))
+    : null;
+  siteSel?.addEventListener("change", () => opts.onPickSite?.(siteSel.value));
 
   const sync = (): void => {
     const site = opts.getTargetSite();
+    if (siteSel !== null && site !== "") siteSel.value = site;
     const row = site ? findApproval(opts.approvals, site) : undefined;
-    const approved = row?.status === "approved";
     renderApprovalBadge(badgeEl, site, row);
-    approveBtn.hidden = !opts.isFinalApprover || approved || opts.onApprove === undefined;
-    approveBtn.disabled = false;
-    approveBtn.textContent = site ? `Approve ${site} PDF` : "Approve PDF";
-    revokeBtn.hidden = !opts.isFinalApprover || !approved || opts.onApprove === undefined;
-    revokeBtn.disabled = false;
-    sendCeoBtn.hidden = opts.onSend === undefined;
-    sendCeoBtn.disabled = !approved || site === "";
-    sendCeoBtn.textContent = approved ? (row?.last_sent_utc ? "Resend PDF to CEO" : "Send PDF to CEO") : "Send to CEO (Needs Approval)";
-    sendCeoBtn.title = approved ? "Send approved PDF to CEO & GM now" : "Requires final approval from Vinay Sir or Prasoon Sir";
-    testSelfBtn.hidden = opts.onSend === undefined;
+    syncControlsState({
+      isFinalApprover: opts.isFinalApprover,
+      hasApprove: opts.onApprove !== undefined,
+      hasSend: opts.onSend !== undefined,
+      site,
+      row,
+      approveBtn,
+      revokeBtn,
+      audSel,
+      sendCeoBtn,
+      testSelfBtn,
+    });
   };
 
-  const { sendCeoBtn, testSelfBtn } = wireSendButtons(opts, opts.approvals, statusEl, sync);
+  const { sendCeoBtn, testSelfBtn } = wireSendButtons(opts, opts.approvals, audSel, statusEl, sync);
   sync();
+  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl] : [badgeEl];
   const node = el("div", { class: "pdf-dispatch-bar", "data-card": "issue-pdf-dispatch" }, [
-    el("div", { class: "pdf-dispatch-status" }, [badgeEl]),
-    el("div", { class: "pdf-dispatch-actions" }, [approveBtn, revokeBtn, sendCeoBtn, testSelfBtn]),
+    el("div", { class: "pdf-dispatch-status" }, statusKids),
+    el("div", { class: "pdf-dispatch-actions" }, [approveBtn, revokeBtn, audSel, sendCeoBtn, testSelfBtn]),
     statusEl,
   ]);
   return { node, sync };

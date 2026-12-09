@@ -279,6 +279,8 @@ export async function serveProgressPdf(reportId: string, env: WorkerEnv, member:
   });
 }
 
+export type ProgressDispatchAudience = "self" | "leadership" | "ceo" | "ceo_only" | "gm_only" | "ceo_gm" | "both";
+
 interface ProgressTarget {
   readonly name: string;
   readonly target: string;
@@ -288,32 +290,39 @@ interface ProgressTarget {
 async function appendCeoProgressTargets(
   env: WorkerEnv,
   siteName: string,
+  opts: { readonly includeCeo: boolean; readonly includeGm: boolean },
   add: (name: string, target: string, role: "ceo" | "admin" | "gm") => void,
 ): Promise<void> {
   const channels = await fetchAllChannels(env.DB_ISSUES);
   const siteLower = siteName.trim().toLowerCase();
   for (const ch of channels) {
     if (ch.active !== 1 || !ch.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) continue;
-    if (ch.ceo_target !== "") add(ch.ceo_name, ch.ceo_target, "ceo");
-    for (const cc of ch.cc_targets) add(cc.name, cc.target, "gm");
+    if (opts.includeCeo && ch.ceo_target !== "") add(ch.ceo_name, ch.ceo_target, "ceo");
+    if (opts.includeGm) for (const cc of ch.cc_targets) add(cc.name, cc.target, "gm");
   }
-  const gmTarget = (env.GM_PLANNING_TARGET ?? "").trim();
-  if (gmTarget !== "") add((env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More", gmTarget, "gm");
+  if (opts.includeGm) {
+    const gmTarget = (env.GM_PLANNING_TARGET ?? "").trim();
+    if (gmTarget !== "") add((env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More", gmTarget, "gm");
+  }
 }
+
+const CEO_AUDIENCES = new Set<ProgressDispatchAudience>(["ceo", "ceo_only", "ceo_gm", "both"]);
+const GM_AUDIENCES = new Set<ProgressDispatchAudience>(["ceo", "gm_only", "ceo_gm", "both"]);
 
 async function resolveProgressTargets(
   env: WorkerEnv,
   member: TeamMember,
   siteName: string,
-  audience: "self" | "leadership" | "ceo" | "both",
+  audience: ProgressDispatchAudience,
 ): Promise<ProgressTarget[]> {
   const out: ProgressTarget[] = [];
   const seen = new Set<string>();
   const add = (name: string, target: string, role: "ceo" | "admin" | "gm"): void => {
     const clean = target.trim();
-    if (clean === "" || seen.has(clean)) return;
-    seen.add(clean);
-    out.push({ name, target: clean, role });
+    if (clean !== "" && !seen.has(clean)) {
+      seen.add(clean);
+      out.push({ name, target: clean, role });
+    }
   };
   const members = await listActiveMemberContacts(env.DB_ISSUES);
   if (audience === "self") {
@@ -322,9 +331,11 @@ async function resolveProgressTargets(
     return out;
   }
   if (audience === "leadership" || audience === "both") {
-    for (const m of members) if (m.role === "admin" && m.whatsapp_phone !== "") add(m.name, m.whatsapp_phone, "admin");
+    members.filter((m) => m.role === "admin").forEach((m) => add(m.name, m.whatsapp_phone, "admin"));
   }
-  if (audience === "ceo" || audience === "both") await appendCeoProgressTargets(env, siteName, add);
+  const includeCeo = CEO_AUDIENCES.has(audience);
+  const includeGm = GM_AUDIENCES.has(audience);
+  if (includeCeo || includeGm) await appendCeoProgressTargets(env, siteName, { includeCeo, includeGm }, add);
   return out;
 }
 
@@ -382,9 +393,51 @@ async function dispatchProgressPdfToTargets(opts: {
   return results;
 }
 
+export interface ProgressAutoDispatchOutcome {
+  readonly attempted: boolean;
+  readonly sent_count: number;
+  readonly total_count: number;
+  readonly transport: string;
+  readonly results: readonly ProgressSendTargetResult[];
+  readonly skipped_reason?: string;
+}
+
+export async function autoDispatchApprovedProgressReport(
+  env: WorkerEnv,
+  actorEmail: string,
+  report: ProgressReportOut,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<ProgressAutoDispatchOutcome> {
+  const out: ProgressTarget[] = [];
+  const seen = new Set<string>();
+  await appendCeoProgressTargets(env, report.site_name, { includeCeo: true, includeGm: true }, (name, target, role) => {
+    const clean = target.trim();
+    if (clean !== "" && !seen.has(clean)) {
+      seen.add(clean);
+      out.push({ name, target: clean, role });
+    }
+  });
+  const transport = normalizeTransport(env.WHATSAPP_TRANSPORT);
+  if (out.length === 0) {
+    return { attempted: false, sent_count: 0, total_count: 0, transport, results: [], skipped_reason: `No CEO or GM WhatsApp number configured for ${report.site_name} yet.` };
+  }
+  const results = await dispatchProgressPdfToTargets({ env, report, targets: out, audience: "ceo_gm", now, fetcher });
+  const sentCount = results.filter((r) => r.status === "sent" || r.status === "queued").length;
+  const auditDetail = JSON.stringify({ site_name: report.site_name, audience: "ceo_gm", approved_by: report.reviewed_by, sent_count: sentCount, count: results.length });
+  const stmts = [
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), actorEmail, "progress_auto_send_on_approve", report.report_id, auditDetail),
+  ];
+  if (sentCount > 0) stmts.push(env.DB_ISSUES.prepare(progressMarkDispatchedSql).bind(now.toISOString(), report.report_id));
+  await env.DB_ISSUES.batch(stmts);
+  return { attempted: true, sent_count: sentCount, total_count: results.length, transport, results };
+}
+
+const VALID_PROGRESS_AUDIENCES = new Set<ProgressDispatchAudience>(["self", "leadership", "ceo", "ceo_only", "gm_only", "ceo_gm", "both"]);
+
 function parseSendProgressReq(rawBody: string): {
   readonly reportId: string;
-  readonly audience: "self" | "leadership" | "ceo" | "both";
+  readonly audience: ProgressDispatchAudience;
 } {
   let body: Record<string, unknown>;
   try {
@@ -395,7 +448,7 @@ function parseSendProgressReq(rawBody: string): {
   const reportId = cleanStr(body["report_id"], 80);
   if (reportId === "") throw bad("report_id is required");
   const rawAud = cleanStr(body["audience"], 20) || "self";
-  const audience = rawAud === "leadership" || rawAud === "ceo" || rawAud === "both" ? rawAud : "self";
+  const audience = VALID_PROGRESS_AUDIENCES.has(rawAud as ProgressDispatchAudience) ? (rawAud as ProgressDispatchAudience) : "self";
   return { reportId, audience };
 }
 
@@ -417,20 +470,20 @@ export async function sendSiteProgressWhatsapp(
   const raw = await env.DB_ISSUES.prepare(progressByIdSql).bind(reportId).first<RawProgressRow>();
   if (raw === null) throw new HttpError(404, "not_found", "Progress report not found");
   const report = toOutReport(raw, env);
-  const toCeo = audience === "ceo" || audience === "both";
-  if (toCeo && report.approval_status !== "approved") {
+  const toExternal = audience === "ceo" || audience === "ceo_only" || audience === "gm_only" || audience === "ceo_gm" || audience === "both";
+  if (toExternal && report.approval_status !== "approved") {
     throw new HttpError(409, "approval_required", "Final approval from Vinay Sir or Prasoon Sir is required before sending to CEO.");
   }
   const targets = await resolveProgressTargets(env, member, report.site_name, audience);
-  if (toCeo && targets.length === 0) {
+  if (toExternal && targets.length === 0) {
     throw new HttpError(400, "bad_entry", `No CEO or GM WhatsApp number configured for ${report.site_name}.`);
   }
   const results = await dispatchProgressPdfToTargets({ env, report, targets, audience, now, fetcher });
   const auditDetail = JSON.stringify({ site_name: report.site_name, audience, approved_by: report.reviewed_by, count: results.length });
   const stmts = [
-    env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), member.email, toCeo ? "progress_manual_send_ceo" : "progress_whatsapp_sent", report.report_id, auditDetail),
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(now.toISOString(), member.email, toExternal ? "progress_manual_send_ceo" : "progress_whatsapp_sent", report.report_id, auditDetail),
   ];
-  if (toCeo && results.some((r) => r.status === "sent" || r.status === "queued")) {
+  if (toExternal && results.some((r) => r.status === "sent" || r.status === "queued")) {
     stmts.push(env.DB_ISSUES.prepare(progressMarkDispatchedSql).bind(now.toISOString(), report.report_id));
   }
   await env.DB_ISSUES.batch(stmts);

@@ -52,25 +52,40 @@ function cleanSingleLine(raw: string): string {
   return raw.replaceAll(/[\r\n\t]+/g, " ").replaceAll(/\s{2,}/g, " ").trim();
 }
 
-function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: string): SiteIssueInput | string {
-  const site_name = cleanSingleLine(valueOf(form, "site_name"));
-  const issue = cleanSingleLine(valueOf(form, "issue"));
-  const startedOn = valueOf(form, "timeline") || asOn;
-  const critRaw = valueOf(form, "criticality");
+function optionalAttachmentPatch(form: HTMLFormElement, supersedes: string | null): Partial<SiteIssueInput> {
   const photo_key = valueOf(form, "photo_key");
   const attachment_name = valueOf(form, "attachment_name");
   const attachment_mime = valueOf(form, "attachment_mime");
+  return {
+    ...(supersedes !== null || photo_key !== "" ? { photo_key } : {}),
+    ...(supersedes !== null || attachment_name !== "" ? { attachment_name } : {}),
+    ...(supersedes !== null || attachment_mime !== "" ? { attachment_mime } : {}),
+    ...(supersedes === null ? {} : { supersedes }),
+  };
+}
+
+function validateStartDate(startedOn: string, asOn: string): string | null {
+  if (startedOn === "") return null;
+  if (!PLAIN_DATE.test(startedOn)) return "The start date is not a valid date. Pick it again.";
+  return startedOn > asOn ? "The start date can't be after today." : null;
+}
+
+function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: string): SiteIssueInput | string {
+  const site_name = cleanSingleLine(valueOf(form, "site_name"));
+  const issue = cleanSingleLine(valueOf(form, "issue"));
+  const startedOn = valueOf(form, "timeline").trim();
+  const critRaw = valueOf(form, "criticality");
 
   if (site_name === "") return "Pick a site first.";
   if (issue === "") return "Write what the issue is.";
-  if (!isValidCrit(critRaw)) return "Pick High or Medium priority, then save.";
-  if (!PLAIN_DATE.test(startedOn)) return "The start date is not a valid date. Pick it again.";
-  if (startedOn > asOn) return "The start date can't be after today.";
+  if (critRaw !== "" && !isValidCrit(critRaw)) return "Pick High, Medium, Low, or leave priority blank.";
+  const dateErr = validateStartDate(startedOn, asOn);
+  if (dateErr !== null) return dateErr;
 
   return {
     site_name,
     issue,
-    timeline: startedOn,
+    timeline: startedOn === "" ? null : startedOn,
     opened_on: startedOn,
     responsibility: cleanSingleLine(valueOf(form, "responsibility")),
     criticality: critRaw as IssueCriticality,
@@ -79,10 +94,7 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
     ceo_name: cleanSingleLine(valueOf(form, "ceo_name")),
     gm_planning: cleanSingleLine(valueOf(form, "gm_planning")),
     resolved: 0,
-    ...(supersedes !== null || photo_key !== "" ? { photo_key } : {}),
-    ...(supersedes !== null || attachment_name !== "" ? { attachment_name } : {}),
-    ...(supersedes !== null || attachment_mime !== "" ? { attachment_mime } : {}),
-    ...(supersedes === null ? {} : { supersedes }),
+    ...optionalAttachmentPatch(form, supersedes),
   };
 }
 
@@ -90,25 +102,15 @@ function createAutoFiller(
   formAccessor: () => HTMLFormElement,
   siteExecMap?: Readonly<Record<string, SiteExecEntry>>,
   defaultGm = DEFAULT_GM_PLANNING,
-  ownerForSite?: (siteName: string) => string,
 ): {
   readonly applyForSite: (siteName: string, force?: boolean) => void;
   readonly resetTracking: () => void;
 } {
   let lastAutoCeo = "";
   let lastAutoGm = "";
-  let lastAutoOwner = "";
   const applyForSite = (siteName: string, force = false): void => {
     const execs = lookupSiteExecs(siteName, siteExecMap, defaultGm);
     const form = formAccessor();
-    if (ownerForSite !== undefined && !form.classList.contains("is-editing")) {
-      const curOwner = valueOf(form, "responsibility");
-      if (curOwner === "" || curOwner === lastAutoOwner) {
-        const owner = ownerForSite(siteName);
-        setValue(form, "responsibility", owner);
-        lastAutoOwner = owner;
-      }
-    }
     const curCeo = valueOf(form, "ceo_name");
     const curGm = valueOf(form, "gm_planning");
     if (execs !== null && (force || curCeo === "" || curCeo === lastAutoCeo)) {
@@ -126,7 +128,6 @@ function createAutoFiller(
     resetTracking: () => {
       lastAutoCeo = "";
       lastAutoGm = "";
-      lastAutoOwner = "";
     },
   };
 }
@@ -197,7 +198,6 @@ function attachComposerSubmit(
 
 function resetComposerFields(
   formRef: HTMLFormElement,
-  asOn: string,
   chosenSite: string,
   defaultGm: string,
   crit: { readonly syncPills: (val: string) => void },
@@ -206,9 +206,9 @@ function resetComposerFields(
   autoFill.resetTracking();
   setValue(formRef, "site_name", chosenSite);
   setValue(formRef, "issue", "");
-  setValue(formRef, "criticality", "High");
-  crit.syncPills("High");
-  setValue(formRef, "timeline", asOn);
+  setValue(formRef, "criticality", "");
+  crit.syncPills("");
+  setValue(formRef, "timeline", "");
   setValue(formRef, "responsibility", "");
   setValue(formRef, "impact", "");
   setValue(formRef, "current_status", "");
@@ -222,11 +222,16 @@ function resetComposerFields(
 }
 
 function updateAutofillStrip(strip: HTMLElement, form: HTMLFormElement, asOn: string, defaultGm: string): void {
-  const startedOn = valueOf(form, "timeline") || asOn;
+  const startedOn = valueOf(form, "timeline").trim();
   const ceo = valueOf(form, "ceo_name");
   const gm = valueOf(form, "gm_planning") || defaultGm;
-  const days = agingDaysFrom(startedOn, asOn);
-  const ageText = days === 0 ? `Started today (${shortDay(startedOn, asOn)})` : `Open ${days} ${days === 1 ? "day" : "days"}, since ${shortDay(startedOn, asOn)}`;
+  const ageText =
+    startedOn === ""
+      ? "Start date blank (optional)"
+      : (() => {
+          const days = agingDaysFrom(startedOn, asOn);
+          return days === 0 ? `Started today (${shortDay(startedOn, asOn)})` : `Open ${days} ${days === 1 ? "day" : "days"}, since ${shortDay(startedOn, asOn)}`;
+        })();
   const routeText = ceo !== "" ? `Goes to ${ceo} and ${gm} at 10:00 AM` : `Goes to ${gm} at 10:00 AM`;
   strip.replaceChildren(
     el("span", { class: "autofill-label" }, ["Filled in for you"]),
@@ -291,7 +296,7 @@ function applyRowToComposer(
 ): void {
   populateFormValues(formRef, row);
   syncChips(row.site_name);
-  syncCrit(row.criticality || "High");
+  syncCrit(row.criticality);
   elements.syncAllChips();
   updateAutofillStrip(elements.autofillStrip, formRef, elements.asOn, elements.defaultGm);
   formRef.classList.add("is-editing", "is-quick-update");
@@ -302,12 +307,11 @@ function applyRowToComposer(
   const switchToFull = (): void => activateFullEditMode(formRef, row, elements);
   elements.editAllDetails.open = false;
   elements.quickBanner.hidden = false;
+  const quickTags: HTMLElement[] = [el("span", { class: "site-pill" }, [row.site_name])];
+  if (row.criticality !== "") quickTags.push(el("span", { class: "tag", "data-tone": row.criticality.toLowerCase() }, [`${row.criticality} priority`]));
+  if (row.opened_on.trim() !== "") quickTags.push(el("span", { class: "tag", "data-tone": "age-ok" }, [`${row.aging_days} days`]));
   elements.quickBanner.replaceChildren(
-    el("div", { class: "quick-context-meta" }, [
-      el("span", { class: "site-pill" }, [row.site_name]),
-      el("span", { class: "tag", "data-tone": (row.criticality || "high").toLowerCase() }, [`${row.criticality || "High"} priority`]),
-      el("span", { class: "tag", "data-tone": "age-ok" }, [`${row.aging_days} days`]),
-    ]),
+    el("div", { class: "quick-context-meta" }, quickTags),
     el("div", { class: "quick-context-issue" }, [row.issue]),
     ...(row.current_status ? [el("div", { class: "quick-context-last" }, [`Last status: ${row.current_status}`])] : []),
     btn("btn btn-ghost btn-compact", ["Edit issue text & details"], switchToFull, { "data-action": "expand-edit-details" }),
@@ -370,7 +374,7 @@ function assembleComposerForm(parts: {
   readonly cancel: HTMLButtonElement;
 }): HTMLFormElement {
   parts.editAllDetails.append(
-    el("summary", { class: "edit-all-summary" }, ["Edit the issue itself (site, priority, impact, responsibility, start date)"]),
+    el("summary", { class: "edit-all-summary" }, ["Edit the issue itself (site, optional priority, impact, responsibility, start date)"]),
     el("div", { class: "composer-flat-group" }, [
       el("div", { class: "form-field" }, [el("span", {}, ["Site"]), parts.siteNode]),
       parts.issueField,
@@ -386,7 +390,7 @@ function assembleComposerForm(parts: {
     parts.quickBanner,
     parts.editAllDetails,
     el("div", { class: "composer-flat-group" }, [
-      el("div", { class: "status-field-head" }, [el("span", {}, ["What's happening now"]), parts.noChangeBtn]),
+      el("div", { class: "status-field-head" }, [el("span", {}, ["What's happening now (optional)"]), parts.noChangeBtn]),
       parts.statusChips,
       parts.statusField,
       parts.photoNode,
@@ -495,7 +499,7 @@ export function issueComposerBlock(
   const base = createComposerEls();
   const ref: { form: HTMLFormElement | null } = { form: null };
   const getForm = (): HTMLFormElement => ref.form as HTMLFormElement;
-  const autoFill = createAutoFiller(getForm, opts.siteExecMap, defaultGm, opts.ownerForSite);
+  const autoFill = createAutoFiller(getForm, opts.siteExecMap, defaultGm);
   const refreshStrip = (): void => updateAutofillStrip(base.autofillStrip, getForm(), asOn, defaultGm);
   const ui = buildComposerInputs(asOn, defaultSites, knownSites, knownOwners, {
     isAdmin, defaultGm, getForm, refreshStrip, autoFill, uploadPhoto: actions.uploadPhoto, message: base.message,
@@ -515,7 +519,7 @@ export function issueComposerBlock(
   const resetToNew = (preferredSite = ""): void => {
     supersedes = null;
     const chosen = preferredSite !== "" ? preferredSite : (defaultSites[0] ?? "");
-    resetComposerFields(formRef, asOn, chosen, defaultGm, ui.crit, autoFill);
+    resetComposerFields(formRef, chosen, defaultGm, ui.crit, autoFill);
     ui.photoUi.syncPhoto("", "", "");
     ui.siteUi.syncChips(chosen);
     syncAllChips();

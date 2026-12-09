@@ -154,7 +154,7 @@ async function routeAdminIssues(
     throw new HttpError(405, "method_not_allowed");
   }
   if (pathname === "/api/v2/admin/issues/approve") {
-    if (request.method === "POST") return jsonResponse(200, await setSiteIssueApproval(env, member, await request.text(), now), requestId);
+    if (request.method === "POST") return jsonResponse(200, await setSiteIssueApproval(env, member, await request.text(), now, fetcher), requestId);
     throw new HttpError(405, "method_not_allowed");
   }
   if (pathname === "/api/v2/admin/issues/send") {

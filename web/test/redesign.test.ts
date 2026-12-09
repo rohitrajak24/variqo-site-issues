@@ -63,11 +63,11 @@ describe("redesigned issues workspace", () => {
     expect(card.querySelector("[data-kpi]")).toBeNull();
   });
 
-  it("pre-fills the owner from the site's latest issue when logging a new one", () => {
+  it("leaves responsibility blank by default when logging a new issue and keeps typed owner on site change", () => {
     const card = siteIssuesCard(LIST, true, { save: async () => BASE, reload: () => {} }, ["SLB"]);
     (card.querySelector('button[data-action="open-composer"]') as HTMLButtonElement).click();
     const owner = card.querySelector('input[name="responsibility"]') as HTMLInputElement;
-    expect(owner.value).toBe("A. Sharma");
+    expect(owner.value).toBe("");
     owner.value = "R. Verma";
     owner.dispatchEvent(new Event("input"));
     const site = card.querySelector('input[name="site_name"]') as HTMLInputElement;

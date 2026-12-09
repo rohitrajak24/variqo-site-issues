@@ -57,9 +57,12 @@ function cardTags(row: SiteIssueRow, opts: CardOpts, checked: boolean): HTMLElem
   if (isResolved) {
     tags.push(el("span", { class: "tag", "data-tone": "closed" }, ["Resolved"]));
   } else {
-    const prio = row.criticality || "Open";
-    tags.push(el("span", { class: "tag", "data-tone": prio.toLowerCase() }, [prio === "Open" ? "Open" : `${prio} priority`]));
-    tags.push(el("span", { class: "tag", "data-tone": `age-${ageTone(row.aging_days)}` }, [`${row.aging_days} days`]));
+    if (row.criticality !== "") {
+      tags.push(el("span", { class: "tag", "data-tone": row.criticality.toLowerCase() }, [`${row.criticality} priority`]));
+    }
+    if (row.opened_on.trim() !== "") {
+      tags.push(el("span", { class: "tag", "data-tone": `age-${ageTone(row.aging_days)}` }, [`${row.aging_days} days`]));
+    }
   }
   if (opts.isAdmin && !isResolved) {
     const held = row.client_hold === 1;
@@ -71,8 +74,8 @@ function cardTags(row: SiteIssueRow, opts: CardOpts, checked: boolean): HTMLElem
 
 function cardFacts(row: SiteIssueRow, opts: CardOpts): HTMLElement {
   const facts: Array<readonly [string, string]> = [
-    ["Responsibility", row.responsibility || "Not set"],
-    ["Since", shortDay(row.opened_on, opts.asOn)],
+    ["Responsibility", row.responsibility || "—"],
+    ["Since", row.opened_on.trim() !== "" ? shortDay(row.opened_on, opts.asOn) : "—"],
   ];
   if (opts.isAdmin) {
     facts.push(["CEO", row.ceo_name || "-"], ["GM", row.gm_planning || "-"]);

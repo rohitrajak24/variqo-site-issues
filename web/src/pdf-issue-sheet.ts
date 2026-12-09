@@ -10,7 +10,7 @@ export function priorityTone(row: SiteIssueRow): { readonly tone: Tone; readonly
   if (row.criticality === "High") return { tone: TONES.coral, label: "HIGH PRIORITY" };
   if (row.criticality === "Medium") return { tone: TONES.amber, label: "MEDIUM PRIORITY" };
   if (row.criticality === "Low") return { tone: TONES.blue, label: "LOW PRIORITY" };
-  return { tone: TONES.slate, label: "PRIORITY NOT SET" };
+  return { tone: TONES.slate, label: "" };
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -48,12 +48,14 @@ export interface CardPlan {
 export function planCard(row: SiteIssueRow): CardPlan {
   const valueW = CW - 32 - LABEL_W;
   const title = wrap(row.issue, "B", 13, CW - 32);
-  const status = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "Waiting for an update from site");
+  const status = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "");
   const fields: Array<readonly [string, readonly string[]]> = [];
   if (row.impact.trim() !== "") fields.push(["Impact", wrap(row.impact, "R", BODY_SIZE, valueW)]);
-  fields.push([row.resolved === 1 ? "How it closed" : "Current status", wrap(status, "R", BODY_SIZE, valueW)]);
-  fields.push(["Responsibility", wrap(row.responsibility.trim() || "Not assigned yet", "R", BODY_SIZE, valueW)]);
-  fields.push(["Start date", [formatShortDate(row.opened_on || row.timeline || "-")]]);
+  fields.push([row.resolved === 1 ? "How it closed" : "Current status", status !== "" ? wrap(status, "R", BODY_SIZE, valueW) : [""]]);
+  const resp = row.responsibility.trim();
+  fields.push(["Responsibility", resp !== "" ? wrap(resp, "R", BODY_SIZE, valueW) : [""]]);
+  const rawDate = (row.opened_on || row.timeline || "").trim();
+  fields.push(["Start date", [rawDate !== "" ? formatShortDate(rawDate) : ""]]);
   const file = (row.photo_key ?? "") !== "" ? plain(row.attachment_name || "Site file") : "";
   const fieldsH = fields.reduce((h, [, lines]) => h + lines.length * BODY_LH + 5, 0);
   const height = 52 + title.length * 16.5 + fieldsH + (file !== "" ? 26 : 0);
@@ -62,6 +64,7 @@ export function planCard(row: SiteIssueRow): CardPlan {
 
 function ageText(row: SiteIssueRow): { readonly text: string; readonly rgb: string } {
   if (row.resolved === 1) return { text: "Closed", rgb: C.greenInk };
+  if (row.opened_on.trim() === "" && (row.timeline ?? "").trim() === "") return { text: "", rgb: C.muted };
   const d = row.aging_days;
   const text = d <= 0 ? "Opened today" : `Open ${plural(d, "day")}`;
   return { text, rgb: d >= AGED_DAYS ? C.coralInk : C.muted };
@@ -78,14 +81,16 @@ export function drawCard(p: Page, top: number, row: SiteIssueRow, index: number,
   const sx = x + 14;
   p.round(sx, top + 12, siteW, 17, 8.5, { fill: C.ink });
   p.text("B", 9, sx + 8, top + 24, C.white, row.site_name);
-  p.pill(sx + siteW + 6, top + 12.75, label, tone, { size: 7.5, solid: row.resolved !== 1 && row.criticality === "High" });
+  if (label !== "") p.pill(sx + siteW + 6, top + 12.75, label, tone, { size: 7.5, solid: row.resolved !== 1 && row.criticality === "High" });
   const age = ageText(row);
-  p.text("B", 9.5, M + CW - 16, top + 24, age.rgb, age.text, "right");
+  if (age.text !== "") p.text("B", 9.5, M + CW - 16, top + 24, age.rgb, age.text, "right");
 
   let y = p.lines("B", 13, x, top + 50, 16.5, C.ink, plan.title) + 20;
   for (const [name, lines] of plan.fields) {
     p.text("B", 8.5, x, y - 0.5, C.muted, name);
-    p.lines("R", BODY_SIZE, x + LABEL_W, y, BODY_LH, name === "Current status" ? C.ink : C.ink2, lines);
+    if (!(lines.length === 1 && lines[0] === "")) {
+      p.lines("R", BODY_SIZE, x + LABEL_W, y, BODY_LH, name === "Current status" ? C.ink : C.ink2, lines);
+    }
     y += lines.length * BODY_LH + 5;
   }
   if (plan.file !== "") {

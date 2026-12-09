@@ -1,4 +1,4 @@
-// Site-wise Site Issue Sheet PDF serving, Partner/ED final approval gate & manual CEO PDF dispatch.
+// Site-wise Site Issue Sheet PDF serving, Partner/ED final approval gate & instant/manual CEO+GM PDF dispatch.
 import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { collectGmWhatsappTargets, isRecentlyClosed, persistRunAndDispatches } from "./automation";
@@ -19,6 +19,8 @@ import siteIssueApprovalUpsertSql from "./sql/site_issue_approval_upsert.sql";
 import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 
+export type IssueDispatchAudience = "both" | "ceo_only" | "gm_only";
+
 export interface SiteIssueApprovalRow {
   readonly site_name: string;
   readonly approval_date: string;
@@ -35,6 +37,13 @@ export interface IssueSendTargetResult {
   readonly target: string;
   readonly status: string;
   readonly error_detail: string;
+}
+
+export interface IssueAutoDispatchOutcome {
+  readonly attempted: boolean;
+  readonly transport: string;
+  readonly results: readonly IssueSendTargetResult[];
+  readonly skipped_reason?: string;
 }
 
 function parseJsonObj(rawBody: string): Record<string, unknown> {
@@ -101,107 +110,6 @@ export async function listSiteIssueApprovals(
   return { as_on: asOn, approvals: res.results };
 }
 
-export async function setSiteIssueApproval(
-  env: WorkerEnv,
-  actor: TeamMember,
-  rawBody: string,
-  now: Date,
-): Promise<{ readonly status: "saved"; readonly approval: SiteIssueApprovalRow }> {
-  if (!isFinalApprover(actor)) {
-    throw new HttpError(403, "forbidden", `Only ${FINAL_APPROVER_LABEL} can grant final approval.`);
-  }
-  const body = parseJsonObj(rawBody);
-  const siteName = strField(body, "site_name");
-  if (siteName === "") throw new HttpError(400, "bad_entry", "site_name is required");
-  const rawDecision = strField(body, "decision") || "approved";
-  if (rawDecision !== "approved" && rawDecision !== "revoked") {
-    throw new HttpError(400, "bad_entry", "decision must be 'approved' or 'revoked'");
-  }
-  const asOn = istToday(now);
-  const nowUtc = now.toISOString();
-  const actorName = actor.name.trim() || actor.email;
-  await env.DB_ISSUES.batch([
-    env.DB_ISSUES.prepare(siteIssueApprovalUpsertSql).bind(siteName, asOn, rawDecision, actor.email, actorName, nowUtc),
-    env.DB_ISSUES.prepare(auditLogInsertSql).bind(
-      nowUtc,
-      actor.email,
-      rawDecision === "approved" ? "issue_sheet_approved" : "issue_sheet_revoked",
-      `${siteName}/${asOn}`,
-      JSON.stringify({ site_name: siteName, decision: rawDecision, actor_name: actorName }),
-    ),
-  ]);
-  const row = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
-  const fallback: SiteIssueApprovalRow = {
-    site_name: siteName,
-    approval_date: asOn,
-    status: rawDecision,
-    approved_by: actor.email,
-    approved_by_name: actorName,
-    approved_utc: nowUtc,
-    last_sent_utc: "",
-    last_sent_by: "",
-  };
-  return { status: "saved", approval: row ?? fallback };
-}
-
-async function sendIssueSelfPreview(opts: {
-  readonly env: WorkerEnv;
-  readonly actor: TeamMember;
-  readonly siteName: string;
-  readonly asOn: string;
-  readonly readyRows: readonly SiteIssueRow[];
-  readonly closedRows: readonly SiteIssueRow[];
-  readonly signedUrls: ReadonlyMap<string, string>;
-  readonly now: Date;
-  readonly fetcher: KeyFetcher;
-}): Promise<{
-  readonly status: "dispatched";
-  readonly site_name: string;
-  readonly audience: "self";
-  readonly transport: string;
-  readonly results: readonly IssueSendTargetResult[];
-}> {
-  const { env, actor, siteName, asOn, readyRows, closedRows, signedUrls, now, fetcher } = opts;
-  const members = await listActiveMemberContacts(env.DB_ISSUES);
-  const self = members.find((m) => m.email.toLowerCase() === actor.email.toLowerCase());
-  const target = (self?.whatsapp_phone ?? actor.whatsappPhone ?? "").trim();
-  if (target === "") throw new HttpError(400, "bad_entry", "Your WhatsApp phone number is not configured.");
-
-  const scopedOpen = filterSingleSiteRows(readyRows, siteName);
-  const scopedClosed = filterSingleSiteRows(closedRows, siteName);
-  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn, rows: scopedOpen, closedRows: scopedClosed, showCeoCol: false, attachmentUrls: signedUrls });
-  const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
-  const dateLbl = formatShortDate(asOn);
-  const res = await deliverWhatsappDirect(
-    env,
-    {
-      refId: newAutoId("BD", now),
-      siteName,
-      channelKey: "issue_self_preview",
-      recipientName: self?.name ?? actor.name,
-      recipientRole: "cc",
-      target,
-      messageText: `${siteName} — Site Issue Sheet (${dateLbl}): ${scopedOpen.length} open`,
-      templateParams: [`${siteName} — Site Issue Sheet (${dateLbl})`, `${scopedOpen.length} open`, "Self preview PDF attached.", "-"],
-      templateName: tpl,
-      otherCeoSites: [],
-      mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Site_Issue_Sheet_${siteSlug(siteName)}_${asOn}.pdf`, kind: "document" },
-    },
-    fetcher,
-    now,
-  );
-  await env.DB_ISSUES.prepare(auditLogInsertSql)
-    .bind(now.toISOString(), actor.email, "issue_pdf_test_self", `${siteName}/${asOn}`, JSON.stringify({ status: res.status }))
-    .run();
-  return {
-    status: "dispatched",
-    site_name: siteName,
-    audience: "self",
-    transport: normalizeTransport(env.WHATSAPP_TRANSPORT),
-    results: [{ recipient_name: self?.name ?? actor.name, target, status: res.status, error_detail: res.errorDetail }],
-  };
-}
-
 function findChannelForSite(channels: readonly WhatsappChannel[], siteName: string): WhatsappChannel | undefined {
   const want = siteName.trim().toLowerCase();
   return channels.find((c) => c.active === 1 && c.allowed_sites.some((s) => s.trim().toLowerCase() === want));
@@ -240,6 +148,186 @@ async function dispatchCeoAndGmForSite(opts: {
   return records;
 }
 
+function validateAudienceTargets(
+  audience: IssueDispatchAudience,
+  siteName: string,
+  channel: WhatsappChannel | undefined,
+  gmTargets: ReadonlyArray<{ readonly name: string; readonly target: string }>,
+): string | null {
+  const hasCeo = channel !== undefined && channel.ceo_target.trim() !== "";
+  const hasGm = gmTargets.length > 0;
+  if (audience === "ceo_only" && !hasCeo) return `No CEO WhatsApp number configured for ${siteName}.`;
+  if (audience === "gm_only" && !hasGm) return `No GM WhatsApp number configured for ${siteName}.`;
+  if (audience === "both" && !hasCeo && !hasGm) return `No CEO or GM WhatsApp route configured for ${siteName}.`;
+  return null;
+}
+
+async function dispatchApprovedIssueForSite(opts: {
+  readonly env: WorkerEnv;
+  readonly actor: TeamMember;
+  readonly siteName: string;
+  readonly approvedByName: string;
+  readonly audience: IssueDispatchAudience;
+  readonly auditAction: string;
+  readonly throwIfUnconfigured: boolean;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<IssueAutoDispatchOutcome> {
+  const { env, actor, siteName, approvedByName, audience, auditAction, throwIfUnconfigured, now, fetcher } = opts;
+  const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), fetchAllChannels(env.DB_ISSUES)]);
+  const channel = audience === "gm_only" ? undefined : findChannelForSite(channels, siteName);
+  const gmTargets = audience === "ceo_only" ? [] : collectGmWhatsappTargets(env, channels).filter((g) => g.target.trim() !== "");
+  const missingReason = validateAudienceTargets(audience, siteName, channel, gmTargets);
+  const transport = normalizeTransport(env.WHATSAPP_TRANSPORT);
+  if (missingReason !== null) {
+    if (throwIfUnconfigured) throw new HttpError(400, "bad_entry", missingReason);
+    return { attempted: false, transport, results: [], skipped_reason: missingReason };
+  }
+  const readyRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
+  const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
+  const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
+  const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
+  const records = await dispatchCeoAndGmForSite({ env, siteName, channel, channels, gmTargets, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher });
+  const nowUtc = now.toISOString();
+  await persistRunAndDispatches(env.DB_ISSUES, {
+    runId: newAutoId("AR", now),
+    runType: "daily_client_brief",
+    asOn: issuesRes.as_on,
+    triggerSource: "manual",
+    summary: { manual_site: siteName, audience, approved_by: approvedByName, sent_by: actor.email, dispatch_count: records.length },
+    dispatches: records,
+    nowUtc,
+  });
+  const waSent = records.some((r) => r.channel === "whatsapp" && (r.delivery_status === "sent" || r.delivery_status === "queued"));
+  const actorName = actor.name.trim() || actor.email;
+  await env.DB_ISSUES.batch([
+    ...(waSent ? [env.DB_ISSUES.prepare(siteIssueApprovalMarkSentSql).bind(nowUtc, actorName, siteName, issuesRes.as_on)] : []),
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, actor.email, auditAction, `${siteName}/${issuesRes.as_on}`, JSON.stringify({ audience, approved_by: approvedByName, count: records.length })),
+  ]);
+  const results = records.filter((r) => r.channel === "whatsapp").map((r) => ({ recipient_name: r.recipient_name, target: r.target, status: r.delivery_status, error_detail: r.error_detail }));
+  return { attempted: true, transport, results };
+}
+
+export async function setSiteIssueApproval(
+  env: WorkerEnv,
+  actor: TeamMember,
+  rawBody: string,
+  now: Date,
+  fetcher: KeyFetcher,
+): Promise<{ readonly status: "saved"; readonly approval: SiteIssueApprovalRow; readonly dispatch?: IssueAutoDispatchOutcome }> {
+  if (!isFinalApprover(actor)) {
+    throw new HttpError(403, "forbidden", `Only ${FINAL_APPROVER_LABEL} can grant final approval.`);
+  }
+  const body = parseJsonObj(rawBody);
+  const siteName = strField(body, "site_name");
+  if (siteName === "") throw new HttpError(400, "bad_entry", "site_name is required");
+  const rawDecision = strField(body, "decision") || "approved";
+  if (rawDecision !== "approved" && rawDecision !== "revoked") {
+    throw new HttpError(400, "bad_entry", "decision must be 'approved' or 'revoked'");
+  }
+  const asOn = istToday(now);
+  const nowUtc = now.toISOString();
+  const actorName = actor.name.trim() || actor.email;
+  await env.DB_ISSUES.batch([
+    env.DB_ISSUES.prepare(siteIssueApprovalUpsertSql).bind(siteName, asOn, rawDecision, actor.email, actorName, nowUtc),
+    env.DB_ISSUES.prepare(auditLogInsertSql).bind(
+      nowUtc,
+      actor.email,
+      rawDecision === "approved" ? "issue_sheet_approved" : "issue_sheet_revoked",
+      `${siteName}/${asOn}`,
+      JSON.stringify({ site_name: siteName, decision: rawDecision, actor_name: actorName }),
+    ),
+  ]);
+  const dispatch =
+    rawDecision === "approved"
+      ? await dispatchApprovedIssueForSite({
+          env,
+          actor,
+          siteName,
+          approvedByName: actorName,
+          audience: "both",
+          auditAction: "issue_pdf_auto_send",
+          throwIfUnconfigured: false,
+          now,
+          fetcher,
+        })
+      : undefined;
+  const row = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
+  const fallback: SiteIssueApprovalRow = {
+    site_name: siteName,
+    approval_date: asOn,
+    status: rawDecision,
+    approved_by: actor.email,
+    approved_by_name: actorName,
+    approved_utc: nowUtc,
+    last_sent_utc: "",
+    last_sent_by: "",
+  };
+  return { status: "saved", approval: row ?? fallback, ...(dispatch === undefined ? {} : { dispatch }) };
+}
+
+async function sendIssueSelfPreview(opts: {
+  readonly env: WorkerEnv;
+  readonly actor: TeamMember;
+  readonly siteName: string;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<{
+  readonly status: "dispatched";
+  readonly site_name: string;
+  readonly audience: "self";
+  readonly transport: string;
+  readonly results: readonly IssueSendTargetResult[];
+}> {
+  const { env, actor, siteName, now, fetcher } = opts;
+  const [issuesRes, members] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), listActiveMemberContacts(env.DB_ISSUES)]);
+  const self = members.find((m) => m.email.toLowerCase() === actor.email.toLowerCase());
+  const target = (self?.whatsapp_phone ?? actor.whatsappPhone ?? "").trim();
+  if (target === "") throw new HttpError(400, "bad_entry", "Your WhatsApp phone number is not configured.");
+
+  const readyRows = filterSingleSiteRows(issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0), siteName);
+  const closedRows = filterSingleSiteRows(issuesRes.rows.filter((r) => isRecentlyClosed(r, now)), siteName);
+  const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
+  const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn: issuesRes.as_on, rows: readyRows, closedRows, showCeoCol: false, attachmentUrls: signedUrls });
+  const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
+  const dateLbl = formatShortDate(issuesRes.as_on);
+  const res = await deliverWhatsappDirect(
+    env,
+    {
+      refId: newAutoId("BD", now),
+      siteName,
+      channelKey: "issue_self_preview",
+      recipientName: self?.name ?? actor.name,
+      recipientRole: "cc",
+      target,
+      messageText: `${siteName} — Site Issue Sheet (${dateLbl}): ${readyRows.length} open`,
+      templateParams: [`${siteName} — Site Issue Sheet (${dateLbl})`, `${readyRows.length} open`, "Self preview PDF attached.", "-"],
+      templateName: tpl,
+      otherCeoSites: [],
+      mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: `Site_Issue_Sheet_${siteSlug(siteName)}_${issuesRes.as_on}.pdf`, kind: "document" },
+    },
+    fetcher,
+    now,
+  );
+  await env.DB_ISSUES.prepare(auditLogInsertSql)
+    .bind(now.toISOString(), actor.email, "issue_pdf_test_self", `${siteName}/${issuesRes.as_on}`, JSON.stringify({ status: res.status }))
+    .run();
+  return {
+    status: "dispatched",
+    site_name: siteName,
+    audience: "self",
+    transport: normalizeTransport(env.WHATSAPP_TRANSPORT),
+    results: [{ recipient_name: self?.name ?? actor.name, target, status: res.status, error_detail: res.errorDetail }],
+  };
+}
+
+function normalizeIssueSendAudience(raw: string): "self" | IssueDispatchAudience {
+  if (raw === "self") return "self";
+  if (raw === "ceo_only") return "ceo_only";
+  if (raw === "gm_only") return "gm_only";
+  return "both";
+}
+
 export async function sendSiteIssuePdfManual(
   env: WorkerEnv,
   actor: TeamMember,
@@ -249,7 +337,7 @@ export async function sendSiteIssuePdfManual(
 ): Promise<{
   readonly status: "dispatched";
   readonly site_name: string;
-  readonly audience: "ceo" | "self";
+  readonly audience: string;
   readonly transport: string;
   readonly approved_by?: string;
   readonly results: readonly IssueSendTargetResult[];
@@ -258,46 +346,33 @@ export async function sendSiteIssuePdfManual(
   const body = parseJsonObj(rawBody);
   const siteName = strField(body, "site_name");
   if (siteName === "") throw new HttpError(400, "bad_entry", "site_name is required");
-  const audience = strField(body, "audience") === "self" ? "self" : "ceo";
-
-  const [issuesRes, channels] = await Promise.all([listSiteIssues(env.DB_ISSUES, null, true, now), fetchAllChannels(env.DB_ISSUES)]);
-  const readyRows = issuesRes.rows.filter((r) => r.resolved === 0 && r.client_hold === 0);
-  const closedRows = issuesRes.rows.filter((r) => isRecentlyClosed(r, now));
-  const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
+  const rawAud = strField(body, "audience");
+  const audience = normalizeIssueSendAudience(rawAud);
   if (audience === "self") {
-    return sendIssueSelfPreview({ env, actor, siteName, asOn: issuesRes.as_on, readyRows, closedRows, signedUrls, now, fetcher });
+    return sendIssueSelfPreview({ env, actor, siteName, now, fetcher });
   }
-
-  const approval = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, issuesRes.as_on).first<SiteIssueApprovalRow>();
+  const asOn = istToday(now);
+  const approval = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
   if (approval === null || approval.status !== "approved" || !isFinalApprover({ email: approval.approved_by })) {
     throw new HttpError(409, "approval_required", "Final approval from Vinay Sir or Prasoon Sir is required before sending this site PDF to CEO.");
   }
-  const channel = findChannelForSite(channels, siteName);
-  const gmTargets = collectGmWhatsappTargets(env, channels).filter((g) => g.target.trim() !== "");
-  if ((channel === undefined || channel.ceo_target.trim() === "") && gmTargets.length === 0) {
-    throw new HttpError(400, "bad_entry", `No CEO or GM WhatsApp route configured for ${siteName}.`);
-  }
-
-  const gmName = (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More";
-  const records = await dispatchCeoAndGmForSite({ env, siteName, channel, channels, gmTargets, readyRows, closedRows, signedUrls, asOn: issuesRes.as_on, gmName, now, fetcher });
-  const nowUtc = now.toISOString();
-  await persistRunAndDispatches(env.DB_ISSUES, {
-    runId: newAutoId("AR", now),
-    runType: "daily_client_brief",
-    asOn: issuesRes.as_on,
-    triggerSource: "manual",
-    summary: { manual_site: siteName, approved_by: approval.approved_by_name, sent_by: actor.email, dispatch_count: records.length },
-    dispatches: records,
-    nowUtc,
+  const out = await dispatchApprovedIssueForSite({
+    env,
+    actor,
+    siteName,
+    approvedByName: approval.approved_by_name,
+    audience,
+    auditAction: "issue_pdf_manual_send",
+    throwIfUnconfigured: true,
+    now,
+    fetcher,
   });
-  const waSent = records.some((r) => r.channel === "whatsapp" && (r.delivery_status === "sent" || r.delivery_status === "queued"));
-  const actorName = actor.name.trim() || actor.email;
-  await env.DB_ISSUES.batch([
-    ...(waSent ? [env.DB_ISSUES.prepare(siteIssueApprovalMarkSentSql).bind(nowUtc, actorName, siteName, issuesRes.as_on)] : []),
-    env.DB_ISSUES.prepare(auditLogInsertSql).bind(nowUtc, actor.email, "issue_pdf_manual_send", `${siteName}/${issuesRes.as_on}`, JSON.stringify({ approved_by: approval.approved_by_name, count: records.length })),
-  ]);
-  const results = records
-    .filter((r) => r.channel === "whatsapp")
-    .map((r) => ({ recipient_name: r.recipient_name, target: r.target, status: r.delivery_status, error_detail: r.error_detail }));
-  return { status: "dispatched", site_name: siteName, audience: "ceo", transport: normalizeTransport(env.WHATSAPP_TRANSPORT), approved_by: approval.approved_by_name, results };
+  return {
+    status: "dispatched",
+    site_name: siteName,
+    audience: rawAud || "both",
+    transport: out.transport,
+    approved_by: approval.approved_by_name,
+    results: out.results,
+  };
 }

@@ -261,13 +261,21 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
       expect(res.status).toBe(200);
     };
 
-    // 4. Partner approves SAB -> notifies Partner + ED ("Partner approved"), does NOT send to CEO yet
+    // 4. Partner approves SAB -> notifies Partner + ED AND immediately auto-sends SAB PDF to BOTH CEO + GM!
     const beforeApprove = sentPayloads.length;
     await postWh("919800008801", "Approve SAB");
     const approveMsgs = sentPayloads.slice(beforeApprove);
-    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Done sir — SAB approved"))).toBe(true);
+    expect(approveMsgs.some((m) => m.to === "919800008801" && m.textBody?.includes("Done sir — SAB approved and sent to CEO & GM"))).toBe(true);
     expect(approveMsgs.some((m) => m.to === "919800008802")).toBe(true);
-    expect(approveMsgs.some((m) => m.to === "919800009901")).toBe(false);
+    const ceoProgMsg = approveMsgs.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
+    const gmProgMsg = approveMsgs.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
+    expect(ceoProgMsg?.rawBody).toContain("SAB 35%");
+    expect(ceoProgMsg?.rawBody).not.toContain("Approved by");
+    expect(ceoProgMsg?.rawBody).not.toContain("Partner");
+    expect(ceoProgMsg?.rawBody).not.toContain("Mr. Pawan Saluja");
+    expect(gmProgMsg?.rawBody).toContain("SAB 35%");
+    expect(gmProgMsg?.rawBody).not.toContain("Approved by");
+    expect(gmProgMsg?.rawBody).not.toContain("Mr. Rakesh More");
 
     // 5. Site engineer had an inbound ping earlier (24h FREE window open), ED rejects SLB & sends follow-up feedback
     await postWh("919800008804", "hi", NOW);
@@ -293,7 +301,7 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(slbAfter.rows.find((r) => r.report_id !== slbRep.report_id)?.approval_status).toBe("pending");
     expect(sentPayloads.slice(beforeResubmit).some((m) => m.to === "919800008801" && m.type === "interactive" && m.textBody?.includes("updated today's progress sheet"))).toBe(true);
 
-    // 7. POST /api/v2/progress/review (403 for editor, 200 for admin)
+    // 7. POST /api/v2/progress/review (403 for editor, 200 for Partner/ED)
     const forbidRev = await handleRequest(
       new Request("http://localhost/api/v2/progress/review", { method: "POST", body: JSON.stringify({ report_id: sabRep.report_id, decision: "approved" }) }),
       localEnv("sab.eng@variqo.in"),
@@ -301,19 +309,11 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     );
     expect(forbidRev.status).toBe(403);
 
-    // 8. 10:00 AM cron dispatches ONLY approved SAB site-wise PDF to CEO + GM, skips pending SLB, and does not double-send on repeat
+    // 8. 10:00 AM cron skips already auto-sent SAB and skips pending SLB (zero double-send!)
     const before1000 = sentPayloads.length;
     await handleScheduledCron("30 4 * * *", metaEnv, NOW, waFetcher);
     const msgs1000 = sentPayloads.slice(before1000);
-    const ceoProgMsg = msgs1000.find((m) => m.to === "919800009901" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
-    const gmProgMsg = msgs1000.find((m) => m.to === "919800009999" && m.template === "variqo_daily_brief_pdf_v1" && m.rawBody.includes("SAB — Daily Progress"));
-    expect(ceoProgMsg?.rawBody).toContain("SAB 35%");
-    expect(ceoProgMsg?.rawBody).not.toContain("Approved by");
-    expect(ceoProgMsg?.rawBody).not.toContain("Partner");
-    expect(ceoProgMsg?.rawBody).not.toContain("Mr. Pawan Saluja");
-    expect(gmProgMsg?.rawBody).toContain("SAB 35%");
-    expect(gmProgMsg?.rawBody).not.toContain("Approved by");
-    expect(gmProgMsg?.rawBody).not.toContain("Mr. Rakesh More");
+    expect(msgs1000.some((m) => m.rawBody.includes("SAB 35%"))).toBe(false);
     expect(msgs1000.some((m) => m.rawBody.includes("SLB 35%"))).toBe(false);
     const sabDb = await TEST_ENV.DB_ISSUES.prepare("SELECT approval_status, reviewed_by, dispatched_to_ceo_at FROM site_progress_reports WHERE report_id = ?1").bind(sabRep.report_id).first<{ approval_status: string; reviewed_by: string; dispatched_to_ceo_at: string }>();
     expect(sabDb?.approval_status).toBe("approved");
@@ -431,39 +431,68 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(selfIssSend.status).toBe(200);
     expect(waBodies.at(-1)).toContain("919800007703");
 
-    // 6. Prasoon Sir (ED) approves Progress; Vinay Sir (Partner) approves SAB Issue Sheet -> manual CEO send succeeds anytime!
+    // 6. Prasoon Sir (ED) approves Progress; Vinay Sir (Partner) approves SAB Issue Sheet -> BOTH auto-send to CEO & GM immediately!
+    const gmEnvBase = { ...metaEnvBase, GM_PLANNING_TARGET: "+919800007788" } satisfies Partial<WorkerEnv>;
+    const beforeAuto = waBodies.length;
     const edApp = await handleRequest(
       new Request("http://localhost/api/v2/progress/review", { method: "POST", body: JSON.stringify({ report_id: reportId, decision: "approved" }) }),
-      localEnv("ed@variqo.in"),
-      { now: () => NOW },
+      localEnv("ed@variqo.in", gmEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
     );
     expect(edApp.status).toBe(200);
+    const edAppJson = (await edApp.json()) as { report: { dispatched_to_ceo_at: string }; dispatch?: { sent_count: number } };
+    expect(edAppJson.dispatch?.sent_count).toBe(2);
+    expect(edAppJson.report.dispatched_to_ceo_at).not.toBe("");
 
     const vinayApp = await handleRequest(
       new Request("http://localhost/api/v2/admin/issues/approve", { method: "POST", body: JSON.stringify({ site_name: "SAB", decision: "approved" }) }),
-      localEnv("partner@variqo.in"),
-      { now: () => NOW },
+      localEnv("partner@variqo.in", gmEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
     );
     expect(vinayApp.status).toBe(200);
+    const autoSlice = waBodies.slice(beforeAuto);
+    expect(autoSlice.filter((b) => b.includes("919800007799")).length).toBe(2);
+    expect(autoSlice.filter((b) => b.includes("919800007788")).length).toBe(2);
 
-    const beforeManual = waBodies.length;
-    const progCeoSend = await handleRequest(
-      new Request("http://localhost/api/v2/progress/send", { method: "POST", body: JSON.stringify({ report_id: reportId, audience: "ceo" }) }),
-      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+    // 7. Manual resend supports CEO only, GM only, or Both
+    const beforeOnly = waBodies.length;
+    const ceoOnlyRes = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/send", { method: "POST", body: JSON.stringify({ site_name: "SAB", audience: "ceo_only" }) }),
+      localEnv("rohit.rajak@variqo.in", gmEnvBase),
       { now: () => NOW, keyFetcher: mockMeta },
     );
-    expect(progCeoSend.status).toBe(200);
-    const issCeoSend = await handleRequest(
+    expect(ceoOnlyRes.status).toBe(200);
+    expect(waBodies.slice(beforeOnly).some((b) => b.includes("919800007799"))).toBe(true);
+    expect(waBodies.slice(beforeOnly).some((b) => b.includes("919800007788"))).toBe(false);
+
+    const beforeGmOnly = waBodies.length;
+    const gmOnlyRes = await handleRequest(
+      new Request("http://localhost/api/v2/progress/send", { method: "POST", body: JSON.stringify({ report_id: reportId, audience: "gm_only" }) }),
+      localEnv("rohit.rajak@variqo.in", gmEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(gmOnlyRes.status).toBe(200);
+    expect(waBodies.slice(beforeGmOnly).some((b) => b.includes("919800007799"))).toBe(false);
+    expect(waBodies.slice(beforeGmOnly).some((b) => b.includes("919800007788"))).toBe(true);
+
+    // 8. Editing an issue on SAB auto-revokes today's Site Issue approval -> manual CEO send is blocked (409) until re-approved!
+    const issAppBeforeEdit = await TEST_ENV.DB_ISSUES.prepare("SELECT status, approved_by, last_sent_by FROM site_issue_approvals WHERE site_name = 'SAB' AND approval_date = '2026-12-07'").first<{ status: string; approved_by: string; last_sent_by: string }>();
+    expect(issAppBeforeEdit).toEqual({ status: "approved", approved_by: "partner@variqo.in", last_sent_by: "Rohit Rajak" });
+
+    await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ site_name: "SAB", issue: "Late-afternoon aggregate shortage", criticality: "Medium" }),
+      }),
+      localEnv("sab.eng@variqo.in"),
+      { now: () => NOW },
+    );
+    const revokedCheck = await handleRequest(
       new Request("http://localhost/api/v2/admin/issues/send", { method: "POST", body: JSON.stringify({ site_name: "SAB", audience: "ceo" }) }),
-      localEnv("rohit.rajak@variqo.in", metaEnvBase),
+      localEnv("rohit.rajak@variqo.in", gmEnvBase),
       { now: () => NOW, keyFetcher: mockMeta },
     );
-    expect(issCeoSend.status).toBe(200);
-    expect(waBodies.slice(beforeManual).filter((b) => b.includes("919800007799")).length).toBe(2);
-
-    const progRow = await TEST_ENV.DB_ISSUES.prepare("SELECT dispatched_to_ceo_at FROM site_progress_reports WHERE report_id = ?1").bind(reportId).first<{ dispatched_to_ceo_at: string }>();
-    expect(progRow?.dispatched_to_ceo_at).not.toBe("");
-    const issAppRow = await TEST_ENV.DB_ISSUES.prepare("SELECT status, approved_by, last_sent_by FROM site_issue_approvals WHERE site_name = 'SAB' AND approval_date = '2026-12-07'").first<{ status: string; approved_by: string; last_sent_by: string }>();
-    expect(issAppRow).toEqual({ status: "approved", approved_by: "partner@variqo.in", last_sent_by: "Rohit Rajak" });
+    expect(revokedCheck.status).toBe(409);
   });
 });

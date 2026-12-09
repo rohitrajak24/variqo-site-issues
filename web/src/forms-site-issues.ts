@@ -2,7 +2,7 @@
 // - Site team: "checked today" lane bar, issues split into To check / Checked today, big one-tap actions.
 // - Admin: KPI strip + 10:00 AM queue preview (main.ts lifts both into the Overview tab), filters, Hold/Include.
 // - Issue composer sheet, attachments, Variqo PDF and 11-column Excel export.
-import type { IssuePdfSendResult, PhotoUploadResult, SiteExecEntry, SiteIssueApprovalRow } from "./client";
+import type { IssueAudience, IssuePdfSendResult, PhotoUploadResult, SiteExecEntry, SiteIssueApprovalRow } from "./client";
 import { btn, el, sel } from "./dom";
 import { haptic } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, showMessage } from "./forms-common";
@@ -28,7 +28,7 @@ export interface SiteIssuesActions {
   readonly isFinalApprover?: boolean;
   readonly issueApprovals?: readonly SiteIssueApprovalRow[];
   readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked") => Promise<SiteIssueApprovalRow>;
-  readonly onSendIssuePdf?: (siteName: string, audience: "ceo" | "self") => Promise<IssuePdfSendResult>;
+  readonly onSendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
   readonly trackedSites?: readonly string[];
@@ -86,9 +86,9 @@ function makeNoChangeHandler(actions: SiteIssuesActions, actionMsg: HTMLElement)
         timeline: row.timeline,
         responsibility: row.responsibility,
         opened_on: row.opened_on,
-        criticality: row.criticality || "High",
+        criticality: row.criticality,
         impact: row.impact,
-        current_status: row.current_status || "Still open — no change",
+        current_status: row.current_status,
         ceo_name: row.ceo_name,
         gm_planning: row.gm_planning,
         resolved: 0,
@@ -303,6 +303,7 @@ function resolvePdfExport(
 
 function maybeBuildDispatchBar(
   allowedSites: readonly string[] | null,
+  pdfSites: readonly string[],
   actions: SiteIssuesActions,
   targetSite: () => string,
   scopeSel: HTMLSelectElement | null,
@@ -312,7 +313,12 @@ function maybeBuildDispatchBar(
   const dispatchBar = buildIssuePdfDispatchBar({
     isFinalApprover: actions.isFinalApprover === true,
     approvals: actions.issueApprovals ?? [],
+    sites: pdfSites,
     getTargetSite: targetSite,
+    onPickSite: (site) => {
+      if (scopeSel !== null) selectSiteOption(scopeSel, site);
+      dispatchBar.sync();
+    },
     onReload: actions.reload,
     ...(actions.onApprovePdf === undefined ? {} : { onApprove: actions.onApprovePdf }),
     ...(actions.onSendIssuePdf === undefined ? {} : { onSend: actions.onSendIssuePdf }),
@@ -358,7 +364,7 @@ function buildExportControls(
       }),
     );
   }
-  const dispatchBar = maybeBuildDispatchBar(allowedSites, actions, targetSite, scopeSel);
+  const dispatchBar = maybeBuildDispatchBar(allowedSites, pdfSites, actions, targetSite, scopeSel);
   return { controls, scopeSel, dispatchBar };
 }
 
@@ -386,10 +392,15 @@ function buildSectionHeader(parts: {
     titleKids.push(btn("btn btn-main btn-new", ["New issue"], parts.onNewIssue, { "data-action": "new-issue" }));
   }
   const wide = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 760px)").matches;
-  const toolKids: HTMLElement[] = [el("summary", {}, ["Search, filter and download"]), filterBar, exportBar];
-  if (parts.dispatchNode !== null) toolKids.push(parts.dispatchNode);
-  const tools = el("details", { class: "list-tools", ...(parts.isAdmin && wide ? { open: "" } : {}) }, toolKids);
-  return el("div", { class: "issues-section-head" }, [el("div", { class: "issues-title-row" }, titleKids), tools]);
+  const tools = el("details", { class: "list-tools", ...(parts.isAdmin && wide ? { open: "" } : {}) }, [
+    el("summary", {}, ["Search, filter and download"]),
+    filterBar,
+    exportBar,
+  ]);
+  const headKids: HTMLElement[] = [el("div", { class: "issues-title-row" }, titleKids)];
+  if (parts.dispatchNode !== null) headKids.push(parts.dispatchNode);
+  headKids.push(tools);
+  return el("div", { class: "issues-section-head" }, headKids);
 }
 
 function createIssuesEditor(

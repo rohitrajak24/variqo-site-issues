@@ -1,7 +1,9 @@
 // Append-only soft-delete for site issues (role & site-scope guarded + audit log).
 import type { TeamMember } from "./auth";
+import { istToday } from "./dates";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
+import siteIssueApprovalInvalidateSql from "./sql/site_issue_approval_invalidate.sql";
 import siteIssuesSoftDeleteInsertSql from "./sql/site_issues_soft_delete_insert.sql";
 import siteIssuesTargetSql from "./sql/site_issues_target.sql";
 
@@ -117,6 +119,7 @@ export async function deleteSiteIssue(
         prev.attachment_mime,
       ),
     db.prepare(auditLogInsertSql).bind(nowUtc, member.email, "issue_deleted", `${prev.site_name}/${delId}`, detail),
+    db.prepare(siteIssueApprovalInvalidateSql).bind(prev.site_name, istToday(now)),
   ]);
   return { status: "deleted", entry_id: delId, site_name: prev.site_name };
 }

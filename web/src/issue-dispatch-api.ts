@@ -45,6 +45,8 @@ export function parseClientMessages(body: unknown): readonly ClientWhatsappMessa
   });
 }
 
+export type IssueAudience = "ceo" | "ceo_only" | "gm_only" | "self";
+
 export interface SiteIssueApprovalRow {
   readonly site_name: string;
   readonly approval_date: string;
@@ -54,6 +56,7 @@ export interface SiteIssueApprovalRow {
   readonly approved_utc: string;
   readonly last_sent_utc: string;
   readonly last_sent_by: string;
+  readonly dispatch_summary?: string;
 }
 
 export interface IssuePdfSendResult {
@@ -77,6 +80,21 @@ export function parseIssueApprovalRow(raw: unknown): SiteIssueApprovalRow {
     last_sent_utc: optText(obj, "last_sent_utc", "issue_app") ?? "",
     last_sent_by: optText(obj, "last_sent_by", "issue_app") ?? "",
   };
+}
+
+export function parseIssueApproveResponse(body: unknown): SiteIssueApprovalRow {
+  const root = record(body, "issue_app_wrap");
+  const row = parseIssueApprovalRow(root["approval"]);
+  const rawDisp = root["dispatch"];
+  if (typeof rawDisp !== "object" || rawDisp === null || Array.isArray(rawDisp)) return row;
+  const disp = rawDisp as Record<string, unknown>;
+  if (disp["attempted"] === true && Array.isArray(disp["results"])) {
+    const res = disp["results"] as Array<{ status?: unknown }>;
+    const okCount = res.filter((r) => r.status === "sent" || r.status === "queued").length;
+    return { ...row, dispatch_summary: `${okCount}/${res.length} sent to CEO & GM (${typeof disp["transport"] === "string" ? disp["transport"] : "meta"})` };
+  }
+  const skipped = typeof disp["skipped_reason"] === "string" ? disp["skipped_reason"] : "";
+  return skipped !== "" ? { ...row, dispatch_summary: skipped } : row;
 }
 
 export function parseIssueApprovalsList(body: unknown): { readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] } {

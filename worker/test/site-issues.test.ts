@@ -874,6 +874,85 @@ describe("standalone variqo-site-issues worker", () => {
     expect(pdfHead).toContain("%PDF-1.4");
   });
 
+  it("saves issues with only site + issue (all optional fields & start date blank), clears dates on edit, and renders blank fields in PDF", async () => {
+    const adminJwt = await signAccessJwt("admin@example.com");
+    const created = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "admin@example.com",
+      body: {
+        site_name: "Site BlankCheck",
+        issue: "Culvert slab reinforcement detail awaited",
+        criticality: "",
+        timeline: null,
+        opened_on: "",
+        responsibility: "",
+        impact: "",
+        current_status: "",
+      },
+    });
+    expect(created.status).toBe(200);
+    const saved = created.body["entry"] as Record<string, unknown>;
+    expect(saved["criticality"]).toBe("");
+    expect(saved["timeline"]).toBeNull();
+    expect(saved["opened_on"]).toBe("");
+    expect(saved["responsibility"]).toBe("");
+    expect(saved["impact"]).toBe("");
+    expect(saved["current_status"]).toBe("");
+    expect(saved["aging_days"]).toBe(0);
+
+    const fetched = await apiCall("GET", "/api/v2/forms/site_issues?site=Site%20BlankCheck", { email: "admin@example.com" });
+    expect(fetched.status).toBe(200);
+    const listedRows = fetched.body["rows"] as Array<Record<string, unknown>>;
+    const blankListed = listedRows.find((r) => r["entry_id"] === saved["entry_id"]);
+    expect(blankListed).toBeDefined();
+    expect(blankListed?.["opened_on"]).toBe("");
+    expect(blankListed?.["timeline"]).toBeNull();
+    expect(blankListed?.["start_date_unset"]).toBeUndefined();
+
+    const pdfRes = await handleRequest(
+      new Request("https://issues.example/api/v2/forms/site_issues/pdf?site=Site%20BlankCheck", {
+        headers: { "Cf-Access-Jwt-Assertion": adminJwt },
+      }),
+      TEST_ENV,
+      { now: () => NOW, keyFetcher: fakeKeyFetcher },
+    );
+    expect(pdfRes.status).toBe(200);
+    const pdfRaw = new TextDecoder("latin1").decode(await pdfRes.arrayBuffer());
+    expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdfRaw).toContain("(Culvert slab reinforcement detail awaited)");
+    expect(pdfRaw).toContain("(Current status)");
+    expect(pdfRaw).toContain("(Responsibility)");
+    expect(pdfRaw).toContain("(Start date)");
+    expect(pdfRaw).not.toContain("PRIORITY NOT SET");
+    expect(pdfRaw).not.toContain("Waiting for an update from site");
+    expect(pdfRaw).not.toContain("Not assigned yet");
+    expect(pdfRaw).not.toContain("Opened today");
+
+    // Edit an existing dated issue and clear its start date
+    const dated = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "admin@example.com",
+      body: { site_name: "Site BlankCheck", issue: "Dated issue", opened_on: "2026-11-25", timeline: "2026-11-25" },
+    });
+    expect(dated.status).toBe(200);
+    const datedEntry = dated.body["entry"] as Record<string, unknown>;
+    expect(datedEntry["opened_on"]).toBe("2026-11-25");
+
+    const cleared = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "admin@example.com",
+      body: {
+        site_name: "Site BlankCheck",
+        issue: "Dated issue",
+        opened_on: "",
+        timeline: null,
+        supersedes: datedEntry["entry_id"],
+      },
+    });
+    expect(cleared.status).toBe(200);
+    const clearedEntry = cleared.body["entry"] as Record<string, unknown>;
+    expect(clearedEntry["opened_on"]).toBe("");
+    expect(clearedEntry["timeline"]).toBeNull();
+    expect(clearedEntry["aging_days"]).toBe(0);
+  });
+
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {
     for (const [name, sql] of Object.entries(TEST_ENV.TEST_SQL_FILES)) {
       if (sql.trimStart().toUpperCase().startsWith("INSERT")) {
