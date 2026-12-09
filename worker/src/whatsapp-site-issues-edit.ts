@@ -86,7 +86,7 @@ export async function sendIssueFieldEditMenu(
     { id: `iss_fld:${row.entry_id}:criticality`, title: "Priority", description: row.criticality || "Not set" },
     { id: `iss_fld:${row.entry_id}:responsibility`, title: "Responsibility", description: (row.responsibility || "Not set").slice(0, 72) },
     { id: `iss_fld:${row.entry_id}:impact`, title: "Impact", description: (row.impact || "Not set").slice(0, 72) },
-    { id: `iss_fld:${row.entry_id}:opened_on`, title: "Start Date", description: row.opened_on },
+    { id: `iss_fld:${row.entry_id}:opened_on`, title: "Start Date", description: row.opened_on || "Not set" },
   ];
   if (canMoveSite) {
     rows.push({ id: `iss_fld:${row.entry_id}:site_name`, title: "Site", description: row.site_name });
@@ -116,7 +116,7 @@ function buildUpdatedPayload(
     timeline: row.timeline,
     responsibility: row.responsibility,
     opened_on: row.opened_on,
-    criticality: row.criticality || "Medium",
+    criticality: row.criticality,
     impact: row.impact,
     current_status: row.current_status,
     ceo_name: row.ceo_name,

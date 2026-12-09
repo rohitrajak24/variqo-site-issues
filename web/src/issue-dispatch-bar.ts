@@ -2,6 +2,7 @@
 import type { IssueAudience, IssuePdfSendResult, SiteIssueApprovalRow } from "./client";
 import { btn, el, sel } from "./dom";
 import { errorText } from "./forms-common";
+import { formatSendTargetsSummary } from "./issue-dispatch-api";
 
 export interface IssueDispatchBarOpts {
   readonly isFinalApprover: boolean;
@@ -110,8 +111,7 @@ function wireSendButtons(
     void opts.onSend(site, aud).then(
       (res) => {
         sendCeoBtn.disabled = false;
-        const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-        opts.onReload(`Sent ${site} PDF to ${audLabel}: ${okCount}/${res.results.length} (${res.transport})`);
+        opts.onReload(formatSendTargetsSummary(res.results, `Sent ${site} PDF to ${audLabel} + approver copy`, res.transport));
       },
       (err: unknown) => { sync(); statusEl.textContent = errorText(err); statusEl.hidden = false; },
     );

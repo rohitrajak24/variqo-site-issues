@@ -82,6 +82,23 @@ export function parseIssueApprovalRow(raw: unknown): SiteIssueApprovalRow {
   };
 }
 
+export function formatSendTargetsSummary(
+  results: ReadonlyArray<{ readonly recipient_name?: unknown; readonly status?: unknown; readonly error_detail?: unknown }>,
+  prefix: string,
+  transport: string,
+): string {
+  const okCount = results.filter((r) => r.status === "sent" || r.status === "queued").length;
+  const failed = results
+    .filter((r) => r.status === "failed")
+    .map((r) => {
+      const who = typeof r.recipient_name === "string" && r.recipient_name ? r.recipient_name : "recipient";
+      const err = typeof r.error_detail === "string" && r.error_detail ? `: ${r.error_detail}` : "";
+      return `${who}${err}`;
+    });
+  const base = `${prefix}: ${okCount}/${results.length} (${transport})`;
+  return failed.length > 0 ? `${base} — Failed: ${failed.join("; ")}` : base;
+}
+
 export function parseIssueApproveResponse(body: unknown): SiteIssueApprovalRow {
   const root = record(body, "issue_app_wrap");
   const row = parseIssueApprovalRow(root["approval"]);
@@ -89,9 +106,9 @@ export function parseIssueApproveResponse(body: unknown): SiteIssueApprovalRow {
   if (typeof rawDisp !== "object" || rawDisp === null || Array.isArray(rawDisp)) return row;
   const disp = rawDisp as Record<string, unknown>;
   if (disp["attempted"] === true && Array.isArray(disp["results"])) {
-    const res = disp["results"] as Array<{ status?: unknown }>;
-    const okCount = res.filter((r) => r.status === "sent" || r.status === "queued").length;
-    return { ...row, dispatch_summary: `${okCount}/${res.length} sent to CEO & GM (${typeof disp["transport"] === "string" ? disp["transport"] : "meta"})` };
+    const res = disp["results"] as Array<{ recipient_name?: unknown; status?: unknown; error_detail?: unknown }>;
+    const tr = typeof disp["transport"] === "string" ? disp["transport"] : "meta";
+    return { ...row, dispatch_summary: formatSendTargetsSummary(res, "Sent to CEO & GM + approver copy", tr) };
   }
   const skipped = typeof disp["skipped_reason"] === "string" ? disp["skipped_reason"] : "";
   return skipped !== "" ? { ...row, dispatch_summary: skipped } : row;

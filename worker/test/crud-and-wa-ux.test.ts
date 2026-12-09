@@ -484,4 +484,41 @@ DBM (MT): 4000 / 1500 / 200`;
     const emailRows = await TEST_ENV.DB_ISSUES.prepare("SELECT count(*) as cnt FROM daily_brief_dispatches WHERE channel = 'email'").first<{ cnt: number }>();
     expect(emailRows?.cnt ?? 0).toBe(0);
   });
+
+  it("supports WhatsApp site:submit_issues button and preserves blank optional criticality on WhatsApp edits", async () => {
+    await seedMember("partner@variqo.in", "Vinay Sir", "admin", "+919800005001", []);
+    await seedMember("ed@variqo.in", "Prasoon Sir", "admin", "+919800005002", []);
+    await seedMember("amit.blank@variqo.in", "Amit", "editor", "+919800005003", ["SLB"]);
+
+    const blankCreate = await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ site_name: "SLB", issue: "Blank priority WA preserve test" }),
+      }),
+      localEnv("amit.blank@variqo.in"),
+      { now: () => NOW },
+    );
+    expect(blankCreate.status).toBe(200);
+    const blankEntryId = ((await blankCreate.json()) as { entry: { entry_id: string; criticality: string } }).entry.entry_id;
+
+    const { sent, fetcher } = makeWaCapture();
+    const waEnv = localEnv("partner@variqo.in");
+
+    // 1. WhatsApp site:submit_issues:SLB notifies BOTH Vinay Sir & Prasoon Sir with PDF and confirms to site team
+    await postWa(waEnv, fetcher, "919800005003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:submit_issues:SLB", title: "Send for Approval" } } });
+    expect(sent.some((m) => m.to === "919800005001")).toBe(true);
+    expect(sent.some((m) => m.to === "919800005002")).toBe(true);
+    expect(sent.at(-1)?.textBody).toContain("Sent SLB Site Issue Sheet PDF to Vinay Sir & Prasoon Sir");
+
+    // 2. Updating status on WhatsApp preserves blank optional criticality: ""
+    await postWa(waEnv, fetcher, "919800005003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `iss_upd:${blankEntryId}`, title: "Update Status" } } });
+    await postWa(waEnv, fetcher, "919800005003", { type: "text", text: { body: "Checked on site today" } });
+    expect(sent.at(-1)?.textBody).toBe("Updated on SLB.");
+
+    const updatedRow = await TEST_ENV.DB_ISSUES.prepare(
+      "SELECT criticality, current_status FROM site_issue_updates WHERE current_status = 'Checked on site today' ORDER BY entered_utc DESC LIMIT 1",
+    ).first<{ criticality: string; current_status: string }>();
+    expect(updatedRow).toEqual({ criticality: "", current_status: "Checked on site today" });
+  });
 });

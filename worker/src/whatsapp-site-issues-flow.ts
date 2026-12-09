@@ -113,7 +113,7 @@ async function saveIssueStatusViaWa(
       timeline: row.timeline,
       responsibility: row.responsibility,
       opened_on: row.opened_on,
-      criticality: row.criticality || "Medium",
+      criticality: row.criticality,
       impact: row.impact,
       current_status: statusText.trim().slice(0, 380),
       ceo_name: row.ceo_name,
@@ -177,7 +177,7 @@ async function attachPhotoToIssueViaWa(
       timeline: row.timeline,
       responsibility: row.responsibility,
       opened_on: row.opened_on,
-      criticality: row.criticality || "Medium",
+      criticality: row.criticality,
       impact: row.impact,
       current_status: row.current_status,
       ceo_name: row.ceo_name,
@@ -236,6 +236,7 @@ async function createNewIssueViaWa(opts: {
     body: `Added to ${siteName} issues.`,
     buttons: [
       { id: `iss_edit_menu:${saved.entry.entry_id}`, title: "Add Details / Edit" },
+      { id: `site:submit_issues:${siteName}`, title: "Send for Approval" },
       { id: "site:issues", title: "All Issues" },
     ],
   });

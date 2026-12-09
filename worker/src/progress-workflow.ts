@@ -1,7 +1,7 @@
 // Partner/ED & Admin WhatsApp tap-only approval, hold/update feedback loop & Virtual Group reply.
 import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
-import { setSiteIssueApproval } from "./site-issues-dispatch";
+import { resolveCanonicalIssueSite, setSiteIssueApproval } from "./site-issues-dispatch";
 import { HttpError } from "./http";
 import type { MemberRow } from "./members";
 import {
@@ -209,12 +209,16 @@ async function handleApproveIssueFromWhatsapp(
     await sendNativeText(env, fetcher, reviewer.phone, `Only ${FINAL_APPROVER_LABEL} can grant final approval, sir.`);
     return;
   }
-  const cleanSite = siteName.trim();
+  const canonical = await resolveCanonicalIssueSite(env, siteName, now);
+  if (canonical === null) {
+    await sendNativeText(env, fetcher, reviewer.phone, `Could not match site '${siteName.trim()}', sir. Please check the site name and try again.`);
+    return;
+  }
   const actor: TeamMember = { email: reviewer.email, name: reviewer.name, role: "admin", allowedSites: [] };
-  const res = await setSiteIssueApproval(env, actor, JSON.stringify({ site_name: cleanSite, decision: "approved" }), now, fetcher);
+  const res = await setSiteIssueApproval(env, actor, JSON.stringify({ site_name: canonical, decision: "approved" }), now, fetcher);
   const sent = (res.dispatch?.results ?? []).filter((r) => r.status === "sent" || r.status === "queued").length;
   const tail = sent > 0 ? ", and the PDF has been sent to CEO & GM (with copy to approvers)" : ". The PDF will be sent once CEO/GM numbers are added";
-  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${cleanSite} Site Issue Sheet approved${tail}.`);
+  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${canonical} Site Issue Sheet approved${tail}.`);
 }
 
 async function handleAdminReportButton(
@@ -332,6 +336,34 @@ async function tryHandleSessionOrIssueText(opts: {
   return false;
 }
 
+async function dispatchReviewCommand(opts: {
+  readonly cmd: ParsedReviewCmd;
+  readonly msg: AdminInboundMsg;
+  readonly reviewer: PartnerEdReviewer;
+  readonly allReviewers: readonly PartnerEdReviewer[];
+  readonly members: readonly MemberRow[];
+  readonly reviewables: readonly ProgressReportOut[];
+  readonly env: WorkerEnv;
+  readonly now: Date;
+  readonly fetcher: KeyFetcher;
+}): Promise<void> {
+  const { cmd, msg, reviewer, allReviewers, members, reviewables, env, now, fetcher } = opts;
+  const resolved = await resolveTargetReports(env.DB_ISSUES, cmd, msg.replyToMsgId, reviewables);
+  if (typeof resolved === "string") {
+    if (cmd.decision === "approved" && !cmd.approveAll && cmd.siteHint !== "") {
+      const issueSite = await resolveCanonicalIssueSite(env, cmd.siteHint, now);
+      if (issueSite !== null) {
+        await handleApproveIssueFromWhatsapp(env, reviewer, issueSite, now, fetcher);
+        return;
+      }
+    }
+    await sendNativeText(env, fetcher, reviewer.phone, resolved);
+    return;
+  }
+  if (cmd.decision === "approved") await handleApproveCommand(env, reviewer, allReviewers, resolved, now, fetcher);
+  else await handleHoldOrRejectCommand({ env, members, reviewer, allReviewers, target: resolved[0]!, decision: cmd.decision, reason: cmd.reason, msg, now, fetcher });
+}
+
 export async function tryHandleProgressReviewWebhook(
   msg: AdminInboundMsg,
   members: readonly MemberRow[],
@@ -354,13 +386,7 @@ export async function tryHandleProgressReviewWebhook(
 
   const cmd = parseReviewCommand(msg.messageText, reviewables);
   if (cmd !== null) {
-    const resolved = await resolveTargetReports(env.DB_ISSUES, cmd, msg.replyToMsgId, reviewables);
-    if (typeof resolved === "string") {
-      await sendNativeText(env, fetcher, reviewer.phone, resolved);
-      return true;
-    }
-    if (cmd.decision === "approved") await handleApproveCommand(env, reviewer, allReviewers, resolved, now, fetcher);
-    else await handleHoldOrRejectCommand({ env, members, reviewer, allReviewers, target: resolved[0]!, decision: cmd.decision, reason: cmd.reason, msg, now, fetcher });
+    await dispatchReviewCommand({ cmd, msg, reviewer, allReviewers, members, reviewables, env, now, fetcher });
     return true;
   }
 

@@ -3,6 +3,7 @@ import type { ProgressAudience, ProgressList, ProgressSendResult, SiteExecEntry 
 import { addDaysIso } from "./composer-helpers";
 import { btn, el, sel } from "./dom";
 import { errorText, noData } from "./forms-common";
+import { formatSendTargetsSummary } from "./issue-dispatch-api";
 import { progressFormBlock } from "./progress-form";
 import {
   calcPct,
@@ -111,8 +112,7 @@ function appendProgressSendButtons(
     void opts.onSendWa(row.report_id, aud).then(
       (res) => {
         ceoBtn.disabled = false;
-        const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-        const summary = `Sent ${row.site_name} PDF to ${audLabel}: ${okCount}/${res.results.length} (${res.transport})`;
+        const summary = formatSendTargetsSummary(res.results, `Sent ${row.site_name} PDF to ${audLabel} + approver copy`, res.transport);
         statusEl.textContent = summary;
         statusEl.hidden = false;
         opts.onReviewed?.(summary);

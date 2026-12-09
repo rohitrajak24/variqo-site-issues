@@ -579,5 +579,81 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     expect(waAppSlice.some((b) => b.includes("919800007788"))).toBe(true);
     expect(waAppSlice.some((b) => b.includes("919800007701") && b.includes("SAB Site Issue Sheet approved"))).toBe(true);
     expect(waAppSlice.some((b) => b.includes("919800007702") && b.includes("Copy attached for your records"))).toBe(true);
+
+    // 9. Site whose CEO has blank ceo_target (only GM configured) sends cleanly with 0 skipped_unconfigured,
+    //    AND plain "Approve DBK" via WhatsApp falls back to Site Issue approval when 0 Progress sheets are pending!
+    await TEST_ENV.DB_ISSUES.batch([
+      TEST_ENV.DB_ISSUES.prepare(
+        "INSERT OR REPLACE INTO whatsapp_channels (channel_key, ceo_name, ceo_target, ceo_email, cc_targets_json, active, updated_at, updated_by) VALUES ('ceo_dbk_blank', 'Mr. Empty', '', '', '[]', 1, ?1, 'partner@variqo.in')",
+      ).bind(NOW.toISOString()),
+      TEST_ENV.DB_ISSUES.prepare("INSERT OR REPLACE INTO whatsapp_site_routes (site_name, channel_key, updated_at) VALUES ('DBK', 'ceo_dbk_blank', ?1)").bind(NOW.toISOString()),
+    ]);
+    await handleRequest(
+      new Request("http://localhost/api/v2/forms/site_issues", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ site_name: "DBK", issue: "Blank CEO phone test", criticality: "High" }),
+      }),
+      localEnv("ed@variqo.in"),
+      { now: () => NOW },
+    );
+
+    const beforeDbkWa = waBodies.length;
+    const dbkTextApprove = await handleRequest(
+      new Request("http://localhost/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entry: [{
+            changes: [{
+              value: {
+                contacts: [{ profile: { name: "Vinay Sir" } }],
+                messages: [{ id: "in_approve_dbk_txt", from: "919800007701", type: "text", text: { body: "Approve DBK" } }],
+              },
+            }],
+          }],
+        }),
+      }),
+      localEnv("partner@variqo.in", gmEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(dbkTextApprove.status).toBe(200);
+    const dbkWaSlice = waBodies.slice(beforeDbkWa);
+    expect(dbkWaSlice.some((b) => b.includes("919800007788"))).toBe(true);
+    expect(dbkWaSlice.some((b) => b.includes("919800007702") && b.includes("Copy attached for your records"))).toBe(true);
+    expect(dbkWaSlice.some((b) => b.includes("919800007701") && b.includes("DBK Site Issue Sheet approved"))).toBe(true);
+
+    // 10. Unknown site in "Approve Issues UnknownSiteXYZ" does NOT create a bogus site_issue_approvals row
+    await handleRequest(
+      new Request("http://localhost/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entry: [{
+            changes: [{
+              value: {
+                contacts: [{ profile: { name: "Vinay Sir" } }],
+                messages: [{ id: "in_approve_bad_site", from: "919800007701", type: "text", text: { body: "Approve Issues UnknownSiteXYZ" } }],
+              },
+            }],
+          }],
+        }),
+      }),
+      localEnv("partner@variqo.in", gmEnvBase),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    const badSiteRow = await TEST_ENV.DB_ISSUES.prepare("SELECT status FROM site_issue_approvals WHERE site_name = 'UnknownSiteXYZ'").first<{ status: string }>();
+    expect(badSiteRow).toBeNull();
+    expect(waBodies.at(-1)).toContain("Could not match site 'UnknownSiteXYZ'");
+
+    // 11. Re-approving when WHATSAPP_TRANSPORT='off' clears stale last_sent_utc / last_sent_by from earlier sends
+    const reappOff = await handleRequest(
+      new Request("http://localhost/api/v2/admin/issues/approve", { method: "POST", body: JSON.stringify({ site_name: "SAB", decision: "approved" }) }),
+      localEnv("partner@variqo.in", { ...gmEnvBase, WHATSAPP_TRANSPORT: "off" }),
+      { now: () => NOW, keyFetcher: mockMeta },
+    );
+    expect(reappOff.status).toBe(200);
+    const clearedRow = await TEST_ENV.DB_ISSUES.prepare("SELECT last_sent_utc, last_sent_by FROM site_issue_approvals WHERE site_name = 'SAB' AND approval_date = '2026-12-07'").first<{ last_sent_utc: string; last_sent_by: string }>();
+    expect(clearedRow).toEqual({ last_sent_utc: "", last_sent_by: "" });
   });
 });

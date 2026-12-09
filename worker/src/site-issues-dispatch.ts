@@ -4,7 +4,7 @@ import { notifyApproversOfSiteIssueSubmission, sendApproverCopyPdf } from "./app
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { collectGmWhatsappTargets, isRecentlyClosed, persistRunAndDispatches } from "./automation";
 import { buildDispatchRecord, loadSignedAttachmentMap, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
-import { dispatchSingleCeoSite, dispatchSingleGmSite, filterSingleSiteRows, mergeEmailAttachments, siteSlug, siteSlugLower } from "./automation-site-pdfs";
+import { collectDistinctSites, dispatchSingleCeoSite, dispatchSingleGmSite, filterSingleSiteRows, mergeEmailAttachments, siteSlug, siteSlugLower } from "./automation-site-pdfs";
 import { istToday } from "./dates";
 import { dispatchEmailMessage, normalizeEmailTransport } from "./email-dispatch";
 import { HttpError } from "./http";
@@ -132,7 +132,7 @@ async function dispatchCeoAndGmForSite(opts: {
 }): Promise<PendingDispatchRecord[]> {
   const { env, siteName, channel, channels, gmTargets, readyRows, closedRows, signedUrls, asOn, gmName, now, fetcher } = opts;
   const records: PendingDispatchRecord[] = [];
-  if (channel !== undefined) {
+  if (channel !== undefined && channel.ceo_target.trim() !== "") {
     const otherSites = channels.filter((c) => c.channel_key !== channel.channel_key).flatMap((c) => c.allowed_sites);
     const ceoRes = await dispatchSingleCeoSite({ env, site: siteName, channel, otherSites, readyRows, closedRows, signedUrls, asOn, gmName, triggerSource: "manual", now, fetcher });
     records.push(...ceoRes.records);
@@ -261,6 +261,25 @@ async function dispatchApprovedIssueForSite(opts: {
   return { attempted: true, transport, results };
 }
 
+export async function resolveCanonicalIssueSite(
+  env: WorkerEnv,
+  rawSite: string,
+  now: Date,
+): Promise<string | null> {
+  const clean = rawSite.trim();
+  if (clean === "") return null;
+  const [channels, issuesRes] = await Promise.all([
+    fetchAllChannels(env.DB_ISSUES),
+    listSiteIssues(env.DB_ISSUES, null, true, now),
+  ]);
+  const sites = collectDistinctSites(channels, issuesRes.rows);
+  const low = clean.toLowerCase();
+  const exact = sites.find((s) => s.trim().toLowerCase() === low);
+  if (exact !== undefined) return exact;
+  const partials = sites.filter((s) => s.toLowerCase().includes(low));
+  return partials.length === 1 ? partials[0]! : null;
+}
+
 export async function setSiteIssueApproval(
   env: WorkerEnv,
   actor: TeamMember,
@@ -272,8 +291,10 @@ export async function setSiteIssueApproval(
     throw new HttpError(403, "forbidden", `Only ${FINAL_APPROVER_LABEL} can grant final approval.`);
   }
   const body = parseJsonObj(rawBody);
-  const siteName = strField(body, "site_name");
-  if (siteName === "") throw new HttpError(400, "bad_entry", "site_name is required");
+  const rawSiteName = strField(body, "site_name");
+  if (rawSiteName === "") throw new HttpError(400, "bad_entry", "site_name is required");
+  const matched = await resolveCanonicalIssueSite(env, rawSiteName, now).catch(() => null);
+  const siteName = matched !== null && matched.toLowerCase() === rawSiteName.toLowerCase() ? matched : rawSiteName;
   const rawDecision = strField(body, "decision") || "approved";
   if (rawDecision !== "approved" && rawDecision !== "revoked") {
     throw new HttpError(400, "bad_entry", "decision must be 'approved' or 'revoked'");

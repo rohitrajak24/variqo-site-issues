@@ -9,6 +9,7 @@ import { listActiveMemberContacts, type MemberRow } from "./members";
 import { applyQuickProgressEdit, looksLikeProgressText, parseRawProgressText, type ProgressReportInput } from "./progress-parser";
 import { listSiteProgressForMember, saveSiteProgress } from "./site-progress";
 import { deleteSiteProgress } from "./site-progress-delete";
+import { submitSiteIssueForApproval } from "./site-issues-dispatch";
 import {
   fetchMetaMediaBytes,
   firstName,
@@ -282,6 +283,17 @@ async function handleSiteCommonControls(opts: {
   }
   if (id === "site:prog_menu" || /^(fix a number|fix progress)$/i.test(txt)) {
     await sendSiteProgressMenu(env, fetcher, actor, msg.senderPhone, now);
+    return true;
+  }
+  if (id.startsWith("site:submit_issues:")) {
+    const targetSite = id.slice(19).trim() || defaultSite;
+    try {
+      const res = await submitSiteIssueForApproval(env, actor, JSON.stringify({ site_name: targetSite }), now, fetcher);
+      const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
+      await sendNativeText(env, fetcher, msg.senderPhone, `Sent ${res.site_name} Site Issue Sheet PDF to Vinay Sir & Prasoon Sir for final approval (${okCount}/${res.results.length}).`);
+    } catch {
+      await sendNativeText(env, fetcher, msg.senderPhone, `Could not send ${targetSite} for approval right now.`);
+    }
     return true;
   }
   if (id === "site:reply_admin") {
