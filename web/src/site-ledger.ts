@@ -15,6 +15,7 @@ export interface LedgerActions {
   readonly reload: (notice?: string) => void;
   readonly onOpen: (row: SiteIssueRow) => void;
   readonly onLogIssue?: () => void;
+  readonly onSiteChange?: (site: string) => void;
   readonly deleteIssue?: (entryId: string) => Promise<unknown>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
@@ -290,7 +291,13 @@ interface Toolbar {
   readonly redraw: () => void;
 }
 
-function buildToolbar(open: readonly SiteIssueRow[], sites: readonly string[], f: Filters, onChange: () => void): Toolbar {
+function buildToolbar(
+  open: readonly SiteIssueRow[],
+  sites: readonly string[],
+  f: Filters,
+  onChange: () => void,
+  onLogIssue?: () => void,
+): Toolbar {
   const search = el("input", { type: "search", class: "lsearch", name: "ledger_search", placeholder: "Search issue, action, person or status", "aria-label": "Search open issues", enterkeyhint: "search" });
   search.value = f.query;
   search.addEventListener("input", () => { f.query = search.value; onChange(); });
@@ -316,8 +323,12 @@ function buildToolbar(open: readonly SiteIssueRow[], sites: readonly string[], f
       chip(`Aging ${AGED_DAYS}+ days`, open.filter((r) => r.aging_days >= AGED_DAYS).length, f.aged, () => { f.aged = !f.aged; onChange(); }, { "data-ledger-toggle": "aged", "data-tone": "aged" }),
     );
   };
+  const rowKids: HTMLElement[] = [searchWrap, toggles];
+  if (onLogIssue !== undefined) {
+    rowKids.push(btn("btn btn-main ledger-log-btn", ["+ Log issue"], onLogIssue, { "data-action": "ledger-log-issue" }));
+  }
   const sitesBar = el("div", { class: "ltoolbar-sites" }, [el("span", { class: "ltoolbar-label" }, ["Sites"]), siteRow]);
-  return { node: el("div", { class: "ltoolbar" }, [el("div", { class: "ltoolbar-row" }, [searchWrap, toggles]), sitesBar]), redraw };
+  return { node: el("div", { class: "ltoolbar" }, [el("div", { class: "ltoolbar-row" }, rowKids), sitesBar]), redraw };
 }
 
 const HEAD_COLS: ReadonlyArray<readonly [string, string, boolean]> = [
@@ -371,17 +382,13 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
     const visible = filterRows(list.rows, f);
     const groups = groupIssuesBySite(visible, f.site);
     const filtered = f.site !== "" || f.high || f.medium || f.aged || f.query.trim() !== "";
-    summary.replaceChildren(`${plural(visible.length, "open issue")} at ${plural(groups.filter(([, rs]) => rs.length > 0).length, "site")}`, ...(filtered ? [btn("lclear", ["Clear filters"], () => { Object.assign(f, { site: "", high: false, medium: false, aged: false, query: "" }); search().value = ""; render(); }, { "data-action": "ledger-clear" })] : []));
+    const scopeLabel = f.site !== "" ? `${f.site} · ` : "";
+    summary.replaceChildren(`${scopeLabel}${plural(visible.length, "open issue")} at ${plural(groups.filter(([, rs]) => rs.length > 0).length, "site")}`, ...(filtered ? [btn("lclear", ["Show all sites & clear"], () => { Object.assign(f, { site: "", high: false, medium: false, aged: false, query: "" }); search().value = ""; render(); actions.onSiteChange?.(""); }, { "data-action": "ledger-clear" })] : []));
     body.replaceChildren(...(groups.length > 0 ? [ledgerHead(), ...groups.map(([s, rs]) => siteBand(s, rs, ctx))] : [el("p", { class: "lempty" }, ["No open issues match. Clear the filters to see everything."])]));
   };
-  const toolbar = buildToolbar(open, sites, f, () => render());
+  const toolbar = buildToolbar(open, sites, f, () => { render(); actions.onSiteChange?.(f.site); }, actions.onLogIssue);
   const search = (): HTMLInputElement => toolbar.node.querySelector("input.lsearch") as HTMLInputElement;
-  const headKids: HTMLElement[] = [el("div", { class: "ledger-head-copy" }, [el("h3", {}, ["Issues by site"]), el("p", {}, ["Summarized live view · Click any cell to edit or tap → to open in Issues"])])];
-  if (actions.onLogIssue !== undefined) {
-    headKids.push(btn("btn btn-main ledger-log-btn", ["+ Log issue"], actions.onLogIssue, { "data-action": "ledger-log-issue" }));
-  }
   const node = el("section", { class: "ledger", "data-card": "site-ledger" }, [
-    el("div", { class: "ledger-head" }, headKids),
     toolbar.node,
     summary,
     message,
@@ -403,10 +410,11 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
   return {
     node,
     showSite: (site) => {
-      Object.assign(f, { site, high: false, medium: false, aged: false, query: "" });
+      const next = f.site === site ? "" : site;
+      Object.assign(f, { site: next, high: false, medium: false, aged: false, query: "" });
       search().value = "";
       render();
-      node.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      actions.onSiteChange?.(next);
     },
   };
 }

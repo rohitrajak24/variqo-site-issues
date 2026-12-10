@@ -7170,8 +7170,8 @@ select {
   border-radius: calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px) 0 0;
   border-bottom: 2px solid var(--brutal);
   box-shadow: none;
-  padding: 16px 20px 14px;
-  gap: 12px;
+  padding: 16px 20px 12px;
+  gap: 10px;
   background: #fffdf9;
 }
 
@@ -7179,30 +7179,56 @@ select {
   border: 0;
   border-radius: 0 0 calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px);
   box-shadow: none;
-  padding: 14px 20px 20px;
-  gap: 12px;
+  padding: 12px 20px 18px;
+  gap: 10px;
   background: #ffffff;
 }
 
-.overview-unified-board .ledger-head {
-  padding-bottom: 2px;
-}
-
-.overview-unified-board .ledger-head h3 {
-  font-size: 1rem;
-  font-weight: 900;
-}
-
 .overview-unified-board .ledger .ltoolbar {
-  border: 1.5px solid var(--brutal);
-  background: #f8f7f3;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
-  padding: 10px 12px;
+  padding: 0;
   gap: 8px;
 }
 
+.overview-unified-board .ltoolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview-unified-board .ledger-log-btn {
+  margin-left: auto;
+  min-height: 40px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+/* Route bar is already the single interactive site selector inside the unified board. */
 .overview-unified-board .ltoolbar-sites {
-  padding-top: 6px;
+  display: none;
+}
+
+.station.is-selected .station-dot {
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px var(--brand);
+  transform: scale(1.08);
+}
+
+.station.is-selected .station-name {
+  color: var(--brand-text);
+  font-weight: 900;
+}
+
+.overview-unified-board .lsummary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 @media (max-width: 759px) {
@@ -7216,7 +7242,11 @@ select {
   }
 
   .overview-unified-board > .ledger {
-    padding: 12px 14px 16px;
-    gap: 10px;
+    padding: 10px 14px 14px;
+    gap: 8px;
+  }
+
+  .overview-unified-board .ledger-log-btn {
+    display: none;
   }
 }

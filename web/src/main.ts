@@ -284,12 +284,22 @@ function buildOverviewPanel(parts: {
 }): HTMLElement {
   const totals = parts.issuesCard.querySelector("[data-kpi-strip]");
   const tracked = parts.automationState?.compliance.sites.map((s) => s.site_name) ?? [];
-  const ledger = siteLedger(parts.list, tracked, parts.ledgerActions);
+  let heroNode: HTMLElement | null = null;
+  const syncStationHighlight = (site: string): void => {
+    const key = site.trim().toLowerCase();
+    for (const btnEl of heroNode?.querySelectorAll<HTMLElement>("button[data-compliance-site]") ?? []) {
+      const hit = key !== "" && (btnEl.dataset["complianceSite"] ?? "").trim().toLowerCase() === key;
+      btnEl.classList.toggle("is-selected", hit);
+      btnEl.setAttribute("aria-pressed", String(hit));
+    }
+  };
+  const ledger = siteLedger(parts.list, tracked, { ...parts.ledgerActions, onSiteChange: syncStationHighlight });
+  heroNode = routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite);
   const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
   const replies = clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies);
   const secondary = el("div", { class: "overview-secondary-grid" }, [...(queue instanceof HTMLElement ? [queue] : []), replies]);
   const unifiedBoard = el("div", { class: "overview-unified-board", "data-card": "overview-board" }, [
-    routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite),
+    heroNode,
     ledger.node,
   ]);
   const kids: HTMLElement[] = [unifiedBoard, secondary];
