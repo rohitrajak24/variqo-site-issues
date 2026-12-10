@@ -14,6 +14,7 @@ const ALLOWED_FIELDS = new Set([
   "criticality",
   "impact",
   "current_status",
+  "action_required",
   "ceo_name",
   "gm_planning",
   "resolved",
@@ -40,6 +41,7 @@ export interface SiteIssueEntryInput {
   readonly criticality: "" | "High" | "Medium" | "Low";
   readonly impact: string;
   readonly currentStatus: string;
+  readonly actionRequired: string;
   readonly ceoName: string;
   readonly gmPlanning: string;
   readonly resolved: 0 | 1;
@@ -187,6 +189,7 @@ export function parseSiteIssueEntry(textBody: string, now: Date): SiteIssueEntry
     criticality: crit as "" | "High" | "Medium" | "Low",
     impact: optionalPlainText(body, "impact", LONG_TEXT_MAX),
     currentStatus: optionalPlainText(body, "current_status", LONG_TEXT_MAX),
+    actionRequired: optionalPlainText(body, "action_required", LONG_TEXT_MAX),
     ceoName: optionalPlainText(body, "ceo_name", SHORT_TEXT_MAX),
     gmPlanning: optionalPlainText(body, "gm_planning", SHORT_TEXT_MAX) || DEFAULT_GM_PLANNING,
     resolved: parseBoolFlag(body["resolved"], "resolved") ?? 0,

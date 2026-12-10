@@ -8,6 +8,7 @@ export interface SiteIssueSnapshot {
   readonly criticality: string;
   readonly impact: string;
   readonly current_status: string;
+  readonly action_required: string;
   readonly ceo_name: string;
   readonly gm_planning: string;
   readonly resolved: number;
@@ -29,6 +30,7 @@ const TRACKED_FIELDS: ReadonlyArray<keyof SiteIssueSnapshot> = [
   "criticality",
   "impact",
   "current_status",
+  "action_required",
   "ceo_name",
   "gm_planning",
   "resolved",
@@ -66,6 +68,7 @@ export function snapshotFromFields(row: SiteIssueSnapshot): SiteIssueSnapshot {
     criticality: row.criticality,
     impact: row.impact,
     current_status: row.current_status,
+    action_required: row.action_required,
     ceo_name: row.ceo_name,
     gm_planning: row.gm_planning,
     resolved: row.resolved,
@@ -88,6 +91,7 @@ export function buildIssueAuditDetail(opts: {
     criticality: next.criticality,
     impact: next.impact,
     current_status: next.current_status,
+    action_required: next.action_required,
     responsibility: next.responsibility,
     opened_on: next.opened_on,
     timeline: next.timeline,

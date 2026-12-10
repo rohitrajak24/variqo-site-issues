@@ -1,7 +1,7 @@
 // Phone-first Daily Site Escalation Issues workspace.
 // - Site team: "checked today" lane bar, issues split into To check / Checked today, big one-tap actions.
 // - Admin: KPI strip + 10:00 AM queue preview (main.ts lifts both into the Overview tab), filters, Hold/Include.
-// - Issue composer sheet, attachments, Variqo PDF and 11-column Excel export.
+// - Issue composer sheet, attachments, Variqo PDF and 12-column Excel export.
 import type { IssueAudience, IssuePdfSendResult, PhotoUploadResult, SiteExecEntry, SiteIssueApprovalRow } from "./client";
 import { btn, el, sel } from "./dom";
 import { haptic } from "./sheet-gesture";
@@ -54,6 +54,7 @@ export function buildSiteIssuesExportSheet(list: SiteIssueList): XlsxSheet {
     "Criticality",
     "Impact",
     "Current status",
+    "Action required",
     "CEOs",
     "Planning GM",
   ] as const;
@@ -68,11 +69,12 @@ export function buildSiteIssuesExportSheet(list: SiteIssueList): XlsxSheet {
     xc(row.criticality, row.criticality === "High" ? "vWarn" : "vBodyC"),
     xc(row.impact),
     xc(row.current_status),
+    xc(row.action_required),
     xc(row.ceo_name),
     xc(row.gm_planning),
   ]);
   return variqoSheet("Escalation_Tracker", `Daily Site Escalation Issues (${list.as_on})`, headers, body, {
-    colWidths: [4, 6, 18, 30, 14, 22, 12, 14, 32, 34, 22, 22],
+    colWidths: [4, 6, 18, 30, 14, 22, 12, 14, 32, 34, 30, 22, 22],
     freezeCell: "D5",
   });
 }
@@ -90,6 +92,7 @@ function makeNoChangeHandler(actions: SiteIssuesActions, actionMsg: HTMLElement)
         criticality: row.criticality,
         impact: row.impact,
         current_status: row.current_status,
+        action_required: row.action_required,
         ceo_name: row.ceo_name,
         gm_planning: row.gm_planning,
         resolved: 0,
@@ -118,6 +121,7 @@ function makeResolveHandler(actions: SiteIssuesActions, actionMsg: HTMLElement):
         criticality: row.criticality,
         impact: row.impact,
         current_status: row.current_status || "Resolved",
+        action_required: row.action_required,
         ceo_name: row.ceo_name,
         gm_planning: row.gm_planning,
         resolved: 1,
@@ -175,7 +179,7 @@ function filterRows(
     if (selectedSite !== "" && r.site_name !== selectedSite) return false;
     if (selectedCrit !== "" && r.criticality !== selectedCrit) return false;
     if (q !== "") {
-      const hay = `${r.site_name} ${r.issue} ${r.current_status} ${r.responsibility} ${r.impact} ${r.ceo_name}`.toLowerCase();
+      const hay = `${r.site_name} ${r.issue} ${r.current_status} ${r.action_required} ${r.responsibility} ${r.impact} ${r.ceo_name}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

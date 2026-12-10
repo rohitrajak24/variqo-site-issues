@@ -122,6 +122,7 @@ async function resolveIssueViaWa(env: WorkerEnv, fetcher: KeyFetcher, actor: Tea
       criticality: row.criticality,
       impact: row.impact,
       current_status: row.current_status || "Resolved",
+      action_required: row.action_required,
       ceo_name: row.ceo_name,
       gm_planning: row.gm_planning,
       resolved: 1,
@@ -159,6 +160,7 @@ async function saveIssueStatusViaWa(
       criticality: row.criticality,
       impact: row.impact,
       current_status: statusText.trim().slice(0, 380),
+      action_required: row.action_required,
       ceo_name: row.ceo_name,
       gm_planning: row.gm_planning,
       resolved: 0,
@@ -223,6 +225,7 @@ async function attachPhotoToIssueViaWa(
       criticality: row.criticality,
       impact: row.impact,
       current_status: row.current_status,
+      action_required: row.action_required,
       ceo_name: row.ceo_name,
       gm_planning: row.gm_planning,
       resolved: 0,
@@ -300,7 +303,7 @@ async function handleIssueButtonPart1(
       return true;
     }
     await sendInteractiveButtons(env, fetcher, phone, {
-      body: `${row.site_name}: ${row.issue}\nPriority: ${row.criticality || "Open"} · Status: ${row.current_status || "Pending"}`,
+      body: `${row.site_name}: ${row.issue}\nPriority: ${row.criticality || "Open"} · Status: ${row.current_status || "Pending"}${row.action_required ? `\nAction Required: ${row.action_required.slice(0, 120)}` : ""}`,
       buttons: [
         { id: `iss_edit_menu:${row.entry_id}`, title: "Edit Issue" },
         { id: `iss_upd:${row.entry_id}`, title: "Update Status" },

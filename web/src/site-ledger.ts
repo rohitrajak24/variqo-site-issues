@@ -24,7 +24,7 @@ export interface Ledger {
   readonly showSite: (site: string) => void;
 }
 
-type TextField = "issue" | "responsibility" | "current_status";
+type TextField = "issue" | "responsibility" | "current_status" | "action_required";
 
 interface Filters {
   site: string;
@@ -61,6 +61,7 @@ function inputFrom(row: SiteIssueRow): SiteIssueInput {
     criticality: row.criticality,
     impact: row.impact,
     current_status: row.current_status,
+    action_required: row.action_required,
     ceo_name: row.ceo_name,
     gm_planning: row.gm_planning,
     resolved: 0,
@@ -169,6 +170,7 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
     cellBox("issue", row.issue, `Issue at ${row.site_name}`, true),
     cellBox("responsibility", row.responsibility, "Responsibility", true),
     cellBox("current_status", row.current_status, "Latest status", true),
+    cellBox("action_required", row.action_required, "Action required", true),
   ];
   for (const box of boxes) {
     box.addEventListener("change", () => {
@@ -186,7 +188,7 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
       saveCell(rowEl, getRow, setRow, { [field]: value }, ctx, () => { box.value = before; box.dataset["original"] = before; });
     });
   }
-  const [issueBox, whoBox, statusBox] = boxes;
+  const [issueBox, whoBox, statusBox, actionBox] = boxes;
   const hasStart = row.opened_on.trim() !== "";
   const age = el(
     "span",
@@ -198,6 +200,7 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
     el("div", { class: "lcol lcol-issue" }, [issueBox!]),
     el("div", { class: "lcol lcol-who", "data-label": "Responsibility" }, [whoBox!]),
     el("div", { class: "lcol lcol-status", "data-label": "Latest status" }, [statusBox!]),
+    el("div", { class: "lcol lcol-action", "data-label": "Action required" }, [actionBox!]),
     el("div", { class: "lcol lcol-age" }, [age]),
     rowActions(rowEl, getRow, ctx),
   );
@@ -223,7 +226,7 @@ function quickAdd(site: string, ctx: Ctx): HTMLElement {
     form.classList.add("is-saving");
     ctx.actions.save({
       site_name: site, issue: text, timeline: ctx.asOn, opened_on: ctx.asOn, responsibility: clean(who.value),
-      criticality: prio.value as IssueCriticality, impact: "", current_status: "",
+      criticality: prio.value as IssueCriticality, impact: "", current_status: "", action_required: "",
       ceo_name: execs?.ceo ?? "", gm_planning: execs?.gm ?? ctx.actions.defaultGm ?? DEFAULT_GM_PLANNING, resolved: 0,
     }).then(
       () => {
@@ -280,7 +283,7 @@ function filterRows(rows: readonly SiteIssueRow[], f: Filters): SiteIssueRow[] {
     if (f.high && r.criticality !== "High") return false;
     if (f.aged && r.aging_days < AGED_DAYS) return false;
     if (q === "") return true;
-    return `${r.site_name} ${r.issue} ${r.responsibility} ${r.current_status} ${r.impact}`.toLowerCase().includes(q);
+    return `${r.site_name} ${r.issue} ${r.responsibility} ${r.current_status} ${r.action_required} ${r.impact}`.toLowerCase().includes(q);
   });
 }
 
@@ -328,7 +331,7 @@ function buildToolbar(open: readonly SiteIssueRow[], sites: readonly string[], f
 }
 
 function ledgerHead(): HTMLElement {
-  return el("div", { class: "lhead", "aria-hidden": "true" }, ["Priority", "Issue", "Responsibility", "Latest status", "Open", ""].map((t) => el("span", {}, [t])));
+  return el("div", { class: "lhead", "aria-hidden": "true" }, ["Priority", "Issue", "Responsibility", "Latest status", "Action required", "Open", ""].map((t) => el("span", {}, [t])));
 }
 
 /** The site ledger: filter chips, then one band per site with editable rows and a quick-add row. */

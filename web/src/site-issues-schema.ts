@@ -14,6 +14,7 @@ export interface SiteIssueRow {
   readonly criticality: IssueCriticality;
   readonly impact: string;
   readonly current_status: string;
+  readonly action_required: string;
   readonly ceo_name: string;
   readonly gm_planning: string;
   readonly resolved: number;
@@ -42,6 +43,7 @@ export interface SiteIssueInput {
   readonly criticality?: IssueCriticality;
   readonly impact?: string;
   readonly current_status?: string;
+  readonly action_required?: string;
   readonly ceo_name?: string;
   readonly gm_planning?: string;
   readonly resolved?: 0 | 1;
@@ -82,6 +84,7 @@ function parseIssueRow(raw: unknown): SiteIssueRow {
     criticality: parseCriticality(row["criticality"]),
     impact: optText(row, "impact", what) ?? "",
     current_status: optText(row, "current_status", what) ?? "",
+    action_required: optText(row, "action_required", what) ?? "",
     ceo_name: optText(row, "ceo_name", what) ?? "",
     gm_planning: optText(row, "gm_planning", what) ?? "",
     resolved: parseResolved(row["resolved"]),

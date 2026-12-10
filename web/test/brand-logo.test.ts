@@ -36,6 +36,7 @@ describe("Variqo logo integration (web)", () => {
           criticality: "High",
           impact: "Concreting held up",
           current_status: "Awaiting design sign-off",
+          action_required: "",
           ceo_name: "Mr. Verma",
           gm_planning: "Mr. Rakesh More",
           resolved: 0,

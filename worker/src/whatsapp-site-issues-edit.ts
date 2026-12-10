@@ -13,6 +13,7 @@ import { setWhatsappSessionPending, type WhatsappSessionRow } from "./whatsapp-s
 export type EditableIssueField =
   | "issue"
   | "current_status"
+  | "action_required"
   | "criticality"
   | "responsibility"
   | "impact"
@@ -22,6 +23,7 @@ export type EditableIssueField =
 export const EDITABLE_FIELD_LABELS: Readonly<Record<EditableIssueField, string>> = {
   issue: "Issue Text",
   current_status: "Status",
+  action_required: "Action Required",
   criticality: "Priority",
   responsibility: "Responsibility",
   impact: "Impact",
@@ -32,6 +34,7 @@ export const EDITABLE_FIELD_LABELS: Readonly<Record<EditableIssueField, string>>
 export const EDITABLE_FIELD_PROMPTS: Readonly<Record<EditableIssueField, string>> = {
   issue: "Send the corrected issue description:",
   current_status: "Send the latest status in 1 line:",
+  action_required: "Send the action required (or 'none' to clear):",
   criticality: "Pick the priority:",
   responsibility: "Send who is responsible (name/role):",
   impact: "Send the impact on work (or 'none' to clear):",
@@ -86,6 +89,7 @@ export async function sendIssueFieldEditMenu(
     { id: `iss_fld:${row.entry_id}:criticality`, title: "Priority", description: row.criticality || "Not set" },
     { id: `iss_fld:${row.entry_id}:responsibility`, title: "Responsibility", description: (row.responsibility || "Not set").slice(0, 72) },
     { id: `iss_fld:${row.entry_id}:impact`, title: "Impact", description: (row.impact || "Not set").slice(0, 72) },
+    { id: `iss_fld:${row.entry_id}:action_required`, title: "Action Required", description: (row.action_required || "Not set").slice(0, 72) },
     { id: `iss_fld:${row.entry_id}:opened_on`, title: "Start Date", description: row.opened_on || "Not set" },
   ];
   if (canMoveSite) {
@@ -119,13 +123,14 @@ function buildUpdatedPayload(
     criticality: row.criticality,
     impact: row.impact,
     current_status: row.current_status,
+    action_required: row.action_required,
     ceo_name: row.ceo_name,
     gm_planning: row.gm_planning,
     resolved: 0,
     supersedes: row.entry_id,
   };
-  if (field === "impact" && /^none$/i.test(value.trim())) {
-    base["impact"] = "";
+  if ((field === "impact" || field === "action_required") && /^(none|clear)$/i.test(value.trim())) {
+    base[field] = "";
   } else if (field === "opened_on") {
     base["opened_on"] = value;
     base["timeline"] = value === "" ? null : value;
@@ -157,7 +162,7 @@ export async function saveEditedIssueField(opts: {
     await sendNativeText(env, fetcher, phone, "That issue is no longer open.");
     return;
   }
-  const clean = value.trim().slice(0, field === "issue" || field === "current_status" || field === "impact" ? 380 : 110);
+  const clean = value.trim().slice(0, field === "issue" || field === "current_status" || field === "impact" || field === "action_required" ? 380 : 110);
   if ((field === "issue" || field === "responsibility") && clean === "") {
     await sendNativeText(env, fetcher, phone, `${EDITABLE_FIELD_LABELS[field]} cannot be empty.`);
     return;

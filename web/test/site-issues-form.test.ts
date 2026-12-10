@@ -22,6 +22,7 @@ const ROW_1: SiteIssueRow = {
   criticality: "High",
   impact: "Milestone 2 risk",
   current_status: "10 piles/day",
+  action_required: "Mobilize second rig",
   ceo_name: "CEO West",
   gm_planning: "GM Planning",
   resolved: 0,
@@ -60,7 +61,7 @@ beforeEach(() => {
 });
 
 describe("standalone mobile daily site escalation issues UI", () => {
-  it("renders open issues, filters by site, supports 1-tap update & resolve, and exports 11-column xlsx", async () => {
+  it("renders open issues, filters by site, supports 1-tap update & resolve, and exports 12-column xlsx", async () => {
     const savedPayloads: SiteIssueInput[] = [];
     const exports: string[] = [];
     const pdfExports: Array<{ filename: string; bytes: Uint8Array }> = [];
@@ -90,6 +91,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(root.textContent).toContain("10 days");
     expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Start date blank (optional)");
     expect(root.querySelector('[data-entry] [data-label="Issue"]')).not.toBeNull();
+    expect(root.querySelector('[data-entry] .issue-action-required')?.textContent).toContain("Mobilize second rig");
 
     const filter = root.querySelector('select[name="site_filter"]') as HTMLSelectElement;
     filter.value = "Jaipur Corridor";
@@ -137,12 +139,15 @@ describe("standalone mobile daily site escalation issues UI", () => {
     updateBtn.click();
     const statusInput = form.querySelector('textarea[name="current_status"]') as HTMLTextAreaElement;
     statusInput.value = "18 piles/day after rig 2";
+    const actionReqInput = form.querySelector('textarea[name="action_required"]') as HTMLTextAreaElement;
+    actionReqInput.value = "Approve concrete pour";
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
 
     expect(savedPayloads[0]).toMatchObject({
       site_name: "Site Alpha",
       current_status: "18 piles/day after rig 2",
+      action_required: "Approve concrete pour",
       supersedes: "SI20261204060000aa11bb",
       resolved: 0,
     });
@@ -170,6 +175,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
     await settle();
     expect(savedPayloads[2]).toMatchObject({
       site_name: "Jaipur Corridor",
+      action_required: "Mobilize second rig",
       resolved: 1,
       supersedes: "SI20261204060000cc22dd",
     });
@@ -178,6 +184,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
     exportBtn.click();
     expect(exports).toEqual(["Site_Escalation_Tracker_2026-12-04.xlsx"]);
     const sheet = buildSiteIssuesExportSheet(LIST);
+    expect(sheet.styledRows?.[3]).toContainEqual({ v: "Action required", s: "vHdr" });
     expect(sheet.styledRows?.[3]).toContainEqual({ v: "CEOs", s: "vHdr" });
 
     // Download site-wise Executive PDF button
@@ -188,6 +195,8 @@ describe("standalone mobile daily site escalation issues UI", () => {
     expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
     expect(pdfText).toContain("Site Issue Sheet");
+    expect(pdfText).toContain("(Action required)");
+    expect(pdfText).toContain("(Mobilize second rig)");
     expect(pdfText).not.toContain("CONFIDENTIAL");
     expect(pdfText).not.toContain("OPEN ISSUES");
   });
@@ -971,6 +980,7 @@ function handleMockWaAdmin(
             responsibility: entry.responsibility ?? "",
             impact: entry.impact ?? "",
             current_status: entry.current_status ?? "",
+            action_required: entry.action_required ?? "",
             aging_days: 0,
           };
         },
@@ -1009,6 +1019,7 @@ function handleMockWaAdmin(
       responsibility: "",
       impact: "",
       current_status: "",
+      action_required: "",
     });
 
     const blankRow: SiteIssueRow = {
@@ -1020,6 +1031,7 @@ function handleMockWaAdmin(
       responsibility: "",
       impact: "",
       current_status: "",
+      action_required: "",
       aging_days: 0,
     };
     const pdfBytes = buildVariqoIssuesPdfBytes({
@@ -1032,6 +1044,7 @@ function handleMockWaAdmin(
     const pdfRaw = new TextDecoder("latin1").decode(pdfBytes);
     expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfRaw).toContain("(Current status)");
+    expect(pdfRaw).not.toContain("(Action required)");
     expect(pdfRaw).toContain("(Responsibility)");
     expect(pdfRaw).toContain("(Start date)");
     expect(pdfRaw).not.toContain("PRIORITY NOT SET");

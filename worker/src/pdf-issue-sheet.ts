@@ -46,17 +46,24 @@ export interface CardPlan {
   readonly file: string;
 }
 
-export function planCard(row: SiteIssueRow): CardPlan {
-  const valueW = CW - 32 - LABEL_W;
-  const title = wrap(row.issue, "B", 13, CW - 32);
+function cardFields(row: SiteIssueRow, valueW: number): Array<readonly [string, readonly string[]]> {
+  const wrapCell = (val: string): readonly string[] => (val !== "" ? wrap(val, "R", BODY_SIZE, valueW) : [""]);
   const status = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "");
   const fields: Array<readonly [string, readonly string[]]> = [];
   if (row.impact.trim() !== "") fields.push(["Impact", wrap(row.impact, "R", BODY_SIZE, valueW)]);
-  fields.push([row.resolved === 1 ? "How it closed" : "Current status", status !== "" ? wrap(status, "R", BODY_SIZE, valueW) : [""]]);
-  const resp = row.responsibility.trim();
-  fields.push(["Responsibility", resp !== "" ? wrap(resp, "R", BODY_SIZE, valueW) : [""]]);
+  fields.push([row.resolved === 1 ? "How it closed" : "Current status", wrapCell(status)]);
+  const actionReq = (row.action_required ?? "").trim();
+  if (actionReq !== "") fields.push(["Action required", wrap(actionReq, "R", BODY_SIZE, valueW)]);
+  fields.push(["Responsibility", wrapCell(row.responsibility.trim())]);
   const rawDate = (row.opened_on || row.timeline || "").trim();
   fields.push(["Start date", [rawDate !== "" ? formatShortDate(rawDate) : ""]]);
+  return fields;
+}
+
+export function planCard(row: SiteIssueRow): CardPlan {
+  const valueW = CW - 32 - LABEL_W;
+  const title = wrap(row.issue, "B", 13, CW - 32);
+  const fields = cardFields(row, valueW);
   const file = row.photo_key !== "" ? plain(row.attachment_name || "Site file") : "";
   const fieldsH = fields.reduce((h, [, lines]) => h + lines.length * BODY_LH + 5, 0);
   const height = 52 + title.length * 16.5 + fieldsH + (file !== "" ? 26 : 0);

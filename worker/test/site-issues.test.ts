@@ -897,6 +897,7 @@ describe("standalone variqo-site-issues worker", () => {
         responsibility: "",
         impact: "",
         current_status: "",
+        action_required: "",
       },
     });
     expect(created.status).toBe(200);
@@ -907,6 +908,7 @@ describe("standalone variqo-site-issues worker", () => {
     expect(saved["responsibility"]).toBe("");
     expect(saved["impact"]).toBe("");
     expect(saved["current_status"]).toBe("");
+    expect(saved["action_required"]).toBe("");
     expect(saved["aging_days"]).toBe(0);
 
     const fetched = await apiCall("GET", "/api/v2/forms/site_issues?site=Site%20BlankCheck", { email: "admin@example.com" });
@@ -930,6 +932,7 @@ describe("standalone variqo-site-issues worker", () => {
     expect(pdfRaw.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfRaw).toContain("(Culvert slab reinforcement detail awaited)");
     expect(pdfRaw).toContain("(Current status)");
+    expect(pdfRaw).not.toContain("(Action required)");
     expect(pdfRaw).toContain("(Responsibility)");
     expect(pdfRaw).toContain("(Start date)");
     expect(pdfRaw).not.toContain("PRIORITY NOT SET");
@@ -961,6 +964,30 @@ describe("standalone variqo-site-issues worker", () => {
     expect(clearedEntry["opened_on"]).toBe("");
     expect(clearedEntry["timeline"]).toBeNull();
     expect(clearedEntry["aging_days"]).toBe(0);
+
+    // Save optional action_required and verify it persists and renders in PDF
+    const withAction = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "admin@example.com",
+      body: {
+        site_name: "Site BlankCheck",
+        issue: "Dated issue",
+        action_required: "Issue revised BBS by Friday",
+        supersedes: clearedEntry["entry_id"],
+      },
+    });
+    expect(withAction.status).toBe(200);
+    expect((withAction.body["entry"] as Record<string, unknown>)["action_required"]).toBe("Issue revised BBS by Friday");
+
+    const pdfWithActionRes = await handleRequest(
+      new Request("https://issues.example/api/v2/forms/site_issues/pdf?site=Site%20BlankCheck", {
+        headers: { "Cf-Access-Jwt-Assertion": adminJwt },
+      }),
+      TEST_ENV,
+      { now: () => NOW, keyFetcher: fakeKeyFetcher },
+    );
+    const pdfWithActionRaw = new TextDecoder("latin1").decode(await pdfWithActionRes.arrayBuffer());
+    expect(pdfWithActionRaw).toContain("(Action required)");
+    expect(pdfWithActionRaw).toContain("(Issue revised BBS by Friday)");
   });
 
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {

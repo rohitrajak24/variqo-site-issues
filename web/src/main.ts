@@ -160,6 +160,8 @@ function defaultSitesFor(member: MemberInfo): readonly string[] {
   return member.assignedSites ?? member.allowedSites ?? [];
 }
 
+const optStr = (v: string | undefined, fb = ""): string => v ?? fb;
+
 function offlineDraftRow(entry: SiteIssueInput, count: number, asOn: string, email: string): SiteIssueRow {
   return {
     entry_id: `OFFLINE-${count}`,
@@ -167,21 +169,22 @@ function offlineDraftRow(entry: SiteIssueInput, count: number, asOn: string, ema
     site_name: entry.site_name,
     issue: entry.issue,
     timeline: entry.timeline ?? asOn,
-    responsibility: entry.responsibility ?? "",
-    opened_on: entry.opened_on ?? asOn,
+    responsibility: optStr(entry.responsibility),
+    opened_on: optStr(entry.opened_on, asOn),
     criticality: entry.criticality ?? "",
-    impact: entry.impact ?? "",
-    current_status: entry.current_status ?? "",
-    ceo_name: entry.ceo_name ?? "",
-    gm_planning: entry.gm_planning ?? "",
+    impact: optStr(entry.impact),
+    current_status: optStr(entry.current_status),
+    action_required: optStr(entry.action_required),
+    ceo_name: optStr(entry.ceo_name),
+    gm_planning: optStr(entry.gm_planning),
     resolved: entry.resolved ?? 0,
     supersedes: entry.supersedes ?? null,
     entered_by: email,
     entered_utc: new Date().toISOString(),
-    photo_key: entry.photo_key ?? "",
+    photo_key: optStr(entry.photo_key),
     client_hold: entry.client_hold ?? 0,
-    attachment_name: entry.attachment_name ?? "",
-    attachment_mime: entry.attachment_mime ?? "",
+    attachment_name: optStr(entry.attachment_name),
+    attachment_mime: optStr(entry.attachment_mime),
     aging_days: 0,
   };
 }

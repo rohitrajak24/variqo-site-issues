@@ -28,6 +28,7 @@ export interface CardLayout {
   readonly issueLines: readonly string[];
   readonly impactLines: readonly string[];
   readonly statusLines: readonly string[];
+  readonly actionLines: readonly string[];
   readonly metaLines: readonly string[];
   readonly hasFile: boolean;
   readonly fileLabel: string;
@@ -210,14 +211,16 @@ export function measureCardLayout(row: SiteIssueRow): CardLayout {
   const impactLines = wrapText(`Impact: ${impactStr}`, 74);
   const statusStr = row.current_status.trim() || (row.resolved === 1 ? "Resolved and closed" : "Pending update");
   const statusLines = wrapText(`Current Status: ${statusStr}`, 74);
+  const actionStr = (row.action_required ?? "").trim();
+  const actionLines = actionStr !== "" ? wrapText(`Action Required: ${actionStr}`, 74) : [];
   const startDate = formatShortDate(row.opened_on || row.timeline || "-");
   const metaParts = [`Responsibility: ${row.responsibility || "-"}`, `Start Date: ${startDate}`];
   const metaLines = wrapText(metaParts.join("  |  "), 80);
   const hasFile = row.photo_key !== "";
   const fileLabel = `Open Attachment: ${row.attachment_name || "Site File"} ->`;
-  const bodyH = issueLines.length * 17 + impactLines.length * 14.5 + statusLines.length * 14.5 + metaLines.length * 13 + (hasFile ? 28 : 0);
+  const bodyH = issueLines.length * 17 + impactLines.length * 14.5 + statusLines.length * 14.5 + actionLines.length * 14.5 + metaLines.length * 13 + (hasFile ? 28 : 0);
   const gaps = 5 + 12;
-  return { cardH: Math.round(34 + 16 + bodyH + gaps), issueLines, impactLines, statusLines, metaLines, hasFile, fileLabel };
+  return { cardH: Math.round(34 + 16 + bodyH + gaps), issueLines, impactLines, statusLines, actionLines, metaLines, hasFile, fileLabel };
 }
 
 function drawLines(ops: string[], lines: readonly string[], x: number, y: number, opts: { readonly font: "F1" | "F2"; readonly size: number; readonly lh: number; readonly rgb: string }): number {
@@ -251,6 +254,9 @@ export function drawIssueCard(page: PageBuild, row: SiteIssueRow, index: number,
     curY = drawLines(ops, layout.impactLines, bx, curY + 2, { font: "F1", size: 10.8, lh: 14.5, rgb: "0.22 0.25 0.30" });
   }
   curY = drawLines(ops, layout.statusLines, bx, curY + 2, { font: "F1", size: 10.8, lh: 14.5, rgb: "0.14 0.16 0.20" });
+  if (layout.actionLines.length > 0) {
+    curY = drawLines(ops, layout.actionLines, bx, curY + 2, { font: "F1", size: 10.8, lh: 14.5, rgb: "0.14 0.16 0.20" });
+  }
   curY = drawLines(ops, layout.metaLines, bx, curY + 3, { font: "F1", size: 9.5, lh: 13, rgb: "0.35 0.39 0.45" });
 
   if (layout.hasFile) {

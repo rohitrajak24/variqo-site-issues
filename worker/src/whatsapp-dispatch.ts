@@ -111,6 +111,9 @@ export function formatInstantIssueAlert(
   if (entry.impact !== "") {
     lines.push(`*Impact:* ${entry.impact}`);
   }
+  if (entry.action_required !== "") {
+    lines.push(`*Action Required:* ${entry.action_required}`);
+  }
   lines.push(`*Updated by:* ${entry.entered_by}`);
   const templateParams = [
     sanitizeParam(`[${label}] ${entry.site_name} (${asOnIso})`, 140),
@@ -346,6 +349,7 @@ export async function dispatchTestPing(
     criticality: "Medium",
     impact: "Test message — no site action required",
     current_status: "Connected to https://tools.variqo.in/issues/",
+    action_required: "",
     ceo_name: channel.ceo_name,
     gm_planning: "Planning GM",
     resolved: 0,

@@ -18,6 +18,7 @@ interface TargetDeleteRow {
   readonly criticality: string;
   readonly impact: string;
   readonly current_status: string;
+  readonly action_required: string;
   readonly ceo_name: string;
   readonly gm_planning: string;
   readonly resolved: number;
@@ -117,6 +118,7 @@ export async function deleteSiteIssue(
         prev.client_hold,
         prev.attachment_name,
         prev.attachment_mime,
+        prev.action_required ?? "",
       ),
     db.prepare(auditLogInsertSql).bind(nowUtc, member.email, "issue_deleted", `${prev.site_name}/${delId}`, detail),
     db.prepare(siteIssueApprovalInvalidateSql).bind(prev.site_name, istToday(now)),

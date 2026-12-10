@@ -24,6 +24,7 @@ const HIGH_ROW: SiteIssueRow = {
   criticality: "High",
   impact: "2 days concreting hold",
   current_status: "Awaiting IFC signature",
+  action_required: "",
   ceo_name: "Mr. Pawan Saluja",
   gm_planning: "Mr. Rakesh More",
   resolved: 0,

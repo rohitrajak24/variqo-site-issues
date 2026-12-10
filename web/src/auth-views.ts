@@ -181,6 +181,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   issue: "Issue",
   criticality: "Priority",
   current_status: "Status",
+  action_required: "Action required",
   responsibility: "Responsibility",
   impact: "Impact",
   opened_on: "Start date",

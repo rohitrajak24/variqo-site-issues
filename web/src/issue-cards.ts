@@ -133,6 +133,14 @@ function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
       el("p", {}, [statusText]),
     ]),
   );
+  if (row.action_required !== "") {
+    body.push(
+      el("div", { class: "issue-action-required" }, [
+        el("span", { class: "k" }, ["Action required"]),
+        el("p", {}, [row.action_required]),
+      ]),
+    );
+  }
   body.push(cardFacts(row, opts));
   if (row.photo_key) {
     body.push(

@@ -241,6 +241,7 @@ export function populateFormValues(form: HTMLFormElement, row: SiteIssueRow): vo
   setValue(form, "responsibility", row.responsibility);
   setValue(form, "impact", row.impact);
   setValue(form, "current_status", row.current_status);
+  setValue(form, "action_required", row.action_required);
   setValue(form, "ceo_name", row.ceo_name);
   setValue(form, "gm_planning", row.gm_planning);
   setValue(form, "photo_key", row.photo_key ?? "");

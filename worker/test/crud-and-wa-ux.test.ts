@@ -357,6 +357,7 @@ DBM (MT): 4000 / 1500 / 200`;
           responsibility: "R. Sharma",
           impact: "Concreting halted",
           current_status: "Vendor arriving today",
+          action_required: "Deploy standby batching unit",
           opened_on: "2026-12-03",
           photo_key: "",
           resolved: 0,
@@ -380,6 +381,7 @@ DBM (MT): 4000 / 1500 / 200`;
     expect(updDetail.changes["issue"]).toEqual({ from: "Batching plant sensor typo", to: "Batching plant load cell faulty" });
     expect(updDetail.changes["criticality"]).toEqual({ from: "Medium", to: "High" });
     expect(updDetail.changes["responsibility"]).toEqual({ from: "Old Owner", to: "R. Sharma" });
+    expect(updDetail.changes["action_required"]).toEqual({ from: "", to: "Deploy standby batching unit" });
     expect(updDetail.changes["photo_key"]).toEqual({ from: "PK_TEST_1234", to: "" });
 
     // Resolve -> Reopen -> audit actions verified

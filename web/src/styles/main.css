@@ -1331,7 +1331,8 @@ textarea {
 }
 
 .issue-impact .k,
-.issue-status .k {
+.issue-status .k,
+.issue-action-required .k {
   display: block;
   font-size: 0.75rem;
   font-weight: 500;
@@ -1339,7 +1340,8 @@ textarea {
   margin-bottom: 2px;
 }
 
-.issue-status {
+.issue-status,
+.issue-action-required {
   padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--surface-2);
@@ -1347,11 +1349,14 @@ textarea {
 }
 
 .issue-card.is-checked .issue-status,
-.issue-card.is-resolved .issue-status {
+.issue-card.is-resolved .issue-status,
+.issue-card.is-checked .issue-action-required,
+.issue-card.is-resolved .issue-action-required {
   background: var(--surface);
 }
 
-.issue-status p {
+.issue-status p,
+.issue-action-required p {
   font-size: 0.9375rem;
   overflow-wrap: anywhere;
 }
@@ -3599,7 +3604,7 @@ h2 {
 /* ---------- Site ledger: every open issue, one band per site, typed into like a sheet ---------- */
 
 .ledger {
-  --lcols: 104px minmax(0, 2.2fr) minmax(0, 1.1fr) minmax(0, 2fr) 72px 108px;
+  --lcols: 104px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.5fr) 72px 108px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -4126,7 +4131,8 @@ h2 {
       "prio age actions"
       "issue issue issue"
       "who who who"
-      "status status status";
+      "status status status"
+      "action action action";
     gap: 2px 8px;
     padding: 10px 10px 12px;
   }
@@ -4135,6 +4141,7 @@ h2 {
   .lcol-issue { grid-area: issue; }
   .lcol-who { grid-area: who; }
   .lcol-status { grid-area: status; }
+  .lcol-action { grid-area: action; }
   .lcol-age { grid-area: age; }
   .lrow-actions { grid-area: actions; }
 

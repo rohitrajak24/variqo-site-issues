@@ -91,6 +91,7 @@ function issueEntryOf(form: HTMLFormElement, supersedes: string | null, asOn: st
     criticality: critRaw as IssueCriticality,
     impact: cleanSingleLine(valueOf(form, "impact")),
     current_status: cleanSingleLine(valueOf(form, "current_status")),
+    action_required: cleanSingleLine(valueOf(form, "action_required")),
     ceo_name: cleanSingleLine(valueOf(form, "ceo_name")),
     gm_planning: cleanSingleLine(valueOf(form, "gm_planning")),
     resolved: 0,
@@ -212,6 +213,7 @@ function resetComposerFields(
   setValue(formRef, "responsibility", "");
   setValue(formRef, "impact", "");
   setValue(formRef, "current_status", "");
+  setValue(formRef, "action_required", "");
   setValue(formRef, "ceo_name", "");
   setValue(formRef, "gm_planning", defaultGm);
   setValue(formRef, "photo_key", "");
@@ -364,6 +366,7 @@ function assembleComposerForm(parts: {
   readonly photoNode: HTMLElement;
   readonly routingNode: HTMLElement;
   readonly statusField: HTMLElement;
+  readonly actionRequiredField: HTMLElement;
   readonly statusChips: HTMLElement;
   readonly impactField: HTMLElement;
   readonly impactChips: HTMLElement;
@@ -393,6 +396,7 @@ function assembleComposerForm(parts: {
       el("div", { class: "status-field-head" }, [el("span", {}, ["What's happening now (optional)"]), parts.noChangeBtn]),
       parts.statusChips,
       parts.statusField,
+      parts.actionRequiredField,
       parts.photoNode,
     ]),
     parts.routingNode,
@@ -453,6 +457,7 @@ function buildComposerInputs(
   const photoUi = buildSplitMediaControl(opts.getForm, opts.uploadPhoto, opts.message);
   const issueField = field("What is the issue?", autoTextarea({ name: "issue", required: "", placeholder: "e.g. Pier P14 drawing revision not received", enterkeyhint: "next" }));
   const statusInput = autoTextarea({ name: "current_status", placeholder: "e.g. Consultant promised the drawing by 5 pm today", enterkeyhint: "done" });
+  const actionRequiredField = field("Action required (optional)", autoTextarea({ name: "action_required", placeholder: "e.g. Issue revised drawing by Friday", enterkeyhint: "next" }));
   const impactInput = el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "e.g. Pier cap crew idle, 4-day delay", enterkeyhint: "next" }) as HTMLInputElement;
   const statusChips = buildChipStrip(STATUS_PRESET_CHIPS, () => statusInput, "status-chip");
   const impactChips = buildChipStrip(IMPACT_PRESET_CHIPS, () => impactInput, "impact-chip");
@@ -462,7 +467,7 @@ function buildComposerInputs(
     if (statusInput.value.trim() === "") statusInput.value = "Still open — follow-up ongoing (no change)";
     opts.getForm().requestSubmit();
   }, { "data-action": "quick-no-change", hidden: "" });
-  return { crit, routing, siteUi, respUi, timelineUi, photoUi, issueField, statusInput, impactInput, statusChips, impactChips, noChangeBtn };
+  return { crit, routing, siteUi, respUi, timelineUi, photoUi, issueField, statusInput, actionRequiredField, impactInput, statusChips, impactChips, noChangeBtn };
 }
 
 function createComposerEls() {
@@ -507,7 +512,7 @@ export function issueComposerBlock(
   });
 
   const formRef = assembleComposerForm({
-    ...base, noChangeBtn: ui.noChangeBtn, siteNode: ui.siteUi.node, critNode: ui.crit.node, respNode: ui.respUi.node, timelineNode: ui.timelineUi.node, photoNode: ui.photoUi.node, routingNode: ui.routing.node, statusField: ui.statusInput, statusChips: ui.statusChips.node, impactField: ui.impactInput, impactChips: ui.impactChips.node, issueField: ui.issueField,
+    ...base, noChangeBtn: ui.noChangeBtn, siteNode: ui.siteUi.node, critNode: ui.crit.node, respNode: ui.respUi.node, timelineNode: ui.timelineUi.node, photoNode: ui.photoUi.node, routingNode: ui.routing.node, statusField: ui.statusInput, actionRequiredField: ui.actionRequiredField, statusChips: ui.statusChips.node, impactField: ui.impactInput, impactChips: ui.impactChips.node, issueField: ui.issueField,
   });
   ref.form = formRef;
   let supersedes: string | null = null;

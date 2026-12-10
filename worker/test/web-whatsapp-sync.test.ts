@@ -471,4 +471,71 @@ async function seedMultiSiteCronRoster(): Promise<string> {
     expect(vinay0930).not.toContain("LBG");
     expect(vinay0930).not.toContain("SAB — Site Issue Sheet");
   });
+
+  it("syncs optional action_required bidirectionally across Web, WhatsApp, status update & resolve", async () => {
+    await resetMutableSyncTables();
+    await seedRoster();
+    const { sent, fetcher } = makeWaCapture();
+    const waEnv = localEnv("partner@variqo.in");
+
+    // 1. Web creates issue WITHOUT action_required (not compulsory)
+    const createRes = await apiJson("/api/v2/forms/site_issues", "amit.slb@variqo.in", {
+      method: "POST",
+      body: { site_name: "SLB", issue: "Steel bar testing pending" },
+    });
+    expect(createRes.status).toBe(200);
+    const id1 = ((await createRes.json()) as { entry: { entry_id: string } }).entry.entry_id;
+
+    // 2. Site team edits Action Required via WhatsApp (list length <= 10)
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waBtn(`iss_edit_menu:${id1}`, "Edit Issue"));
+    const editRows = sent.at(-1)?.listIds ?? [];
+    expect(editRows.length).toBeLessThanOrEqual(10);
+    expect(editRows).toContain(`iss_fld:${id1}:action_required`);
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waList(`iss_fld:${id1}:action_required`, "Action Required"));
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waTxt("Release bolt batch today"));
+    expect(sent.at(-1)?.textBody).toContain("Updated Action Required on SLB");
+
+    // 3. Picking issue on WhatsApp displays Action Required & Web GET reflects it immediately
+    const id2 = sent.at(-1)?.buttonIds.find((b) => b.startsWith("iss_edit_menu:"))?.slice(14) ?? "";
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waList(`iss_pick:${id2}`, "SLB: Steel bar testing pending"));
+    expect(sent.at(-1)?.textBody).toContain("Action Required: Release bolt batch today");
+    const web1 = (await (await apiJson("/api/v2/forms/site_issues?site=SLB", "rohit.rajak@variqo.in")).json()) as {
+      rows: Array<{ entry_id: string; action_required: string }>;
+    };
+    expect(web1.rows.find((r) => r.entry_id === id2)?.action_required).toBe("Release bolt batch today");
+
+    // 4. WhatsApp Status Update preserves action_required
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waBtn(`iss_upd:${id2}`, "Update Status"));
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waTxt("Dispatched from vendor"));
+    const web2 = (await (await apiJson("/api/v2/forms/site_issues?site=SLB", "rohit.rajak@variqo.in")).json()) as {
+      rows: Array<{ entry_id: string; issue: string; action_required: string; current_status: string }>;
+    };
+    const row2 = web2.rows.find((r) => r.issue === "Steel bar testing pending");
+    expect(row2?.current_status).toBe("Dispatched from vendor");
+    expect(row2?.action_required).toBe("Release bolt batch today");
+
+    // 5. 'none' clears Action Required cleanly, and WhatsApp Resolve preserves action_required
+    const id3 = row2!.entry_id;
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waList(`iss_fld:${id3}:action_required`, "Action Required"));
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waTxt("none"));
+    const web3 = (await (await apiJson("/api/v2/forms/site_issues?site=SLB", "rohit.rajak@variqo.in")).json()) as {
+      rows: Array<{ entry_id: string; issue: string; action_required: string }>;
+    };
+    const row3 = web3.rows.find((r) => r.issue === "Steel bar testing pending")!;
+    expect(row3.action_required).toBe("");
+
+    // Re-add on Web and resolve on WhatsApp -> resolved row keeps action_required
+    const id4Res = await apiJson("/api/v2/forms/site_issues", "amit.slb@variqo.in", {
+      method: "POST",
+      body: { site_name: "SLB", issue: "Steel bar testing pending", action_required: "Close gate pass", supersedes: row3.entry_id },
+    });
+    const id4 = ((await id4Res.json()) as { entry: { entry_id: string } }).entry.entry_id;
+    await postWa(waEnv, fetcher, PHONES.amitSlb, waBtn(`iss_res:${id4}`, "Mark Resolved"));
+    const webResolved = (await (await apiJson("/api/v2/forms/site_issues?site=SLB&include_resolved=1", "rohit.rajak@variqo.in")).json()) as {
+      rows: Array<{ issue: string; resolved: number; action_required: string }>;
+    };
+    const resolvedRow = webResolved.rows.find((r) => r.issue === "Steel bar testing pending");
+    expect(resolvedRow?.resolved).toBe(1);
+    expect(resolvedRow?.action_required).toBe("Close gate pass");
+  });
 });

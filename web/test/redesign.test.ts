@@ -20,6 +20,7 @@ const BASE: SiteIssueRow = {
   criticality: "High",
   impact: "Pier cap crew idle",
   current_status: "Consultant promised by 5 pm",
+  action_required: "Approve drawing by 5 pm",
   ceo_name: "Mr. Pawan Saluja",
   gm_planning: "Mr. Rakesh More",
   resolved: 0,
@@ -175,6 +176,7 @@ describe("redesigned issues workspace", () => {
     expect(values).toContain("Pond Ash Approval Pending");
     expect(values).toContain("WMM & HM Plant Setup Pending");
     expect(values).toContain("Awaiting approval");
+    expect(values).toContain("Approve drawing by 5 pm");
     expect(values).toContain("Mr. Ramakant Sagar");
     const bands = [...ledger.querySelectorAll("[data-ledger-site]")].map((n) => n.getAttribute("data-ledger-site"));
     expect(bands).toEqual(["MP Ujjain", "SLB"]);
@@ -225,11 +227,18 @@ describe("redesigned issues workspace", () => {
     expect(saved[0]).toMatchObject({ current_status: "RFI sent to IE", supersedes: "E_OLD", resolved: 0, site_name: "SLB" });
     expect(row.dataset["entryRow"]).toBe("E_SAVED");
 
+    const actionBox = row.querySelector('textarea[data-field="action_required"]') as HTMLTextAreaElement;
+    actionBox.value = "  Issue IFC drawings by Friday ";
+    actionBox.dispatchEvent(new Event("change"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(saved[1]).toMatchObject({ action_required: "Issue IFC drawings by Friday", supersedes: "E_SAVED", site_name: "SLB" });
+
     // A blank issue title is refused rather than saved.
     const title = row.querySelector('textarea[data-field="issue"]') as HTMLTextAreaElement;
     title.value = "  ";
     title.dispatchEvent(new Event("change"));
-    expect(saved.length).toBe(1);
+    expect(saved.length).toBe(2);
     expect(title.value).toBe(BASE.issue);
 
     // Quick add on a tracked site with no open issues.
@@ -239,7 +248,7 @@ describe("redesigned issues workspace", () => {
     add.dispatchEvent(new Event("submit", { cancelable: true }));
     await Promise.resolve();
     await Promise.resolve();
-    expect(saved[1]).toMatchObject({ site_name: "DBK", issue: "Launcher idle", criticality: "High", opened_on: "2026-12-08", resolved: 0 });
+    expect(saved[2]).toMatchObject({ site_name: "DBK", issue: "Launcher idle", criticality: "High", opened_on: "2026-12-08", resolved: 0 });
     expect(notices).toContain("Added: new issue at DBK");
 
     // Delete asks first, then removes.

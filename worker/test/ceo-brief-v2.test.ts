@@ -21,6 +21,7 @@ const SAMPLE_OPEN_HIGH: SiteIssueRow = {
   criticality: "High",
   impact: "2 days concreting delay on Pier P14",
   current_status: "Awaiting signed IFC revision",
+  action_required: "Approve drawing today",
   ceo_name: "Mr. Pawan Saluja",
   gm_planning: "Mr. Rakesh More",
   resolved: 0,
@@ -94,6 +95,8 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     expect(pdf).toContain("pier_p14_rfi.pdf");
     expect(pdf).toContain("(Impact)");
     expect(pdf).toContain("(Current status)");
+    expect(pdf).toContain("(Action required)");
+    expect(pdf).toContain("(Approve drawing today)");
     expect(pdf).toContain("(Responsibility)");
     expect(pdf).toContain("(Start date)");
     expect(pdf).toContain("(Monday, 7 December 2026)");

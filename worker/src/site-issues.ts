@@ -49,6 +49,7 @@ export interface SiteIssueRow {
   readonly criticality: "" | "High" | "Medium" | "Low";
   readonly impact: string;
   readonly current_status: string;
+  readonly action_required: string;
   readonly ceo_name: string;
   readonly gm_planning: string;
   readonly resolved: 0 | 1;
@@ -73,6 +74,7 @@ interface TargetIssueRow {
   readonly criticality: "" | "High" | "Medium" | "Low";
   readonly impact: string;
   readonly current_status: string;
+  readonly action_required: string;
   readonly ceo_name: string;
   readonly gm_planning: string;
   readonly resolved: 0 | 1;
@@ -124,6 +126,7 @@ function normalizeRow(
     ...rest,
     timeline: unset ? null : rest.timeline,
     opened_on: openedOn,
+    action_required: rest.action_required ?? "",
     client_hold: rest.client_hold === 1 ? 1 : 0,
     attachment_name: rest.attachment_name ?? "",
     attachment_mime: rest.attachment_mime ?? "",
@@ -342,6 +345,7 @@ async function recordIssueAudit(opts: {
     criticality: entry.criticality,
     impact: entry.impact,
     current_status: entry.currentStatus,
+    action_required: entry.actionRequired,
     ceo_name: entry.ceoName,
     gm_planning: entry.gmPlanning,
     resolved: entry.resolved,
@@ -375,6 +379,7 @@ function buildSavedIssueRow(
     criticality: entry.criticality,
     impact: entry.impact,
     current_status: entry.currentStatus,
+    action_required: entry.actionRequired,
     ceo_name: entry.ceoName,
     gm_planning: entry.gmPlanning,
     resolved: entry.resolved,
@@ -407,7 +412,7 @@ export async function saveSiteIssue(
         entryId, meta.issueKey, targetSite, entry.issue, entry.timeline, entry.responsibility,
         meta.openedOn, entry.criticality, entry.impact, entry.currentStatus, entry.ceoName, entry.gmPlanning,
         entry.resolved, entry.supersedes, member.email, nowUtc, meta.photoKey, meta.clientHold,
-        meta.attachmentName, meta.attachmentMime, meta.startDateUnset,
+        meta.attachmentName, meta.attachmentMime, meta.startDateUnset, entry.actionRequired,
       )
       .run();
   } catch (err) {
@@ -437,8 +442,9 @@ export async function toggleIssueHold(
   const entryId = newEntryId("SI", now);
   const nowUtc = now.toISOString();
   const unset = prev.start_date_unset === 1;
+  const actionReq = prev.action_required ?? "";
   await db.batch([
-    db.prepare(siteIssuesInsertSql).bind(entryId, prev.issue_key, prev.site_name, prev.issue, prev.timeline, prev.responsibility, prev.opened_on, prev.criticality, prev.impact, prev.current_status, prev.ceo_name, prev.gm_planning, prev.resolved, prev.entry_id, member.email, nowUtc, prev.photo_key, hold, prev.attachment_name, prev.attachment_mime, unset ? 1 : 0),
+    db.prepare(siteIssuesInsertSql).bind(entryId, prev.issue_key, prev.site_name, prev.issue, prev.timeline, prev.responsibility, prev.opened_on, prev.criticality, prev.impact, prev.current_status, prev.ceo_name, prev.gm_planning, prev.resolved, prev.entry_id, member.email, nowUtc, prev.photo_key, hold, prev.attachment_name, prev.attachment_mime, unset ? 1 : 0, actionReq),
     db.prepare(auditLogInsertSql).bind(nowUtc, member.email, hold === 1 ? "issue_held" : "issue_released", `${prev.site_name}/${entryId}`, JSON.stringify({ issue_key: prev.issue_key, issue: prev.issue, client_hold: hold })),
     db.prepare(siteIssueApprovalInvalidateSql).bind(prev.site_name, istToday(now)),
   ]);
@@ -456,6 +462,7 @@ export async function toggleIssueHold(
       criticality: prev.criticality,
       impact: prev.impact,
       current_status: prev.current_status,
+      action_required: actionReq,
       ceo_name: prev.ceo_name,
       gm_planning: prev.gm_planning,
       resolved: prev.resolved,
