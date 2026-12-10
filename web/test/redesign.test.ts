@@ -62,19 +62,32 @@ describe("redesigned issues workspace", () => {
     expect(card.querySelector('[data-group="todo"] [data-entry="E_OLD"]')).not.toBeNull();
     expect(card.querySelector('[data-group="checked"] [data-entry="E_NEW"]')).not.toBeNull();
     expect(card.querySelector("[data-kpi]")).toBeNull();
+    expect(card.querySelector('[data-checkin] button[data-action="open-composer"]')).not.toBeNull();
+    expect(card.querySelector(".composer-launcher")).toBeNull();
+    const firstCardHtml = card.querySelector('[data-entry="E_OLD"]')?.innerHTML ?? "";
+    expect(firstCardHtml.indexOf("issue-action-required")).toBeGreaterThan(-1);
+    expect(firstCardHtml.indexOf("issue-action-required")).toBeLessThan(firstCardHtml.indexOf("issue-status"));
   });
 
   it("leaves responsibility blank by default when logging a new issue and keeps typed owner on site change", () => {
     const card = siteIssuesCard(LIST, true, { save: async () => BASE, reload: () => {} }, ["SLB"]);
     (card.querySelector('button[data-action="open-composer"]') as HTMLButtonElement).click();
+    const moreDrawer = card.querySelector('[data-drawer="more-fields"]') as HTMLDetailsElement;
+    expect(moreDrawer.open).toBe(false);
+    expect(card.querySelector('textarea[name="action_required"]')?.closest('[data-drawer="more-fields"]')).toBeNull();
     const owner = card.querySelector('input[name="responsibility"]') as HTMLInputElement;
     expect(owner.value).toBe("");
     owner.value = "R. Verma";
     owner.dispatchEvent(new Event("input"));
+    expect(moreDrawer.querySelector(".more-drawer-count")?.textContent).toBe("1 added");
     const site = card.querySelector('input[name="site_name"]') as HTMLInputElement;
     site.value = "SLB";
     site.dispatchEvent(new Event("input"));
     expect(owner.value).toBe("R. Verma");
+
+    // Full Edit expands the secondary details drawer automatically
+    (card.querySelector('[data-entry="E_OLD"] button[data-action="edit-issue"]') as HTMLButtonElement).click();
+    expect(moreDrawer.open).toBe(true);
   });
 
   it("opens admins on Overview and jumps to Issues when a number is tapped", async () => {
@@ -91,6 +104,11 @@ describe("redesigned issues workspace", () => {
     expect(issues.hidden).toBe(true);
     const hero = overview.querySelector('[data-card="overview-hero"]') as HTMLElement;
     expect(hero.querySelector("[data-kpi-strip]")).not.toBeNull();
+    const spotlight = overview.querySelector('[data-card="crux-spotlight"]') as HTMLElement;
+    expect(spotlight).not.toBeNull();
+    const spotlightFirst = spotlight.querySelector("[data-spotlight-entry]") as HTMLElement;
+    expect(spotlightFirst.dataset["spotlightEntry"]).toBe("E_OLD");
+    expect(spotlightFirst.textContent).toContain("Approve drawing by 5 pm");
     expect(overview.querySelector('[data-card="site-ledger"]')).not.toBeNull();
     (overview.querySelector('button[data-kpi="high"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
@@ -102,6 +120,9 @@ describe("redesigned issues workspace", () => {
     (note.querySelector('button[data-action="clear-filters"]') as HTMLButtonElement).click();
     expect(issues.querySelectorAll("[data-entry]").length).toBe(2);
     expect(note.hidden).toBe(true);
+    (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
+    (spotlightFirst.querySelector('button[data-action="spotlight-open"]') as HTMLButtonElement).click();
+    expect(issues.hidden).toBe(false);
     expect(root.querySelector('button[data-mnav="issues"]')?.classList.contains("is-active")).toBe(true);
     (root.querySelector('button[data-mode-tab="admin"]') as HTMLButtonElement).click();
     expect((root.querySelector('[data-panel="admin"]') as HTMLElement).hidden).toBe(false);

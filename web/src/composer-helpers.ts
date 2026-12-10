@@ -226,6 +226,29 @@ export function buildResponsibilityField(knownOwners: readonly string[]): {
   };
 }
 
+export function buildMoreDetailsDrawer(
+  children: readonly HTMLElement[],
+  getFilledCount: () => number,
+): { readonly node: HTMLDetailsElement; readonly syncBadge: () => void } {
+  const countPill = el("span", { class: "more-drawer-count", hidden: "" }, []);
+  const node = el("details", { class: "composer-more-drawer", "data-drawer": "more-fields" }, [
+    el("summary", { class: "composer-more-summary" }, [
+      el("span", { class: "more-drawer-text" }, [
+        el("span", { class: "more-drawer-label" }, ["More details (optional)"]),
+        el("span", { class: "more-drawer-hint" }, ["Impact, Responsibility, Start date, Photo"]),
+      ]),
+      countPill,
+    ]),
+    el("div", { class: "composer-flat-group composer-more-body" }, children),
+  ]) as HTMLDetailsElement;
+  const syncBadge = (): void => {
+    const n = getFilledCount();
+    countPill.textContent = n > 0 ? `${n} added` : "";
+    countPill.hidden = n === 0;
+  };
+  return { node, syncBadge };
+}
+
 export function composerSection(title: string, children: readonly HTMLElement[]): HTMLElement {
   return el("div", { class: "composer-section" }, [
     el("div", { class: "composer-section-label" }, [title]),

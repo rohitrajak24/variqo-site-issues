@@ -196,7 +196,7 @@ export function buildSiteSubmitApprovalBar(opts: {
     submitBtn.disabled = site === "";
   };
   sync();
-  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl] : [badgeEl];
+  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl, el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"])] : [badgeEl, el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"])];
   const node = el("div", { class: "pdf-dispatch-bar", "data-card": "site-issue-submit-bar" }, [
     el("div", { class: "pdf-dispatch-status" }, statusKids),
     el("div", { class: "pdf-dispatch-actions" }, [submitBtn]),
@@ -275,7 +275,7 @@ export function buildIssuePdfDispatchBar(opts: IssueDispatchBarOpts): { readonly
 
   const { sendCeoBtn, testSelfBtn } = wireSendButtons(opts, opts.approvals, audSel, statusEl, sync);
   sync();
-  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl] : [badgeEl];
+  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl, el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"])] : [badgeEl, el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"])];
   const node = el("div", { class: "pdf-dispatch-bar", "data-card": "issue-pdf-dispatch" }, [
     el("div", { class: "pdf-dispatch-status" }, statusKids),
     el("div", { class: "pdf-dispatch-actions" }, [approveBtn, feedbackBtn, revokeBtn, submitBtn, audSel, sendCeoBtn, testSelfBtn]),

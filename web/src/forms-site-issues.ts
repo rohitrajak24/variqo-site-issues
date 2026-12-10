@@ -402,12 +402,11 @@ function buildSectionHeader(parts: {
   ]);
   const exportBar = el("div", { class: "export-bar" }, parts.exportControls);
   const titleKids: HTMLElement[] = [el("div", { class: "issues-title-meta" }, [el("h2", {}, [parts.isAdmin ? "All issues" : "Your site issues"]), parts.countPill])];
-  if (parts.onNewIssue !== null) {
-    titleKids.push(btn("btn btn-main btn-new", ["New issue"], parts.onNewIssue, { "data-action": "new-issue" }));
+  if (parts.isAdmin && parts.onNewIssue !== null) {
+    titleKids.push(btn("btn btn-main btn-new", ["+ Log issue"], parts.onNewIssue, { "data-action": "new-issue" }));
   }
-  const wide = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 760px)").matches;
-  const tools = el("details", { class: "list-tools", ...(parts.isAdmin && wide ? { open: "" } : {}) }, [
-    el("summary", {}, ["Search, filter and download"]),
+  const tools = el("details", { class: "list-tools" }, [
+    el("summary", {}, ["Filter, search & download"]),
     filterBar,
     exportBar,
   ]);
@@ -612,7 +611,7 @@ export function siteIssuesCard(
   const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: f.critGroup.node, countPill, exportControls: exp.controls, dispatchNode: exp.dispatchBar?.node ?? null, onNewIssue });
   redraw();
 
-  const children: HTMLElement[] = [isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on)];
+  const children: HTMLElement[] = [isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on, onNewIssue ?? undefined)];
   if (f.queueStrip !== null) children.push(f.queueStrip.node);
   if (editor !== null) children.push(editor.node);
   children.push(sectionHead, filterNote, actionMsg, listHost);

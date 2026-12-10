@@ -53,23 +53,26 @@ function attachmentHref(photoKey: string): string {
 
 function cardTags(row: SiteIssueRow, opts: CardOpts, checked: boolean): HTMLElement {
   const isResolved = row.resolved === 1;
-  const tags: HTMLElement[] = [el("span", { class: "site-pill" }, [row.site_name])];
+  const mainTags: HTMLElement[] = [el("span", { class: "site-pill" }, [row.site_name])];
   if (isResolved) {
-    tags.push(el("span", { class: "tag", "data-tone": "closed" }, ["Resolved"]));
+    mainTags.push(el("span", { class: "tag", "data-tone": "closed" }, ["Resolved"]));
   } else {
     if (row.criticality !== "") {
-      tags.push(el("span", { class: "tag", "data-tone": row.criticality.toLowerCase() }, [`${row.criticality} priority`]));
+      mainTags.push(el("span", { class: "tag", "data-tone": row.criticality.toLowerCase() }, [`${row.criticality} priority`]));
     }
     if (row.opened_on.trim() !== "") {
-      tags.push(el("span", { class: "tag", "data-tone": `age-${ageTone(row.aging_days)}` }, [`${row.aging_days} days`]));
+      mainTags.push(el("span", { class: "tag", "data-tone": `age-${ageTone(row.aging_days)}` }, [`${row.aging_days} days`]));
     }
   }
+  const stateTags: HTMLElement[] = [];
   if (opts.isAdmin && !isResolved) {
     const held = row.client_hold === 1;
-    tags.push(el("span", { class: "tag", "data-tone": held ? "held" : "queued" }, [held ? "Held from 10:00 brief" : "In 10:00 brief"]));
+    stateTags.push(el("span", { class: "tag", "data-tone": held ? "held" : "queued" }, [held ? "Held from 10:00 brief" : "In 10:00 brief"]));
   }
-  if (checked) tags.push(el("span", { class: "tag", "data-tone": "checked" }, ["Checked today"]));
-  return el("div", { class: "issue-tags" }, tags);
+  if (checked) stateTags.push(el("span", { class: "tag", "data-tone": "checked" }, ["Checked today"]));
+  const kids = [el("div", { class: "issue-tags-main" }, mainTags)];
+  if (stateTags.length > 0) kids.push(el("div", { class: "issue-tags-state" }, stateTags));
+  return el("div", { class: "issue-tags" }, kids);
 }
 
 function cardFacts(row: SiteIssueRow, opts: CardOpts): HTMLElement {
@@ -126,13 +129,6 @@ function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
     el("h3", { class: "issue-title", "data-label": "Issue" }, [row.issue]),
   ];
   if (row.impact !== "") body.push(el("p", { class: "issue-impact" }, [el("span", { class: "k" }, ["Impact"]), row.impact]));
-  const statusText = row.current_status || "No status written yet";
-  body.push(
-    el("div", { class: row.current_status ? "issue-status" : "issue-status is-empty" }, [
-      el("span", { class: "k" }, [isResolved ? "Closing note" : "Latest status"]),
-      el("p", {}, [statusText]),
-    ]),
-  );
   if (row.action_required !== "") {
     body.push(
       el("div", { class: "issue-action-required" }, [
@@ -141,6 +137,13 @@ function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
       ]),
     );
   }
+  const statusText = row.current_status || "Pending status update";
+  body.push(
+    el("div", { class: row.current_status ? "issue-status" : "issue-status is-empty" }, [
+      el("span", { class: "k" }, [isResolved ? "Closing note" : "Latest status"]),
+      el("p", {}, [statusText]),
+    ]),
+  );
   body.push(cardFacts(row, opts));
   if (row.photo_key) {
     body.push(
@@ -161,7 +164,7 @@ function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
   return el("article", attrs, body);
 }
 
-export function buildCheckinHeader(rows: readonly SiteIssueRow[], asOn: string): HTMLElement {
+export function buildCheckinHeader(rows: readonly SiteIssueRow[], asOn: string, onLogIssue?: () => void): HTMLElement {
   const open = rows.filter((r) => r.resolved === 0);
   const done = open.filter((r) => isCheckedToday(r, asOn)).length;
   const left = open.length - done;
@@ -171,10 +174,19 @@ export function buildCheckinHeader(rows: readonly SiteIssueRow[], asOn: string):
       : left === 0
         ? "All open issues are checked. Nothing else is needed today."
         : `Check the ${plural(left, "remaining issue")} before the 09:30 review. Tap No change if nothing moved.`;
+  const cta = onLogIssue !== undefined
+    ? [btn("btn btn-main checkin-cta", ["+ Log issue"], onLogIssue, { "data-action": "open-composer" })]
+    : [];
   return el("section", { class: "checkin", "data-checkin": "true" }, [
-    el("p", { class: "checkin-count" }, [
-      el("strong", {}, [String(done)]),
-      el("span", {}, [` of ${plural(open.length, "open issue")} checked today`]),
+    el("div", { class: "checkin-top" }, [
+      el("div", { class: "checkin-copy" }, [
+        el("p", { class: "checkin-count" }, [
+          el("strong", {}, [String(done)]),
+          el("span", {}, [` of ${plural(open.length, "open issue")} checked today`]),
+        ]),
+        el("span", { class: "wa-sync-pill" }, ["Synced with WhatsApp"]),
+      ]),
+      ...cta,
     ]),
     laneBar(done, open.length, "Issues checked today"),
     el("p", { class: "checkin-hint" }, [hint]),

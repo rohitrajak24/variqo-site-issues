@@ -2,7 +2,7 @@
 // PWA install, offline queue, and admin tools grouped under one Admin tab.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
 import { automationAdminCard, clientMessagesCard, clientRepliesPreview } from "./automation-view";
-import { routeCard } from "./overview-home";
+import { cruxSpotlightCard, routeCard } from "./overview-home";
 import { siteLedger, type LedgerActions } from "./site-ledger";
 import {
   createSiteIssuesApi,
@@ -280,18 +280,21 @@ function buildOverviewPanel(parts: {
   readonly clientMessages: readonly ClientWhatsappMessage[];
   readonly ledgerActions: LedgerActions;
   readonly onShowIssues: () => void;
+  readonly onLogIssue: () => void;
   readonly onSeeAllReplies: () => void;
 }): HTMLElement {
   const totals = parts.issuesCard.querySelector("[data-kpi-strip]");
   const tracked = parts.automationState?.compliance.sites.map((s) => s.site_name) ?? [];
   const ledger = siteLedger(parts.list, tracked, parts.ledgerActions);
+  const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
+  const replies = clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies);
+  const secondary = el("div", { class: "overview-secondary-grid" }, [...(queue instanceof HTMLElement ? [queue] : []), replies]);
   const kids: HTMLElement[] = [
     routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite),
+    cruxSpotlightCard(parts.list, parts.ledgerActions.onOpen, parts.onLogIssue),
     ledger.node,
+    secondary,
   ];
-  const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
-  if (queue instanceof HTMLElement) kids.push(queue);
-  kids.push(clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies));
   const panel = el("div", { class: "overview-home" }, kids);
   panel.addEventListener("click", (ev) => {
     const target = ev.target instanceof Element ? ev.target.closest("[data-kpi], [data-ceo-queue]") : null;
@@ -452,6 +455,10 @@ function buildAdminPanels(
       ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
     },
     onShowIssues: () => tabs.showTab("issues"),
+    onLogIssue: () => {
+      tabs.showTab("issues");
+      (card.querySelector('button[data-action="new-issue"], button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
+    },
     onSeeAllReplies: () => openDrawer("replies"),
   });
   return [tabs.panelFor("overview", [overview]), tabs.panelFor("issues", [card]), adminPanel];
@@ -501,7 +508,7 @@ async function renderDashboardScreen(
         return;
       }
       tabs.showTab("issues");
-      (root.querySelector('button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
+      (root.querySelector('button[data-action="new-issue"], button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
     },
   });
   tabs.attach(modeTabs, nav);

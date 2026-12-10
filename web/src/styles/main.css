@@ -1363,7 +1363,6 @@ textarea {
 
 .issue-status.is-empty p {
   color: var(--muted);
-  font-style: italic;
 }
 
 .issue-facts {
@@ -4530,4 +4529,416 @@ body {
   color: var(--ink);
   font-size: 0.85rem;
   font-weight: 500;
+}
+
+/* ==========================================================================
+   Hierarchy & Progressive Disclosure Pass (Dashboard Home, Issues, Form)
+   ========================================================================== */
+
+.wa-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--mark-soft);
+  border: 1px solid var(--mark-line);
+  color: var(--mark-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.wa-sync-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--mark);
+}
+
+.route-title-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.route-lead,
+.crux-head h3,
+.issues-title-meta h2,
+.composer-head h3 {
+  text-wrap: balance;
+}
+
+/* Admin Overview Crux Spotlight */
+.crux-spotlight {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+}
+
+.crux-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.crux-head-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.crux-head-copy h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.crux-count {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.crux-clear {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--ok-soft);
+  border: 1px solid var(--ok-line);
+  color: var(--ok);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.crux-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 900px) {
+  .crux-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.crux-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crux-item[data-criticality="High"] {
+  background: var(--high-soft);
+  border-color: var(--high-line);
+}
+
+.crux-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.crux-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.crux-issue {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.crux-action,
+.crux-status {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.crux-action {
+  color: var(--brand-text);
+  font-weight: 500;
+}
+
+.crux-k {
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.crux-action .crux-k {
+  color: var(--brand-text);
+}
+
+.crux-open-btn {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  font-weight: 600;
+}
+
+.overview-secondary-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 900px) {
+  .overview-secondary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+/* Site Team Check-In Hero + Primary CTA */
+.checkin-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.checkin-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.checkin-cta {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 480px) {
+  .checkin-cta {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Issue Cards: 4-Tier Crux Hierarchy (all-around border, zero side-only rail) */
+.issue-card::before {
+  display: none;
+}
+
+.issue-card {
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+}
+
+.issue-card[data-criticality="High"] {
+  border-color: var(--high-line);
+}
+
+.issue-card[data-criticality="Medium"] {
+  border-color: var(--med-line);
+}
+
+.issue-tags {
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+
+.issue-tags-main,
+.issue-tags-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.issue-title {
+  font-size: 1.125rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.issue-impact {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.issue-action-required {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-line);
+}
+
+.issue-action-required .k {
+  color: var(--brand-text);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.issue-action-required p {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.issue-status {
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.issue-status p {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.issue-facts {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  gap: 6px 14px;
+}
+
+.issue-facts dd {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.issue-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+/* Composer Progressive Disclosure */
+.composer-action-group {
+  margin-top: 2px;
+}
+
+.composer-more-drawer {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.composer-more-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.composer-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-drawer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.more-drawer-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.more-drawer-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.more-drawer-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--info-soft);
+  border: 1px solid var(--info-line);
+  color: var(--info);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.composer-more-body {
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.autofill-strip {
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* Site Ledger Crux Clarity */
+.ledger .lcell-issue {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ledger .lcell-action_required:not(:placeholder-shown) {
+  background: var(--brand-soft);
+  border-color: var(--brand-line);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.lrow[data-criticality="High"] {
+  background: color-mix(in srgb, var(--high-soft) 55%, var(--surface));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crux-item {
+    transition: none;
+  }
 }

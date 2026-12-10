@@ -84,10 +84,12 @@ function priorityOptions(current: IssueCriticality): HTMLSelectElement {
 }
 
 /** A borderless text box that saves on Enter or blur, and undoes on Escape. */
-function cellBox(field: TextField, value: string, label: string, multi: boolean): HTMLInputElement | HTMLTextAreaElement {
-  const box = multi
-    ? el("textarea", { class: `lcell lcell-${field}`, rows: "1", "aria-label": label, spellcheck: "true" })
-    : el("input", { class: `lcell lcell-${field}`, type: "text", "aria-label": label, autocomplete: "off" });
+function cellBox(field: TextField, value: string, label: string, multi: boolean, placeholder = ""): HTMLInputElement | HTMLTextAreaElement {
+  const attrs: Record<string, string> = multi
+    ? { class: `lcell lcell-${field}`, rows: "1", "aria-label": label, spellcheck: "true" }
+    : { class: `lcell lcell-${field}`, type: "text", "aria-label": label, autocomplete: "off" };
+  if (placeholder !== "") attrs["placeholder"] = placeholder;
+  const box = multi ? el("textarea", attrs) : el("input", attrs);
   box.value = value;
   box.dataset["field"] = field;
   box.dataset["original"] = value;
@@ -157,7 +159,7 @@ function saveCell(rowEl: HTMLElement, getRow: () => SiteIssueRow, setRow: (r: Si
 
 function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
   let row = start;
-  const rowEl = el("div", { class: "lrow", role: "row", "data-entry-row": row.entry_id });
+  const rowEl = el("div", { class: "lrow", role: "row", "data-entry-row": row.entry_id, "data-criticality": row.criticality || "Open" });
   const getRow = (): SiteIssueRow => row;
   const setRow = (r: SiteIssueRow): void => { row = r; };
   const prio = priorityOptions(row.criticality);
@@ -168,9 +170,9 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
   });
   const boxes = [
     cellBox("issue", row.issue, `Issue at ${row.site_name}`, true),
-    cellBox("responsibility", row.responsibility, "Responsibility", true),
-    cellBox("current_status", row.current_status, "Latest status", true),
-    cellBox("action_required", row.action_required, "Action required", true),
+    cellBox("responsibility", row.responsibility, "Responsibility", true, "Who follows up"),
+    cellBox("current_status", row.current_status, "Latest status", true, "Latest status"),
+    cellBox("action_required", row.action_required, "Action required", true, "Next action (optional)"),
   ];
   for (const box of boxes) {
     box.addEventListener("change", () => {
