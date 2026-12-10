@@ -69,25 +69,49 @@ describe("redesigned issues workspace", () => {
     expect(firstCardHtml.indexOf("issue-action-required")).toBeLessThan(firstCardHtml.indexOf("issue-status"));
   });
 
-  it("leaves responsibility blank by default when logging a new issue and keeps typed owner on site change", () => {
+  it("shows all issue fields directly on new issue without (optional) labels and hides details only in quick update", () => {
     const card = siteIssuesCard(LIST, true, { save: async () => BASE, reload: () => {} }, ["SLB"]);
     (card.querySelector('button[data-action="open-composer"]') as HTMLButtonElement).click();
-    const moreDrawer = card.querySelector('[data-drawer="more-fields"]') as HTMLDetailsElement;
-    expect(moreDrawer.open).toBe(false);
-    expect(card.querySelector('textarea[name="action_required"]')?.closest('[data-drawer="more-fields"]')).toBeNull();
+    const form = card.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    expect(card.querySelector('[data-drawer="more-fields"]')).toBeNull();
+    expect(card.querySelector(".timeline-expander")).toBeNull();
+
+    const detailsBlock = card.querySelector('[data-section="issue-details"]') as HTMLElement;
+    expect(detailsBlock).not.toBeNull();
+    expect(detailsBlock.hidden).toBe(false);
+
+    for (const sel of [
+      'textarea[name="action_required"]',
+      'textarea[name="current_status"]',
+      'input[name="impact"]',
+      'input[name="responsibility"]',
+      'input[name="timeline"]',
+      '[data-photo-input="true"]',
+    ]) {
+      const node = form.querySelector(sel);
+      expect(node, `missing ${sel}`).not.toBeNull();
+      expect(node?.closest("details"), `${sel} should not be inside a collapsed drawer`).toBeNull();
+    }
+
+    expect(form.textContent?.toLowerCase()).not.toContain("(optional)");
+    for (const inp of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input[placeholder], textarea[placeholder]")) {
+      expect(inp.placeholder.toLowerCase()).not.toContain("(optional)");
+    }
+
     const owner = card.querySelector('input[name="responsibility"]') as HTMLInputElement;
     expect(owner.value).toBe("");
     owner.value = "R. Verma";
     owner.dispatchEvent(new Event("input"));
-    expect(moreDrawer.querySelector(".more-drawer-count")?.textContent).toBe("1 added");
     const site = card.querySelector('input[name="site_name"]') as HTMLInputElement;
     site.value = "SLB";
     site.dispatchEvent(new Event("input"));
     expect(owner.value).toBe("R. Verma");
 
-    // Full Edit expands the secondary details drawer automatically
+    // Quick update hides extra details block to keep 5s focus; Full Edit shows it again
+    (card.querySelector('[data-entry="E_OLD"] button[data-action="update-issue"]') as HTMLButtonElement).click();
+    expect(detailsBlock.hidden).toBe(true);
     (card.querySelector('[data-entry="E_OLD"] button[data-action="edit-issue"]') as HTMLButtonElement).click();
-    expect(moreDrawer.open).toBe(true);
+    expect(detailsBlock.hidden).toBe(false);
   });
 
   it("opens admins on Overview and jumps to Issues when a number is tapped", async () => {

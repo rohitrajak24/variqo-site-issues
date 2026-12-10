@@ -174,7 +174,7 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
     cellBox("issue", row.issue, `Issue at ${row.site_name}`, true),
     cellBox("responsibility", row.responsibility, "Responsibility", true, "Who follows up"),
     cellBox("current_status", row.current_status, "Latest status", true, "Latest status"),
-    cellBox("action_required", row.action_required, "Action required", true, "Next action (optional)"),
+    cellBox("action_required", row.action_required, "Action required", true, "Next action"),
   ];
   for (const box of boxes) {
     box.addEventListener("change", () => {

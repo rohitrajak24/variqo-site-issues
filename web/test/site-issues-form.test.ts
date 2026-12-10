@@ -89,7 +89,7 @@ describe("standalone mobile daily site escalation issues UI", () => {
 
     expect(root.querySelectorAll("[data-entry]").length).toBe(2);
     expect(root.textContent).toContain("10 days");
-    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Start date blank (optional)");
+    expect(root.querySelector('[data-autofill="summary"]')?.textContent).toContain("Start date not set");
     expect(root.querySelector('[data-entry] [data-label="Issue"]')).not.toBeNull();
     expect(root.querySelector('[data-entry] .issue-action-required')?.textContent).toContain("Mobilize second rig");
 

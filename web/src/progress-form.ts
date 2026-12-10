@@ -183,7 +183,7 @@ function assembleProgressForm(parts: {
     el("div", { class: "composer-flat-group" }, [
       el("div", { class: "prog-cr-head" }, [parts.actHeadLabel, parts.addActBtn]),
       parts.actListHost,
-      field("Optional Note", el("input", { name: "remarks", type: "text", placeholder: "Key highlight or note for the day (optional)" })),
+      field("Highlight or note", el("input", { name: "remarks", type: "text", placeholder: "Key highlight or note for the day" })),
     ]),
     parts.errMsg,
     el("div", { class: "composer-actions" }, [parts.saveBtn]),

@@ -141,7 +141,15 @@ export function buildCriticalityControl(): { readonly node: HTMLElement; readonl
   };
   select.addEventListener("change", () => syncPills(select.value));
   const row = el("div", { class: "crit-pills", role: "group", "aria-label": "Criticality" }, [...pills.map((p) => p.button), select]);
-  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority (optional)"]), row]), syncPills };
+  return { node: el("div", { class: "form-field" }, [el("span", {}, ["Priority"]), row]), syncPills };
+}
+
+function timelineAgeDisplay(val: string, asOn: string): { readonly text: string; readonly tone: string } {
+  if (val === "") return { text: "Not set", tone: "muted" };
+  const days = agingDaysFrom(val, asOn);
+  const text = days === 0 ? "Started today" : `${days} ${days === 1 ? "day" : "days"} ago`;
+  const tone = days >= 14 ? "high" : days >= 7 ? "medium" : "ok";
+  return { text, tone };
 }
 
 export function buildTimelineControl(
@@ -150,22 +158,7 @@ export function buildTimelineControl(
   onChange: () => void,
 ): { readonly node: HTMLElement; readonly syncLabel: () => void } {
   const dateInput = el("input", { name: "timeline", type: "date", max: asOn, value: "" }) as HTMLInputElement;
-  const summaryEl = el("span", { class: "timeline-summary-text" }, ["Start date blank (optional)"]);
-  const syncLabel = (): void => {
-    const val = dateInput.value.trim();
-    if (val === "") {
-      summaryEl.textContent = "Start date blank (optional)";
-      return;
-    }
-    const days = agingDaysFrom(val, asOn);
-    summaryEl.textContent = days === 0 ? `Started today` : `Started ${val} (${days} ${days === 1 ? "day" : "days"} ago)`;
-  };
-  const fire = (): void => {
-    syncLabel();
-    onChange();
-  };
-  dateInput.addEventListener("input", fire);
-  dateInput.addEventListener("change", fire);
+  const agePill = el("span", { class: "timeline-age-pill", "data-tone": "muted" }, ["Not set"]);
   const chips: Array<readonly [string, number]> = [
     ["Today", 0],
     ["Yesterday", -1],
@@ -174,8 +167,9 @@ export function buildTimelineControl(
     ["15d ago", -15],
     ["30d ago", -30],
   ];
+  const offsetButtons: Array<{ readonly offset: number; readonly node: HTMLButtonElement }> = [];
   const clearChip = btn(
-    "date-chip",
+    "date-chip date-chip-clear",
     ["Clear"],
     () => {
       setValue(formAccessor(), "timeline", "");
@@ -183,25 +177,41 @@ export function buildTimelineControl(
     },
     { "data-date-clear": "true" },
   );
-  const chipNodes = [
-    clearChip,
-    ...chips.map(([label, offset]) =>
-      btn(
-        "date-chip",
-        [label],
-        () => {
-          setValue(formAccessor(), "timeline", addDaysIso(asOn, offset));
-          fire();
-        },
-        { "data-date-offset": String(offset) },
-      ),
-    ),
-  ];
-  const details = el("details", { class: "timeline-expander" }, [
-    el("summary", { class: "timeline-expander-summary" }, [summaryEl, el("span", { class: "timeline-change-pill" }, ["Change date"])]),
-    el("div", { class: "timeline-wrap" }, [dateInput, el("div", { class: "date-chips" }, chipNodes)]),
+  const syncLabel = (): void => {
+    const val = dateInput.value.trim();
+    const state = timelineAgeDisplay(val, asOn);
+    agePill.textContent = state.text;
+    agePill.dataset["tone"] = state.tone;
+    clearChip.hidden = val === "";
+    for (const item of offsetButtons) {
+      item.node.classList.toggle("is-active", val !== "" && val === addDaysIso(asOn, item.offset));
+    }
+  };
+  const fire = (): void => {
+    syncLabel();
+    onChange();
+  };
+  dateInput.addEventListener("input", fire);
+  dateInput.addEventListener("change", fire);
+  for (const [label, offset] of chips) {
+    const chipBtn = btn(
+      "date-chip",
+      [label],
+      () => {
+        setValue(formAccessor(), "timeline", addDaysIso(asOn, offset));
+        fire();
+      },
+      { "data-date-offset": String(offset) },
+    );
+    offsetButtons.push({ offset, node: chipBtn });
+  }
+  const headRow = el("div", { class: "timeline-field-head" }, [el("span", {}, ["Start date"]), agePill]);
+  const wrap = el("div", { class: "form-field composer-timeline-field" }, [
+    headRow,
+    dateInput,
+    el("div", { class: "date-chips" }, [clearChip, ...offsetButtons.map((b) => b.node)]),
   ]);
-  return { node: details, syncLabel };
+  return { node: wrap, syncLabel };
 }
 
 export function buildResponsibilityField(knownOwners: readonly string[]): {
@@ -215,38 +225,15 @@ export function buildResponsibilityField(knownOwners: readonly string[]): {
     type: "text",
     autocomplete: "off",
     list: "variqo-resp-options",
-    placeholder: "Who is following up",
+    placeholder: "Who is following up (e.g. R. Sharma)",
   });
   return {
     node: el("label", { class: "form-field" }, [
-      el("span", {}, ["Responsibility (optional)"]),
+      el("span", {}, ["Responsibility"]),
       el("div", { class: "site-input-wrap" }, [input, datalist]),
     ]),
     syncChips: () => {},
   };
-}
-
-export function buildMoreDetailsDrawer(
-  children: readonly HTMLElement[],
-  getFilledCount: () => number,
-): { readonly node: HTMLDetailsElement; readonly syncBadge: () => void } {
-  const countPill = el("span", { class: "more-drawer-count", hidden: "" }, []);
-  const node = el("details", { class: "composer-more-drawer", "data-drawer": "more-fields" }, [
-    el("summary", { class: "composer-more-summary" }, [
-      el("span", { class: "more-drawer-text" }, [
-        el("span", { class: "more-drawer-label" }, ["More details (optional)"]),
-        el("span", { class: "more-drawer-hint" }, ["Impact, Responsibility, Start date, Photo"]),
-      ]),
-      countPill,
-    ]),
-    el("div", { class: "composer-flat-group composer-more-body" }, children),
-  ]) as HTMLDetailsElement;
-  const syncBadge = (): void => {
-    const n = getFilledCount();
-    countPill.textContent = n > 0 ? `${n} added` : "";
-    countPill.hidden = n === 0;
-  };
-  return { node, syncBadge };
 }
 
 export function composerSection(title: string, children: readonly HTMLElement[]): HTMLElement {

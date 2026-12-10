@@ -5224,60 +5224,6 @@ body {
   margin-top: 2px;
 }
 
-.composer-more-drawer {
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.composer-more-summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  cursor: pointer;
-}
-
-.composer-more-summary::-webkit-details-marker {
-  display: none;
-}
-
-.more-drawer-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.more-drawer-label {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.more-drawer-hint {
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-.more-drawer-count {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--info-soft);
-  border: 1px solid var(--info-line);
-  color: var(--info);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.composer-more-body {
-  padding: 4px 12px 12px;
-  border-top: 1px solid var(--line);
-}
-
 .autofill-strip {
   padding: 8px 12px;
   background: var(--surface-2);
@@ -5544,5 +5490,345 @@ body {
 
   .lcol-status[data-label]::before {
     color: var(--info);
+  }
+}
+
+/* ==========================================================================
+   Redesigned Issue Form (Desktop 2-Col Modal + Phone Full-Height Sticky Sheet)
+   ========================================================================== */
+
+[data-composer-shell="true"] .composer-backdrop {
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+[data-composer-shell="true"] .composer-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 22px 22px 0 0;
+  height: 95dvh;
+  max-height: 95dvh;
+  background: var(--surface);
+}
+
+[data-composer-shell="true"] .composer-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+[data-composer-shell="true"] .sheet-handle {
+  position: relative;
+  flex: 0 0 auto;
+  height: 22px;
+  margin-bottom: 0;
+  background: #0f172a;
+  border-radius: 22px 22px 0 0;
+}
+
+[data-composer-shell="true"] .sheet-handle::before {
+  top: 8px;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+[data-composer-shell="true"] .composer-head {
+  flex: 0 0 auto;
+  padding: 14px 18px;
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-composer-shell="true"] .composer-head h3 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+}
+
+[data-composer-shell="true"] .composer-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #6ee7b7;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+[data-composer-shell="true"] .composer-card.is-quick-update .composer-mode {
+  background: rgba(241, 90, 34, 0.24);
+  border-color: rgba(255, 95, 4, 0.5);
+  color: #ffedd5;
+}
+
+[data-composer-shell="true"] .btn-icon-close {
+  width: 38px;
+  height: 38px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+[data-composer-shell="true"] .btn-icon-close:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+[data-composer-shell="true"] .composer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 20px 22px;
+  background: #ffffff;
+}
+
+.composer-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.composer-box-action,
+.composer-box-status,
+.composer-box-impact,
+.composer-timeline-field {
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.composer-box-action {
+  background: #fff7f3;
+  border: 1px solid #fed7c3;
+  border-left: 3.5px solid #f15a22;
+}
+
+.composer-box-action > span {
+  color: #c2410c;
+  font-weight: 700;
+}
+
+.composer-box-status {
+  background: #f0f6ff;
+  border: 1px solid #bfdbfe;
+  border-left: 3.5px solid #2563eb;
+}
+
+.composer-box-status .status-field-head > span {
+  color: #1e40af;
+  font-weight: 700;
+}
+
+.composer-box-impact {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-left: 3.5px solid #eda100;
+}
+
+.composer-box-impact > span {
+  color: #92400e;
+  font-weight: 700;
+}
+
+.composer-details-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+
+.composer-section-kicker {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.composer-timeline-field {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  gap: 8px;
+}
+
+.timeline-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.timeline-field-head > span:first-child {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.timeline-age-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.timeline-age-pill[data-tone="ok"] {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #047857;
+}
+
+.timeline-age-pill[data-tone="medium"] {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.timeline-age-pill[data-tone="high"] {
+  background: #ffe4e6;
+  border-color: #fda4af;
+  color: #be123c;
+}
+
+.composer-timeline-field .date-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composer-timeline-field .date-chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+}
+
+.composer-timeline-field .date-chip.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.composer-timeline-field .date-chip-clear {
+  color: #be123c;
+  border-color: #fda4af;
+  background: #fff1f2;
+}
+
+[data-composer-shell="true"] .photo-field {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+[data-composer-shell="true"] .media-btn {
+  background: #ffffff;
+  border: 1.5px dashed #93c5fd;
+  color: #1e40af;
+  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+[data-composer-shell="true"] .media-btn:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+[data-composer-shell="true"] .composer-actions {
+  position: static;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 14px 20px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-composer-shell="true"] .composer-actions .btn-save {
+  background: linear-gradient(135deg, #f15a22 0%, #ff5f04 100%);
+  border-color: #f15a22;
+  color: #ffffff;
+  font-weight: 700;
+  min-height: 46px;
+  box-shadow: 0 4px 14px rgba(241, 90, 34, 0.28);
+}
+
+[data-composer-shell="true"] .composer-actions .btn-save:hover {
+  filter: brightness(1.04);
+}
+
+@media (min-width: 760px) {
+  [data-composer-shell="true"] .composer-sheet {
+    width: min(860px, calc(100vw - 40px));
+    height: auto;
+    max-height: 92vh;
+    border-radius: 20px;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    box-shadow: 0 28px 70px rgba(15, 23, 42, 0.30);
+  }
+
+  [data-composer-shell="true"] .composer-card {
+    max-height: 92vh;
+  }
+
+  [data-composer-shell="true"] .composer-head {
+    padding: 16px 24px;
+  }
+
+  [data-composer-shell="true"] .composer-body {
+    padding: 20px 24px 24px;
+  }
+
+  [data-composer-shell="true"] .composer-actions {
+    padding: 14px 24px;
+  }
+}
+
+@media (max-width: 759px) {
+  .composer-grid-2 {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  [data-composer-shell="true"] .composer-head {
+    padding: 12px 16px;
+  }
+
+  [data-composer-shell="true"] .composer-body {
+    padding: 14px 16px 18px;
+    gap: 14px;
+  }
+
+  [data-composer-shell="true"] .composer-body input,
+  [data-composer-shell="true"] .composer-body textarea,
+  [data-composer-shell="true"] .composer-body select {
+    font-size: 16px;
+  }
+
+  [data-composer-shell="true"] .composer-actions {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  [data-composer-shell="true"] .composer-actions .kbd-hint {
+    display: none;
   }
 }
