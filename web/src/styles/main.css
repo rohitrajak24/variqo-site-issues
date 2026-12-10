@@ -5599,15 +5599,64 @@ body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.composer-top-row .site-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-top-row .site-chip,
+.composer-top-row .crit-pill {
+  min-height: 40px;
+}
+
+.composer-top-row .site-change-link {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+.composer-top-row .site-change-link:hover {
+  border-color: var(--info);
+  color: var(--info);
+  background: var(--info-soft);
 }
 
 .composer-box-action,
 .composer-box-status,
 .composer-box-impact,
+.composer-box-owner,
 .composer-timeline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   border-radius: 12px;
   padding: 12px 14px;
+  height: 100%;
+}
+
+.composer-box-action textarea,
+.composer-box-status textarea {
+  flex: 1 1 auto;
+  min-height: 68px;
+  background: #ffffff;
+}
+
+.composer-box-impact input,
+.composer-box-owner input,
+.composer-timeline-field input[type="date"] {
+  background: #ffffff;
 }
 
 .composer-box-action {
@@ -5643,11 +5692,22 @@ body {
   font-weight: 700;
 }
 
+.composer-box-owner {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #64748b;
+}
+
+.composer-box-owner > span {
+  color: #334155;
+  font-weight: 700;
+}
+
 .composer-details-block {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding-top: 14px;
+  padding-top: 12px;
   border-top: 1px dashed var(--line);
 }
 
@@ -5674,8 +5734,8 @@ body {
 
 .timeline-field-head > span:first-child {
   font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--ink-2);
+  font-weight: 700;
+  color: #334155;
 }
 
 .timeline-age-pill {
@@ -5711,13 +5771,13 @@ body {
 .composer-timeline-field .date-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .composer-timeline-field .date-chip {
-  min-height: 32px;
-  padding: 4px 10px;
-  font-size: 0.78rem;
+  min-height: 28px;
+  padding: 2px 9px;
+  font-size: 0.75rem;
 }
 
 .composer-timeline-field .date-chip.is-active {
@@ -5734,10 +5794,20 @@ body {
 }
 
 [data-composer-shell="true"] .photo-field {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 12px 14px;
+}
+
+[data-composer-shell="true"] .photo-field > span {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #334155;
 }
 
 [data-composer-shell="true"] .media-btn {
@@ -5791,15 +5861,16 @@ body {
   }
 
   [data-composer-shell="true"] .composer-head {
-    padding: 16px 24px;
+    padding: 14px 22px;
   }
 
   [data-composer-shell="true"] .composer-body {
-    padding: 20px 24px 24px;
+    padding: 16px 22px 18px;
+    gap: 13px;
   }
 
   [data-composer-shell="true"] .composer-actions {
-    padding: 14px 24px;
+    padding: 12px 22px;
   }
 }
 

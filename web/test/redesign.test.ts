@@ -73,8 +73,12 @@ describe("redesigned issues workspace", () => {
     const card = siteIssuesCard(LIST, true, { save: async () => BASE, reload: () => {} }, ["SLB"]);
     (card.querySelector('button[data-action="open-composer"]') as HTMLButtonElement).click();
     const form = card.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    expect(form.noValidate).toBe(true);
     expect(card.querySelector('[data-drawer="more-fields"]')).toBeNull();
     expect(card.querySelector(".timeline-expander")).toBeNull();
+    expect(form.querySelector(".quick-chips")).toBeNull();
+    expect(form.querySelector('datalist#variqo-impact-options')).not.toBeNull();
+    expect((form.querySelector('input[name="site_name"]') as HTMLInputElement).classList.contains("site-input-collapsed")).toBe(true);
 
     const detailsBlock = card.querySelector('[data-section="issue-details"]') as HTMLElement;
     expect(detailsBlock).not.toBeNull();

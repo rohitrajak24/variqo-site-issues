@@ -14,10 +14,8 @@ import {
   siteControlFor,
 } from "./composer-helpers";
 import {
-  buildChipStrip,
   buildSplitMediaControl,
   IMPACT_PRESET_CHIPS,
-  STATUS_PRESET_CHIPS,
 } from "./composer-chips";
 import type { PhotoUploadResult, SiteExecEntry } from "./client";
 import { btn, el } from "./dom";
@@ -177,6 +175,8 @@ function attachComposerSubmit(
     const parsed = issueEntryOf(formRef, supersedes, asOn);
     if (typeof parsed === "string") {
       showMessage(message, parsed);
+      const missingName = valueOf(formRef, "site_name").trim() === "" ? "site_name" : "issue";
+      (formRef.querySelector(`[name="${missingName}"]`) as HTMLElement | null)?.focus?.();
       return;
     }
     const verb = supersedes === null ? "added" : "updated";
@@ -358,7 +358,6 @@ function assembleComposerForm(parts: {
   readonly routingNode: HTMLElement;
   readonly statusField: HTMLElement;
   readonly actionRequiredField: HTMLElement;
-  readonly statusChips: HTMLElement;
   readonly issueField: HTMLElement;
   readonly editAllDetails: HTMLDetailsElement;
   readonly message: HTMLElement;
@@ -368,7 +367,7 @@ function assembleComposerForm(parts: {
   parts.editAllDetails.append(
     el("summary", { class: "edit-all-summary" }, ["Edit issue text, site & priority"]),
     el("div", { class: "composer-flat-group" }, [
-      el("div", { class: "composer-grid-2" }, [
+      el("div", { class: "composer-grid-2 composer-top-row" }, [
         el("div", { class: "form-field" }, [el("span", {}, ["Site"]), parts.siteNode]),
         parts.critNode,
       ]),
@@ -377,7 +376,6 @@ function assembleComposerForm(parts: {
   );
   const statusBox = el("div", { class: "form-field composer-box-status" }, [
     el("div", { class: "status-field-head" }, [el("span", {}, ["Latest status"]), parts.noChangeBtn]),
-    parts.statusChips,
     parts.statusField,
   ]);
   const body = el("div", { class: "composer-body" }, [
@@ -389,7 +387,7 @@ function assembleComposerForm(parts: {
     parts.autofillStrip,
     parts.message,
   ]);
-  return el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues" }, [
+  return el("form", { class: "priority-form entry-form composer-card", "data-form": "site-issues", novalidate: "" }, [
     el("div", { class: "composer-head" }, [el("div", { class: "composer-head-left" }, [parts.title, parts.modePill]), parts.closeBtn]),
     body,
     el("div", { class: "composer-actions" }, [parts.cancel, parts.save, el("span", { class: "kbd-hint" }, ["Ctrl+Enter saves"])]),
@@ -452,16 +450,19 @@ function buildComposerInputs(
     el("span", {}, ["Action required"]),
     autoTextarea({ name: "action_required", placeholder: "e.g. Issue revised drawing by Friday", enterkeyhint: "next" }),
   ]);
-  const impactInput = el("input", { name: "impact", type: "text", autocomplete: "off", placeholder: "e.g. Pier cap crew idle, 4-day delay", enterkeyhint: "next" }) as HTMLInputElement;
-  const statusChips = buildChipStrip(STATUS_PRESET_CHIPS, () => statusInput, "status-chip");
-  const impactChips = buildChipStrip(IMPACT_PRESET_CHIPS, () => impactInput, "impact-chip");
-  statusInput.addEventListener("input", statusChips.sync);
-  impactInput.addEventListener("input", impactChips.sync);
+  const impactInput = el("input", {
+    name: "impact",
+    type: "text",
+    autocomplete: "off",
+    list: "variqo-impact-options",
+    placeholder: "e.g. Pier cap crew idle, 4-day delay",
+    enterkeyhint: "next",
+  }) as HTMLInputElement;
   const noChangeBtn = btn("btn btn-no-change", ["No change, still open"], () => {
     if (statusInput.value.trim() === "") statusInput.value = "Still open — follow-up ongoing (no change)";
     opts.getForm().requestSubmit();
   }, { "data-action": "quick-no-change", hidden: "" });
-  return { crit, routing, siteUi, respUi, timelineUi, photoUi, issueField, statusInput, actionRequiredField, impactInput, statusChips, impactChips, noChangeBtn };
+  return { crit, routing, siteUi, respUi, timelineUi, photoUi, issueField, statusInput, actionRequiredField, impactInput, noChangeBtn };
 }
 
 function createComposerEls() {
@@ -479,16 +480,16 @@ function createComposerEls() {
 }
 
 function buildDetailsBlock(
-  impactChipsNode: HTMLElement,
   impactInput: HTMLElement,
   respNode: HTMLElement,
   timelineNode: HTMLElement,
   photoNode: HTMLElement,
 ): HTMLElement {
-  const impactField = el("div", { class: "form-field composer-box-impact" }, [
+  const impactDatalist = el("datalist", { id: "variqo-impact-options" }, IMPACT_PRESET_CHIPS.map((v) => el("option", { value: v })));
+  const impactField = el("label", { class: "form-field composer-box-impact" }, [
     el("span", {}, ["Impact on work"]),
-    impactChipsNode,
     impactInput,
+    impactDatalist,
   ]);
   return el("div", { class: "composer-details-block", "data-section": "issue-details" }, [
     el("div", { class: "composer-section-kicker" }, ["Impact, owner & evidence"]),
@@ -524,16 +525,16 @@ export function issueComposerBlock(
     ...(opts.siteExecMap === undefined ? {} : { siteExecMap: opts.siteExecMap }),
   });
 
-  const detailsBlock = buildDetailsBlock(ui.impactChips.node, ui.impactInput, ui.respUi.node, ui.timelineUi.node, ui.photoUi.node);
+  const detailsBlock = buildDetailsBlock(ui.impactInput, ui.respUi.node, ui.timelineUi.node, ui.photoUi.node);
   const formRef = assembleComposerForm({
-    ...base, noChangeBtn: ui.noChangeBtn, siteNode: ui.siteUi.node, critNode: ui.crit.node, detailsBlock, routingNode: ui.routing.node, statusField: ui.statusInput, actionRequiredField: ui.actionRequiredField, statusChips: ui.statusChips.node, issueField: ui.issueField,
+    ...base, noChangeBtn: ui.noChangeBtn, siteNode: ui.siteUi.node, critNode: ui.crit.node, detailsBlock, routingNode: ui.routing.node, statusField: ui.statusInput, actionRequiredField: ui.actionRequiredField, issueField: ui.issueField,
   });
   ref.form = formRef;
   let supersedes: string | null = null;
   let opener = (): void => {};
   const { shell, openSheet, closeSheet } = wrapComposerShell(formRef, () => opener());
   bindSiteRefresh(formRef, asOn, defaultGm, base.autofillStrip, ui.siteUi.syncChips, autoFill);
-  const syncAllChips = (): void => { ui.respUi.syncChips(); ui.statusChips.sync(); ui.impactChips.sync(); ui.timelineUi.syncLabel(); };
+  const syncAllChips = (): void => { ui.respUi.syncChips(); ui.timelineUi.syncLabel(); };
   const editEls: ComposerEls = { ...base, noChangeBtn: ui.noChangeBtn, detailsBlock, routingDetails: ui.routing.details, asOn, defaultGm, syncAllChips };
   const resetToNew = (preferredSite = ""): void => {
     supersedes = null;

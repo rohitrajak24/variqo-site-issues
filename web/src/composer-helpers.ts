@@ -68,7 +68,8 @@ export function siteControlFor(
   const merged = [...new Set([...defaultSites, ...KNOWN_SITES, ...knownSites])];
   const chipSites = defaultSites.length > 0 ? defaultSites : merged;
   const datalist = el("datalist", { id: "variqo-site-options" }, merged.map((s) => el("option", { value: s })));
-  const singleLocked = !allowFreeInput && defaultSites.length === 1;
+  const hasChips = chipSites.length > 0;
+  const allowToggle = allowFreeInput || defaultSites.length === 1;
   const input = el("input", {
     name: "site_name",
     type: "text",
@@ -76,7 +77,7 @@ export function siteControlFor(
     autocomplete: "off",
     list: "variqo-site-options",
     placeholder: "Type a site name",
-    ...(singleLocked ? { class: "site-input-collapsed" } : {}),
+    ...(hasChips ? { class: "site-input-collapsed" } : {}),
   }) as HTMLInputElement;
 
   const chipBtns = chipSites.map((s) => ({
@@ -86,6 +87,7 @@ export function siteControlFor(
       [s],
       () => {
         getInput().value = s;
+        input.classList.add("site-input-collapsed");
         syncChips(s);
         onSitePick(s);
       },
@@ -94,11 +96,19 @@ export function siteControlFor(
   }));
   const syncChips = (site: string): void => {
     const clean = site.trim().toLowerCase();
-    for (const c of chipBtns) c.button.classList.toggle("is-active", c.site.toLowerCase() === clean);
+    let matched = false;
+    for (const c of chipBtns) {
+      const hit = c.site.toLowerCase() === clean;
+      if (hit) matched = true;
+      c.button.classList.toggle("is-active", hit);
+    }
+    if (hasChips && clean !== "" && !matched) {
+      input.classList.remove("site-input-collapsed");
+    }
   };
   const chipRowKids: HTMLElement[] = chipBtns.map((c) => c.button);
-  if (singleLocked) {
-    const changeBtn = btn("site-change-link", ["Other site"], () => {
+  if (hasChips && allowToggle) {
+    const changeBtn = btn("site-change-link", ["+ Other"], () => {
       input.classList.toggle("site-input-collapsed");
       if (!input.classList.contains("site-input-collapsed")) input.focus();
     }, { "data-action": "toggle-site-input" });
@@ -162,7 +172,6 @@ export function buildTimelineControl(
   const chips: Array<readonly [string, number]> = [
     ["Today", 0],
     ["Yesterday", -1],
-    ["3d ago", -3],
     ["7d ago", -7],
     ["15d ago", -15],
     ["30d ago", -30],
@@ -228,7 +237,7 @@ export function buildResponsibilityField(knownOwners: readonly string[]): {
     placeholder: "Who is following up (e.g. R. Sharma)",
   });
   return {
-    node: el("label", { class: "form-field" }, [
+    node: el("label", { class: "form-field composer-box-owner" }, [
       el("span", {}, ["Responsibility"]),
       el("div", { class: "site-input-wrap" }, [input, datalist]),
     ]),

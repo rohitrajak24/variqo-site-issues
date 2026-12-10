@@ -1,4 +1,4 @@
-// 1-tap preset chips (Client responsibility, Impact, Status) and split Camera + File upload control.
+// Impact autocomplete suggestions and split Camera + File upload control.
 import type { PhotoUploadResult } from "./client";
 import { btn, el } from "./dom";
 import { errorText, hideMessage, showMessage, valueOf } from "./forms-common";
@@ -11,40 +11,6 @@ export const IMPACT_PRESET_CHIPS = [
   "Material / Plant",
   "Billing hold",
 ] as const;
-
-export const STATUS_PRESET_CHIPS = [
-  "Pending Client",
-  "Follow-up sent",
-  "Awaiting approval",
-  "In progress at site",
-] as const;
-
-export function buildChipStrip(
-  presets: readonly string[],
-  getInput: () => HTMLInputElement | HTMLTextAreaElement | null,
-  chipAttr: string,
-): { readonly node: HTMLElement; readonly sync: () => void } {
-  const buttons = presets.map((label) => {
-    const b = btn(
-      "quick-chip",
-      [label],
-      () => {
-        const inp = getInput();
-        if (inp === null) return;
-        inp.value = inp.value.trim() === label ? "" : label;
-        inp.dispatchEvent(new Event("input", { bubbles: true }));
-        sync();
-      },
-      { [`data-${chipAttr}`]: label },
-    );
-    return { label, button: b };
-  });
-  const sync = (): void => {
-    const cur = getInput()?.value.trim().toLowerCase() ?? "";
-    for (const item of buttons) item.button.classList.toggle("is-active", cur === item.label.toLowerCase());
-  };
-  return { node: el("div", { class: "quick-chips" }, buttons.map((b) => b.button)), sync };
-}
 
 function attachUploadInput(
   fileInput: HTMLInputElement,
