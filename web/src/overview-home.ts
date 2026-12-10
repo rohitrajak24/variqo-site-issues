@@ -90,7 +90,7 @@ export function routeCard(list: SiteIssueList, automation: AutomationState | nul
       el("div", { class: "route-title" }, [
         el("div", { class: "route-title-top" }, [
           el("h2", { class: "route-lead" }, [lead]),
-          el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"]),
+          el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"]),
         ]),
         el("p", { class: "route-sub" }, [sub]),
       ]),

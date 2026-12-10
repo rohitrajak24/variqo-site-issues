@@ -402,7 +402,7 @@ function buildSectionHeader(parts: {
   ]);
   const exportBar = el("div", { class: "export-bar" }, parts.exportControls);
   const titleMetaKids: HTMLElement[] = [el("h2", {}, [parts.isAdmin ? "All issues" : "Your site issues"]), parts.countPill];
-  if (parts.isAdmin) titleMetaKids.push(el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"]));
+  if (parts.isAdmin) titleMetaKids.push(el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"]));
   const titleKids: HTMLElement[] = [el("div", { class: "issues-title-meta" }, titleMetaKids)];
   if (parts.isAdmin && parts.onNewIssue !== null) {
     titleKids.push(btn("btn btn-main btn-new", ["+ Log issue"], parts.onNewIssue, { "data-action": "new-issue" }));

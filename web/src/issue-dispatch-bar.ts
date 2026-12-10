@@ -196,7 +196,7 @@ export function buildSiteSubmitApprovalBar(opts: {
     submitBtn.disabled = site === "";
   };
   sync();
-  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl, el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"])] : [badgeEl, el("span", { class: "wa-sync-pill" }, ["WhatsApp synced"])];
+  const statusKids: HTMLElement[] = siteSel !== null ? [siteSel, badgeEl, el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"])] : [badgeEl, el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"])];
   const node = el("div", { class: "pdf-dispatch-bar", "data-card": "site-issue-submit-bar" }, [
     el("div", { class: "pdf-dispatch-status" }, statusKids),
     el("div", { class: "pdf-dispatch-actions" }, [submitBtn]),

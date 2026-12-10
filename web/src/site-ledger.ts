@@ -44,9 +44,7 @@ interface Ctx {
   readonly markDirty: () => void;
 }
 
-const ICON_CHECK = "M5 12.5l4.5 4.5L19 7.5";
-const ICON_TRASH = "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5";
-const ICON_OPEN = "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5";
+const ICON_OPEN = "M5 12h14M13 6l6 6-6 6";
 const ICON_SEARCH = "M21 21l-4.35-4.35M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0z";
 
 function clean(value: string): string {
@@ -108,36 +106,13 @@ function cellBox(field: TextField, value: string, label: string, multi: boolean,
   return box;
 }
 
-function rowActions(rowEl: HTMLElement, current: () => SiteIssueRow, ctx: Ctx): HTMLElement {
-  const resolve = btn("licon licon-ok", [svgIcon(ICON_CHECK, 16)], () => {
-    const row = current();
-    rowEl.classList.add("is-saving");
-    ctx.actions.save({ ...inputFrom(row), current_status: row.current_status || "Resolved", resolved: 1 }).then(
-      () => ctx.actions.reload(`Resolved: ${row.site_name} issue closed`),
-      (err: unknown) => {
-        rowEl.classList.remove("is-saving");
-        ctx.say(errorText(err), "error");
-      },
-    );
-  }, { "data-action": "ledger-resolve", "aria-label": "Mark resolved", title: "Mark resolved" });
-  const open = btn("licon", [svgIcon(ICON_OPEN, 16)], () => ctx.actions.onOpen(current()), { "data-action": "ledger-open", "aria-label": "Open full card", title: "Open full card" });
-  const kids: HTMLElement[] = [resolve, open];
-  const del = ctx.actions.deleteIssue;
-  if (del !== undefined) {
-    kids.push(btn("licon licon-del", [svgIcon(ICON_TRASH, 16)], () => {
-      const row = current();
-      if (typeof window.confirm === "function" && !window.confirm(`Delete "${row.issue}" at ${row.site_name}? This can't be undone.`)) return;
-      rowEl.classList.add("is-saving");
-      del(row.entry_id).then(
-        () => ctx.actions.reload(`Deleted: ${row.site_name} issue removed`),
-        (err: unknown) => {
-          rowEl.classList.remove("is-saving");
-          ctx.say(errorText(err), "error");
-        },
-      );
-    }, { "data-action": "ledger-delete", "aria-label": "Delete issue", title: "Delete issue" }));
-  }
-  return el("div", { class: "lrow-actions" }, kids);
+function rowActions(current: () => SiteIssueRow, ctx: Ctx): HTMLElement {
+  const open = btn("licon licon-open", [svgIcon(ICON_OPEN, 16)], () => ctx.actions.onOpen(current()), {
+    "data-action": "ledger-open",
+    "aria-label": "Open in Issues",
+    title: "Open in Issues",
+  });
+  return el("div", { class: "lrow-actions" }, [open]);
 }
 
 function saveCell(rowEl: HTMLElement, getRow: () => SiteIssueRow, setRow: (r: SiteIssueRow) => void, patch: Partial<SiteIssueInput>, ctx: Ctx, undo: () => void): void {
@@ -183,7 +158,7 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
       const before = box.dataset["original"] ?? "";
       if (field === "issue" && value === "") {
         box.value = before;
-        ctx.say("An issue can't be blank. Use the bin to delete it instead.", "error");
+        ctx.say("An issue can't be blank. Open the issue card to delete it.", "error");
         return;
       }
       if (value === before) return;
@@ -206,7 +181,7 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
     el("div", { class: "lcol lcol-status", "data-label": "Latest status" }, [statusBox!]),
     el("div", { class: "lcol lcol-who", "data-label": "Responsibility" }, [whoBox!]),
     el("div", { class: "lcol lcol-age" }, [age]),
-    rowActions(rowEl, getRow, ctx),
+    rowActions(getRow, ctx),
   );
   return rowEl;
 }
@@ -360,7 +335,7 @@ const HEAD_COLS: ReadonlyArray<readonly [string, string, boolean]> = [
   ["status", "Latest status", true],
   ["who", "Responsibility", false],
   ["age", "Aging", true],
-  ["actions", "Actions", false],
+  ["actions", "View", false],
 ];
 
 function ledgerHead(): HTMLElement {
@@ -409,7 +384,7 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
   };
   const toolbar = buildToolbar(open, sites, f, () => render());
   const search = (): HTMLInputElement => toolbar.node.querySelector("input.lsearch") as HTMLInputElement;
-  const headKids: HTMLElement[] = [el("div", { class: "ledger-head-copy" }, [el("h3", {}, ["Issues by site"]), el("p", {}, ["Click any cell to edit · Enter saves, Esc undoes"])])];
+  const headKids: HTMLElement[] = [el("div", { class: "ledger-head-copy" }, [el("h3", {}, ["Issues by site"]), el("p", {}, ["Summarized live view · Click any cell to edit or tap → to open in Issues"])])];
   if (actions.onLogIssue !== undefined) {
     headKids.push(btn("btn btn-main ledger-log-btn", ["+ Log issue"], actions.onLogIssue, { "data-action": "ledger-log-issue" }));
   }

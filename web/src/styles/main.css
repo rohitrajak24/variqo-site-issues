@@ -3603,7 +3603,7 @@ h2 {
 /* ---------- Site ledger: every open issue, one band per site, typed into like a sheet ---------- */
 
 .ledger {
-  --lcols: 100px minmax(0, 2.1fr) minmax(0, 1.6fr) minmax(0, 1.5fr) minmax(0, 1fr) 74px 104px;
+  --lcols: 96px minmax(0, 2.15fr) minmax(0, 1.55fr) minmax(0, 1.7fr) minmax(0, 1.05fr) 76px 52px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -6106,5 +6106,78 @@ body {
   .issue-actions-secondary > .btn,
   .issue-more-menu > summary.btn-more {
     min-height: 34px;
+  }
+}
+
+/* ==========================================================================
+   Overview Summarized Ledger: Arrow-Only Action Column & Refined Spacing
+   ========================================================================== */
+
+.ledger .lhead,
+.ledger .lrow {
+  gap: 10px;
+}
+
+.ledger .lrow {
+  padding: 10px 12px;
+  align-items: start;
+}
+
+.ledger .lrow:hover {
+  background: color-mix(in srgb, var(--info-soft) 36%, var(--surface));
+}
+
+.ledger .lcell-action_required:placeholder-shown {
+  opacity: 0.52;
+}
+
+.ledger .lrow-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.ledger .licon-open {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  opacity: 0.85;
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease), transform 0.15s var(--ease);
+}
+
+.ledger .lrow:hover .licon-open,
+.ledger .licon-open:hover,
+.ledger .licon-open:focus-visible {
+  background: var(--btn-bg);
+  border-color: var(--btn-bg);
+  color: #ffffff;
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.lhead-col[data-col="actions"] {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+@media (max-width: 759px) {
+  .ledger .lrow {
+    gap: 6px 8px;
+    padding: 12px;
+  }
+
+  .ledger .lrow-actions {
+    justify-content: flex-end;
+  }
+
+  .ledger .licon-open {
+    width: 36px;
+    height: 36px;
+    opacity: 1;
   }
 }

@@ -339,7 +339,7 @@ function resetComposerMode(elements: Omit<ComposerEls, "autofillStrip" | "asOn" 
   elements.quickBanner.hidden = true;
   elements.noChangeBtn.hidden = true;
   elements.title.textContent = "New issue";
-  elements.modePill.textContent = "WhatsApp synced";
+  elements.modePill.textContent = "Web · Phone · WhatsApp synced";
   elements.save.textContent = "Save issue";
   elements.cancel.hidden = true;
   hideMessage(elements.message);
@@ -469,7 +469,7 @@ function createComposerEls() {
   return {
     message: messageLine(),
     title: el("h3", {}, ["New issue"]),
-    modePill: el("span", { class: "composer-mode" }, ["WhatsApp synced"]),
+    modePill: el("span", { class: "composer-mode" }, ["Web · Phone · WhatsApp synced"]),
     autofillStrip: el("div", { class: "autofill-strip", "data-autofill": "summary" }, [""]),
     quickBanner: el("div", { class: "quick-context-banner", hidden: "" }),
     save: el("button", { type: "submit", class: "btn btn-main btn-save" }, ["Save issue"]) as HTMLButtonElement,

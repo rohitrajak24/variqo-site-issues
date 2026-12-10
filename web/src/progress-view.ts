@@ -355,7 +355,11 @@ export function dailyProgressSection(
   if (list.rows.length > 0) {
     parts.push(
       el("div", { class: "issues-title-row" }, [
-        el("div", { class: "issues-title-meta" }, [el("h2", {}, ["Site progress"]), el("span", { class: "section-count-pill" }, [String(list.rows.length)])]),
+        el("div", { class: "issues-title-meta" }, [
+          el("h2", {}, ["Site progress"]),
+          el("span", { class: "section-count-pill" }, [String(list.rows.length)]),
+          el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"]),
+        ]),
       ]),
     );
   }

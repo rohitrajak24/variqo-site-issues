@@ -263,9 +263,9 @@ describe("redesigned issues workspace", () => {
     expect((issues.querySelector('select[name="site_filter"]') as HTMLSelectElement).value).toBe("SLB");
   });
 
-  it("edits a cell in place, adds an issue, and deletes one from the site ledger", async () => {
+  it("edits a cell in place, adds an issue, and keeps only the open arrow in the overview ledger", async () => {
     const saved: unknown[] = [];
-    const deleted: string[] = [];
+    const opened: string[] = [];
     const notices: string[] = [];
     const ledger = siteLedger(LIST, ["SLB", "DBK"], {
       save: async (entry) => {
@@ -273,8 +273,7 @@ describe("redesigned issues workspace", () => {
         return { ...BASE, ...entry, entry_id: "E_SAVED", supersedes: entry.supersedes ?? null } as SiteIssueRow;
       },
       reload: (n) => notices.push(n ?? ""),
-      onOpen: () => {},
-      deleteIssue: async (id) => { deleted.push(id); },
+      onOpen: (row) => { opened.push(row.entry_id); },
     });
     document.body.append(ledger.node);
     const row = ledger.node.querySelector('[data-entry-row="E_OLD"]') as HTMLElement;
@@ -310,12 +309,11 @@ describe("redesigned issues workspace", () => {
     expect(saved[2]).toMatchObject({ site_name: "DBK", issue: "Launcher idle", criticality: "High", opened_on: "2026-12-08", resolved: 0 });
     expect(notices).toContain("Added: new issue at DBK");
 
-    // Delete asks first, then removes.
+    // Overview ledger keeps only the open arrow (no resolve/approve tick or delete bin).
     (ledger.node.querySelector('button[data-ledger-chip=""]') as HTMLButtonElement).click();
-    window.confirm = () => true;
-    (ledger.node.querySelector('[data-entry-row="E_NEW"] button[data-action="ledger-delete"]') as HTMLButtonElement).click();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(deleted).toEqual(["E_NEW"]);
+    expect(ledger.node.querySelector('button[data-action="ledger-resolve"]')).toBeNull();
+    expect(ledger.node.querySelector('button[data-action="ledger-delete"]')).toBeNull();
+    (ledger.node.querySelector('[data-entry-row="E_NEW"] button[data-action="ledger-open"]') as HTMLButtonElement).click();
+    expect(opened).toEqual(["E_NEW"]);
   });
 });
