@@ -7135,7 +7135,16 @@ select {
    Unified Overview Board (Merged Hero + Route + Filter + Site Ledger)
    ========================================================================== */
 
+.overview-home {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 .overview-unified-board {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: #ffffff;
@@ -7143,6 +7152,17 @@ select {
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-2);
   overflow: visible;
+}
+
+.overview-secondary-grid {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.lhead-col {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .overview-unified-board > .route-card {
