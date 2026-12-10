@@ -65,9 +65,8 @@ function cardTags(row: SiteIssueRow, opts: CardOpts, checked: boolean): HTMLElem
     }
   }
   const stateTags: HTMLElement[] = [];
-  if (opts.isAdmin && !isResolved) {
-    const held = row.client_hold === 1;
-    stateTags.push(el("span", { class: "tag", "data-tone": held ? "held" : "queued" }, [held ? "Held from 10:00 brief" : "In 10:00 brief"]));
+  if (opts.isAdmin && !isResolved && row.client_hold === 1) {
+    stateTags.push(el("span", { class: "tag", "data-tone": "held" }, ["Held from brief"]));
   }
   if (checked) stateTags.push(el("span", { class: "tag", "data-tone": "checked" }, ["Checked today"]));
   const kids = [el("div", { class: "issue-tags-main" }, mainTags)];
@@ -76,35 +75,36 @@ function cardTags(row: SiteIssueRow, opts: CardOpts, checked: boolean): HTMLElem
 }
 
 function cardFacts(row: SiteIssueRow, opts: CardOpts): HTMLElement {
-  const facts: Array<readonly [string, string]> = [
-    ["Responsibility", row.responsibility || "—"],
-    ["Since", row.opened_on.trim() !== "" ? shortDay(row.opened_on, opts.asOn) : "—"],
+  const facts: Array<readonly [string, string, string]> = [
+    ["Responsibility", row.responsibility || "—", "resp"],
+    ["Since", row.opened_on.trim() !== "" ? shortDay(row.opened_on, opts.asOn) : "—", "since"],
   ];
   if (opts.isAdmin) {
-    facts.push(["CEO", row.ceo_name || "-"], ["GM", row.gm_planning || "-"]);
+    facts.push(["CEO", row.ceo_name || "-", "ceo"], ["GM", row.gm_planning || "-", "gm"]);
   }
   const when = shortIstTime(row.entered_utc);
-  facts.push(["Last saved by", when ? `${shortActor(row.entered_by)} · ${when}` : shortActor(row.entered_by)]);
+  facts.push(["Last saved by", when ? `${shortActor(row.entered_by)} · ${when}` : shortActor(row.entered_by), "saved"]);
   return el(
     "dl",
     { class: "issue-facts" },
-    facts.map(([k, v]) => el("div", { class: "fact" }, [el("dt", {}, [k]), el("dd", {}, [v])])),
+    facts.map(([k, v, key]) => el("div", { class: "fact", "data-fact": key }, [el("dt", {}, [k]), el("dd", {}, [v])])),
   );
 }
 
 function cardActions(row: SiteIssueRow, opts: CardOpts): HTMLElement {
   const primary: HTMLElement[] = [];
   const secondary: HTMLElement[] = [];
+  const overflow: HTMLElement[] = [];
   if (row.resolved === 0) {
-    primary.push(btn("btn btn-no-change", ["No change"], () => opts.onNoChange(row), { "data-action": "confirm-no-change", "aria-label": `No change on ${row.site_name}: ${row.issue}` }));
     primary.push(btn("btn btn-update", ["Update"], () => opts.onUpdate(row), { "data-action": "update-issue" }));
+    primary.push(btn("btn btn-no-change", ["No change"], () => opts.onNoChange(row), { "data-action": "confirm-no-change", "aria-label": `No change on ${row.site_name}: ${row.issue}` }));
     secondary.push(btn("btn btn-resolve", ["Resolve"], () => opts.onResolve(row), { "data-action": "resolve-issue" }));
     if (opts.onEdit !== undefined) {
       secondary.push(btn("btn btn-ghost", ["Edit"], () => opts.onEdit!(row), { "data-action": "edit-issue" }));
     }
     if (opts.canHold) {
       const held = row.client_hold === 1;
-      secondary.push(
+      overflow.push(
         btn(held ? "btn btn-release" : "btn btn-hold", [held ? "Include in brief" : "Hold from brief"], () => opts.onToggleHold(row), {
           "data-action": "toggle-hold",
           "data-held": held ? "1" : "0",
@@ -115,7 +115,15 @@ function cardActions(row: SiteIssueRow, opts: CardOpts): HTMLElement {
     primary.push(btn("btn btn-update", ["Reopen / edit"], () => (opts.onEdit ?? opts.onUpdate)(row), { "data-action": "update-issue" }));
   }
   if (opts.onDelete !== undefined) {
-    secondary.push(btn("btn btn-danger-soft", ["Delete"], () => opts.onDelete!(row), { "data-action": "delete-issue" }));
+    overflow.push(btn("btn btn-danger-soft", ["Delete"], () => opts.onDelete!(row), { "data-action": "delete-issue" }));
+  }
+  if (overflow.length > 0) {
+    secondary.push(
+      el("details", { class: "issue-more-menu" }, [
+        el("summary", { class: "btn btn-more", "aria-label": "More actions" }, ["⋯"]),
+        el("div", { class: "issue-more-popover" }, overflow),
+      ]),
+    );
   }
   const rows = [el("div", { class: "issue-actions-primary" }, primary)];
   if (secondary.length > 0) rows.push(el("div", { class: "issue-actions-secondary" }, secondary));

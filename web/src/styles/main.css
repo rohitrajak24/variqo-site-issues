@@ -5903,3 +5903,208 @@ body {
     display: none;
   }
 }
+
+/* ==========================================================================
+   Phone-First Polish: Essential Card Actions, Overflow Menu & Tight Dispatch
+   ========================================================================== */
+
+.issue-actions-primary .btn,
+.issue-actions-primary .btn-update,
+.issue-actions-primary .btn-no-change {
+  grid-column: auto;
+  order: 0;
+  min-height: 40px;
+}
+
+.issue-actions-secondary {
+  flex-wrap: nowrap;
+}
+
+.issue-actions-secondary > .btn {
+  grid-column: auto;
+  order: 0;
+  flex: 1 1 0;
+  min-height: 36px;
+}
+
+.issue-more-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.issue-more-menu > summary.btn-more {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.issue-more-menu > summary.btn-more::-webkit-details-marker {
+  display: none;
+}
+
+.issue-more-menu[open] > summary.btn-more {
+  background: var(--asphalt);
+  border-color: var(--asphalt);
+  color: #ffffff;
+}
+
+.issue-more-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 25;
+  min-width: 172px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+}
+
+.issue-more-popover .btn {
+  grid-column: auto;
+  order: 0;
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.issue-more-popover .btn-hold {
+  background: var(--held-soft);
+  border-color: var(--held-line);
+  color: var(--held);
+}
+
+.issue-more-popover .btn-release {
+  background: var(--held);
+  border-color: var(--held);
+  color: #ffffff;
+}
+
+.issue-more-popover .btn-danger-soft {
+  background: var(--high-soft);
+  border-color: var(--high-line);
+  color: var(--high);
+}
+
+@media (max-width: 759px) {
+  .issues-workspace {
+    padding-bottom: 96px;
+  }
+
+  .issues-section-head {
+    gap: 8px;
+  }
+
+  .issues-section-head .btn-new {
+    display: none;
+  }
+
+  .issues-title-row {
+    align-items: center;
+  }
+
+  .pdf-dispatch-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .pdf-dispatch-status {
+    flex: 0 0 auto;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .pdf-dispatch-bar .pdf-dispatch-site,
+  .pdf-dispatch-bar .dispatch-aud-select {
+    width: 100%;
+    max-width: none;
+    min-height: 38px;
+  }
+
+  .pdf-dispatch-status .badge {
+    width: 100%;
+    justify-content: flex-start;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  .pdf-dispatch-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+
+  .pdf-dispatch-actions .btn {
+    width: 100%;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 0.8125rem;
+  }
+
+  .pdf-dispatch-actions [hidden] {
+    display: none;
+  }
+
+  .issue-tags {
+    padding: 9px 12px;
+    gap: 6px;
+  }
+
+  .issue-card-body {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .issue-title {
+    font-size: 0.96rem;
+    line-height: 1.35;
+  }
+
+  .issue-facts {
+    gap: 6px 14px;
+    padding-top: 6px;
+  }
+
+  .issue-facts .fact[data-fact="ceo"],
+  .issue-facts .fact[data-fact="gm"] {
+    display: none;
+  }
+
+  .issue-actions {
+    padding-top: 8px;
+    gap: 6px;
+  }
+
+  .issue-actions-primary .btn {
+    min-height: 40px;
+    font-size: 0.875rem;
+  }
+
+  .issue-actions-secondary > .btn,
+  .issue-more-menu > summary.btn-more {
+    min-height: 34px;
+  }
+}

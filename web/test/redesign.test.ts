@@ -156,6 +156,8 @@ describe("redesigned issues workspace", () => {
     expect(issues.querySelector('.issues-title-row button[data-action="new-issue"]')?.textContent).toBe("+ Log issue");
     expect(issues.querySelector('[data-entry="E_OLD"] .issue-actions-primary')).not.toBeNull();
     expect(issues.querySelector('[data-entry="E_OLD"] .issue-actions-secondary')).not.toBeNull();
+    expect(issues.querySelector('[data-entry="E_OLD"] .issue-more-menu .issue-more-popover button[data-action="delete-issue"]')).not.toBeNull();
+    expect(issues.querySelector('[data-entry="E_OLD"] .issue-tags-state')?.textContent ?? "").not.toContain("In 10:00 brief");
     (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
     (ledger.querySelector('button[data-action="ledger-log-issue"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
