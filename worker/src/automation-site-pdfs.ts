@@ -15,7 +15,7 @@ import type { MemberRow } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
 import type { SiteIssueRow } from "./site-issues";
 import progressReviewMsgInsertSql from "./sql/progress_review_msg_insert.sql";
-import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import { normalizeTransport } from "./whatsapp-dispatch";
 import { sendInteractiveButtons } from "./whatsapp-interactive-ui";
 import type { WhatsappChannel } from "./whatsapp-routes";
 import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
@@ -134,7 +134,7 @@ export async function dispatchSingleCeoSite(opts: {
   const msg = formatExecutiveClientBrief({ recipientName: channel.ceo_name, scopeTitle: site, rows: scopedRows, closedRows: scopedClosed, asOn, pdfUrl: "", gmName, attachments: refs, isWeeklySummary: delta.isMonday });
   const briefTpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const waId = newAutoId("BD", now);
-  const waRes = await deliverWhatsappDirect(
+  const waRes = await sendSmartWhatsapp(
     env,
     {
       refId: waId,
@@ -196,7 +196,7 @@ export async function dispatchSingleGmSite(opts: {
   const records: PendingDispatchRecord[] = [];
   for (const gmTarget of gmTargets) {
     const waId = newAutoId("BD", now);
-    const waRes = await deliverWhatsappDirect(
+    const waRes = await sendSmartWhatsapp(
       env,
       { refId: waId, siteName: site, channelKey: "gm_planning", recipientName: gmTarget.name, recipientRole: "cc", target: gmTarget.target, messageText: msg.messageText, templateParams: msg.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename: pdfFilename, kind: "document" }, otherCeoSites: [] },
       fetcher,
@@ -240,9 +240,9 @@ async function sendSiteReviewToLeader(opts: {
       await env.DB_ISSUES.prepare(progressReviewMsgInsertSql).bind(smart.providerMsgId, `ISSUE:${site}`, site, phone, now.toISOString()).run();
     }
     if (smart.usedFreeWindow) {
-      const heldPart = heldCount > 0 ? `, ${heldCount} on hold` : "";
+      const heldPart = heldCount > 0 ? `, ${heldCount} held` : "";
       await sendInteractiveButtons(env, fetcher, leader.target, {
-        body: `Approve ${site}'s Site Issue Sheet (${openCount} open${heldPart}) to send to CEO & GM?`,
+        body: `Approve ${site} Site Issue Sheet (${openCount} open${heldPart})?`,
         buttons: [
           { id: `adm:approve_issue:${site}`, title: "Approve" },
           { id: `adm:changes_issue:${site}`, title: "Hold / Feedback" },
@@ -251,7 +251,7 @@ async function sendSiteReviewToLeader(opts: {
     }
     waRes = smart;
   } else {
-    waRes = await deliverWhatsappDirect(
+    waRes = await sendSmartWhatsapp(
       env,
       { refId: waId, siteName: site, channelKey: "leadership_digest", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: fmt.messageText, templateParams: fmt.templateParams, templateName: briefTpl, mediaAttachment, otherCeoSites: [] },
       fetcher,

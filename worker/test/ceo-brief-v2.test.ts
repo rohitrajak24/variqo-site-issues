@@ -148,9 +148,9 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     const summary = JSON.parse(run.summary_json) as { closed_48h: number };
     expect(summary.closed_48h).toBeGreaterThanOrEqual(1);
     const pawanMsg = sentTexts.find((m) => m.to === "919822200011");
-    expect(pawanMsg?.summary).toContain("1 issue was closed in the last 48 hours");
+    expect(pawanMsg?.summary).toContain("All clear (1 closed recently).");
     expect(pawanMsg?.summary).toContain("SLB — Weekly Site Issue Sheet");
-    expect(pawanMsg?.summary).toContain("attached PDF");
+    expect(pawanMsg?.summary).toContain("PDF attached above.");
     expect(pawanMsg?.summary).not.toContain("Mr. Pawan Saluja");
 
     const r2Pdf = await env.MEDIA_BUCKET.get(`briefs/2026-12-07/ceo_pawan_c_slb.pdf`);
@@ -199,7 +199,7 @@ describe("Portrait Mobile-First PDF, 48h Closed Inclusion & 1-Tap CEO Quick-Repl
     }
 
     expect(repliesToCeo).toEqual([
-      "Noted sir — Partner & ED have been informed and will call you shortly.",
+      "Noted sir — Partner & ED will call you shortly.",
       "Thank you sir.",
     ]);
     expect(leaderAlerts[0]).toContain("Call request from Pawan sir");

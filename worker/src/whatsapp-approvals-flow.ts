@@ -85,7 +85,7 @@ export async function sendSingleIssueApprovalCard(
   const filename = `Site_Issue_Sheet_${siteSlug(siteName)}_${list.as_on}.pdf`;
   await sendNativeMedia(env, fetcher, phone, { bytes: pdfBytes, mimeType: "application/pdf", filename }, `${siteName} — Site Issue Sheet (${formatShortDate(list.as_on)})`);
   await sendInteractiveButtons(env, fetcher, phone, {
-    body: `Please review ${siteName}'s Site Issue Sheet (${readyRows.length} open) above, sir:`,
+    body: `Approve ${siteName} Site Issue Sheet (${readyRows.length} open)?`,
     buttons: [
       { id: `adm:approve_issue:${siteName}`, title: "Approve" },
       { id: `adm:changes_issue:${siteName}`, title: "Hold / Feedback" },
@@ -103,7 +103,7 @@ export async function sendSingleProgressApprovalCard(
   const filename = `Progress_Sheet_${siteSlug(report.site_name)}_${report.report_date}.pdf`;
   await sendNativeMedia(env, fetcher, phone, { bytes: pdfBytes, mimeType: "application/pdf", filename }, `${report.site_name} — Daily Progress (${formatShortDate(report.report_date)})`);
   await sendInteractiveButtons(env, fetcher, phone, {
-    body: `Please review ${report.site_name}'s Daily Progress (${report.financial_pct}% achieved) above, sir:`,
+    body: `Approve ${report.site_name} Daily Progress (${report.financial_pct}%)?`,
     buttons: [
       { id: `adm:approve:${report.report_id}`, title: "Approve" },
       { id: `adm:changes_prog:${report.report_id}`, title: "Hold / Feedback" },
@@ -137,7 +137,7 @@ export async function sendPendingApprovalsMenu(
   }
   const items = await loadPendingApprovalItems(env, now);
   if (items.length === 0) {
-    await sendNativeText(env, fetcher, reviewer.phone, "No pending approvals right now, sir.");
+    await sendNativeText(env, fetcher, reviewer.phone, "No pending approvals right now.");
     return;
   }
   if (items.length === 1) {
@@ -161,8 +161,8 @@ export async function sendPendingApprovalsMenu(
   );
   await sendInteractiveList(env, fetcher, reviewer.phone, {
     header: "Pending Approvals",
-    body: "Select a site sheet to review & approve, sir:",
-    buttonText: "Review & Approve",
+    body: "Pick a sheet to review:",
+    buttonText: "Review",
     sectionTitle: "Awaiting Approval",
     rows,
   });
@@ -176,12 +176,12 @@ export async function promptIssueChangesRequired(
   now: Date,
 ): Promise<void> {
   if (!isFinalApprover({ email: reviewer.email })) {
-    await sendNativeText(env, fetcher, reviewer.phone, `Only ${FINAL_APPROVER_LABEL} can request approval changes, sir.`);
+    await sendNativeText(env, fetcher, reviewer.phone, `Only ${FINAL_APPROVER_LABEL} can request approval changes.`);
     return;
   }
   const cleanSite = siteName.trim();
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "admin_issue_changes", "", cleanSite, now, "");
-  await sendNativeText(env, fetcher, reviewer.phone, `Please describe what should be changed for ${cleanSite}'s Site Issue Sheet, sir (you can type or send a voice note):`);
+  await sendNativeText(env, fetcher, reviewer.phone, `What should be changed for ${cleanSite}? (type or voice note)`);
 }
 
 export interface IssueChangesMedia {
@@ -218,7 +218,7 @@ export async function dispatchIssueChangesFeedback(opts: {
     if (m.role === "admin" || target === "") continue;
     if (!m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) continue;
     if (media !== null) await sendNativeMedia(env, fetcher, target, media, `${reviewer.label} on ${siteName}`);
-    const bodyText = `${reviewer.label} requested changes on ${siteName}'s Site Issue Sheet (${dateLbl}): "${feedback}"`;
+    const bodyText = `${reviewer.label} on ${siteName} issues: "${feedback}"`;
     const res = await sendSmartInteractiveOrTemplate(
       env,
       {
@@ -229,7 +229,7 @@ export async function dispatchIssueChangesFeedback(opts: {
         recipientRole: "internal",
         target,
         messageText: bodyText,
-        templateParams: [sanitizeParam(`${siteName} — changes requested (${dateLbl})`, 100), sanitizeParam(`${reviewer.label}: ${feedback}`, 200), sanitizeParam(`${portalUrl}/`, 200)],
+        templateParams: [sanitizeParam(`${siteName} — Update Needed (${dateLbl})`, 100), sanitizeParam(`${reviewer.label}: ${feedback}`, 200), sanitizeParam(portalUrl, 200)],
         templateName: nudgeTpl,
         buttons: [
           { id: "site:issues", title: "Update Issues" },
@@ -246,7 +246,7 @@ export async function dispatchIssueChangesFeedback(opts: {
     members,
     actorPhone: reviewer.phone,
     siteName,
-    messageText: `${reviewer.label} requested changes on ${siteName}'s Site Issue Sheet: "${feedback}"`,
+    messageText: `${reviewer.label} requested changes on ${siteName}: "${feedback}"`,
     summaryParam: `${reviewer.label} requested changes: ${feedback}`,
     now,
     fetcher,
@@ -276,7 +276,7 @@ export async function handleIssueChangesFeedbackReply(opts: {
     media,
     now,
   });
-  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — your requested changes for ${siteName} have been sent to the site team (${notified}).`);
+  await sendNativeText(env, fetcher, reviewer.phone, `Sent your feedback to ${siteName} team (${notified}).`);
   return true;
 }
 

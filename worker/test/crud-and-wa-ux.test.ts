@@ -223,7 +223,7 @@ describe("Soft-Delete CRUD, Tap-Only Admin Review, Direct Site WhatsApp CRUD & V
 
     // 1. 1-tap [No New Issues Today] marks SLB updated_today = true in compliance & skips issue nudge
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:no_issues", title: "No New Issues Today" } } });
-    expect(sent.at(-1)?.textBody).toContain("Got it Amit, SLB marked checked for today.");
+    expect(sent.at(-1)?.textBody).toContain("Checked — SLB updated for today.");
     const comp = await computeSiteCompliance(TEST_ENV.DB_ISSUES, NOW);
     expect(comp.sites.find((s) => s.site_name === "SLB")?.updated_today).toBe(true);
 
@@ -234,10 +234,10 @@ DBM (MT): 4000 / 1500 / 200`;
     await postWa(waEnv, fetcher, "919800002003", { type: "text", text: { body: rawProg } });
     const confirmPrompt = sent.at(-1);
     expect(confirmPrompt?.buttonIds).toEqual(["prog_ok", "site:cancel"]);
-    expect(confirmPrompt?.textBody).toContain("Got SLB (2026-12-08)");
+    expect(confirmPrompt?.textBody).toContain("SLB (2026-12-08)");
 
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "prog_ok", title: "Confirm & Submit" } } });
-    expect(sent.at(-1)?.textBody).toContain("Submitted SLB progress for review");
+    expect(sent.at(-1)?.textBody).toContain("Submitted SLB progress for approval");
 
     // Seed a second pending sheet (LBG) so site picker list triggers cleanly
     await seedMember("ravi.lbg@variqo.in", "Ravi", "editor", "+919800002005", ["LBG"]);
@@ -273,7 +273,7 @@ DBM (MT): 4000 / 1500 / 200`;
     const beforeFb = sent.length;
     await postWa(waEnv, fetcher, "919800002001", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "adm_fb:Check quantities please", title: "Check Quantities" } } });
     const fbOut = sent.slice(beforeFb);
-    expect(fbOut.some((m) => m.to === "919800002003" && m.textBody.includes("Hi Amit,") && m.buttonIds.includes("site:prog_menu"))).toBe(true);
+    expect(fbOut.some((m) => m.to === "919800002003" && m.textBody.includes("Vinay Sir on SLB progress:") && m.buttonIds.includes("site:prog_menu"))).toBe(true);
 
     // 5. Amit taps [Fix a Number] -> picks DBM -> sends "240" -> auto-resubmits & notifies Vinay Sir with [Approve SLB]!
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:prog_menu", title: "Fix a Number" } } });
@@ -282,7 +282,7 @@ DBM (MT): 4000 / 1500 / 200`;
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "list_reply", list_reply: { id: dbmFixId!, title: "DBM" } } });
     const beforeFixSave = sent.length;
     await postWa(waEnv, fetcher, "919800002003", { type: "text", text: { body: "240" } });
-    expect(sent.slice(beforeFixSave).some((m) => m.to === "919800002001" && m.textBody.includes("updated SLB's progress sheet") && m.buttonIds.some((b) => b.startsWith("adm:approve:")))).toBe(true);
+    expect(sent.slice(beforeFixSave).some((m) => m.to === "919800002001" && m.textBody.includes("SLB — Progress updated by Amit Sharma") && m.buttonIds.some((b) => b.startsWith("adm:approve:")))).toBe(true);
 
     // 6. Direct Site Issues CRUD via WhatsApp: Add new High issue -> pick it -> Update Status -> Mark Resolved -> Add another & Delete
     await postWa(waEnv, fetcher, "919800002003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:issues", title: "Update Issues" } } });
@@ -509,7 +509,7 @@ DBM (MT): 4000 / 1500 / 200`;
     await postWa(waEnv, fetcher, "919800005003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "site:submit_issues:SLB", title: "Send for Approval" } } });
     expect(sent.some((m) => m.to === "919800005001")).toBe(true);
     expect(sent.some((m) => m.to === "919800005002")).toBe(true);
-    expect(sent.at(-1)?.textBody).toContain("Sent SLB Site Issue Sheet PDF to the admin team");
+    expect(sent.at(-1)?.textBody).toContain("Sent SLB Site Issue Sheet for approval");
 
     // 2. Updating status on WhatsApp preserves blank optional criticality: ""
     await postWa(waEnv, fetcher, "919800005003", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: `iss_upd:${blankEntryId}`, title: "Update Status" } } });

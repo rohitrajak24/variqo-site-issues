@@ -5,6 +5,7 @@ import whatsappSessionSetPendingSql from "./sql/whatsapp_session_set_pending.sql
 import whatsappSessionUpsertSql from "./sql/whatsapp_session_upsert.sql";
 import { deliverWhatsappDirect, normalizeTransport, type DirectWhatsappOutcome } from "./whatsapp-dispatch";
 import { resolveMetaConfig, uploadMetaMedia, type WhatsappMediaAttachment } from "./whatsapp-meta";
+import { findCrossCeoLeak } from "./whatsapp-routes";
 
 const FREE_WINDOW_MS = 23.5 * 3600 * 1000;
 
@@ -107,11 +108,19 @@ export async function sendSmartWhatsapp(
     readonly templateName: string;
     readonly mediaAttachment?: WhatsappMediaAttachment;
     readonly otherCeoSites?: readonly string[];
+    readonly extraLeakText?: string;
   },
   fetcher: KeyFetcher,
   now: Date,
 ): Promise<DirectWhatsappOutcome & { readonly usedFreeWindow: boolean }> {
   const transport = normalizeTransport(env.WHATSAPP_TRANSPORT);
+  const leak =
+    opts.recipientRole === "ceo"
+      ? findCrossCeoLeak(`${opts.messageText}\n${opts.extraLeakText ?? ""}`, opts.otherCeoSites ?? [])
+      : null;
+  if (leak !== null) {
+    return { status: "blocked_leak", transport, providerMsgId: "", errorDetail: `Cross-CEO site leak blocked (${leak})`, usedFreeWindow: false };
+  }
   if (transport === "meta" && opts.target.trim() !== "" && !opts.target.endsWith("@g.us")) {
     const freeOk = await isWithinFreeWindow(env.DB_ISSUES, opts.target, now);
     if (freeOk) {
@@ -135,6 +144,7 @@ export async function sendSmartWhatsapp(
       templateName: opts.templateName,
       ...(opts.mediaAttachment === undefined ? {} : { mediaAttachment: opts.mediaAttachment }),
       otherCeoSites: opts.otherCeoSites ?? [],
+      ...(opts.extraLeakText === undefined ? {} : { extraLeakText: opts.extraLeakText }),
     },
     fetcher,
     now,

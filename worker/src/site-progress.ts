@@ -19,8 +19,9 @@ import progressInsertSql from "./sql/progress_insert.sql";
 import progressListCurrentSql from "./sql/progress_list_current.sql";
 import progressMarkDispatchedSql from "./sql/progress_mark_dispatched.sql";
 import progressMarkSupersededSql from "./sql/progress_mark_superseded.sql";
-import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import { normalizeTransport } from "./whatsapp-dispatch";
 import { fetchAllChannels } from "./whatsapp-routes";
+import { sendSmartWhatsapp } from "./whatsapp-session";
 
 export type ProgressApprovalStatus = "pending" | "approved" | "held" | "rejected";
 
@@ -364,7 +365,7 @@ async function dispatchProgressPdfToTargets(opts: {
   const payload = formatDailyProgressClientBrief(report.site_name, report.report_date, pct);
   const results: ProgressSendTargetResult[] = [];
   for (const t of targets) {
-    const res = await deliverWhatsappDirect(
+    const res = await sendSmartWhatsapp(
       env,
       {
         refId: report.report_id,

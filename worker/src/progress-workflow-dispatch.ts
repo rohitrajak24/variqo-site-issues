@@ -13,8 +13,8 @@ import { toOutReport, type ProgressApprovalStatus, type ProgressReportOut, type 
 import progressListByStatusSql from "./sql/progress_list_by_status.sql";
 import progressMarkDispatchedSql from "./sql/progress_mark_dispatched.sql";
 import progressReviewMsgInsertSql from "./sql/progress_review_msg_insert.sql";
-import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
-import { firstName, sendInteractiveButtons, sendSmartInteractiveOrTemplate } from "./whatsapp-interactive-ui";
+import { normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
+import { sendInteractiveButtons, sendSmartInteractiveOrTemplate } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 import { sendSmartWhatsapp } from "./whatsapp-session";
 
@@ -45,16 +45,16 @@ export async function notifySiteTeamOfProgressFeedback(
   const dateLbl = formatShortDate(report.report_date);
   const reasonText = feedback.trim() || "Please review and update today's figures.";
   const tplParams = [
-    sanitizeParam(`${report.site_name} — quick update needed (${dateLbl})`, 100),
-    sanitizeParam(`${reviewerLabel} asked: ${reasonText}`, 200),
-    sanitizeParam(`${portalUrl}/`, 200),
+    sanitizeParam(`${report.site_name} — Update Needed (${dateLbl})`, 100),
+    sanitizeParam(`${reviewerLabel}: ${reasonText}`, 200),
+    sanitizeParam(portalUrl, 200),
   ];
 
   let notified = 0;
   for (const m of members) {
     if (m.role === "admin" || m.whatsapp_phone === "") continue;
     if (!m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) continue;
-    const personalized = `Hi ${firstName(m.name)}, ${reviewerLabel} requested a quick update on ${report.site_name} (${dateLbl}): "${reasonText}"`;
+    const personalized = `${reviewerLabel} on ${report.site_name} progress: "${reasonText}"`;
     const res = await sendSmartInteractiveOrTemplate(
       env,
       {
@@ -123,12 +123,12 @@ function buildSiteProgressReviewPayload(
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(rep.report_date);
   const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
-  const messageText = `Good morning sir, please find the attached ${rep.site_name} Daily Progress PDF (${dateLbl}) for your review — ${pct}% achieved.`;
+  const messageText = `${rep.site_name} — Daily Progress (${dateLbl}) · ${pct}% achieved.`;
   const templateParams = [
-    sanitizeParam(`${rep.site_name} — Daily Progress for Review (${dateLbl})`, 140),
-    sanitizeParam(`Please find the attached PDF above (${pct}% achieved, Rs. ${rep.achieved_till_date_cr}/${rep.plan_month_cr} Cr).`, 220),
-    sanitizeParam("Reply to approve and send to CEO & GM, or request an update.", 220),
-    sanitizeParam(`Open portal: ${portalUrl}/`, 220),
+    sanitizeParam(`${rep.site_name} — Daily Progress (${dateLbl})`, 140),
+    sanitizeParam(`${pct}% achieved (Rs. ${rep.achieved_till_date_cr}/${rep.plan_month_cr} Cr).`, 220),
+    sanitizeParam('Send "Hi" for Approve / Hold buttons.', 220),
+    sanitizeParam(portalUrl, 220),
   ];
   return { messageText, templateParams };
 }
@@ -152,7 +152,7 @@ async function dispatchBatchedReviewToAdmin(opts: {
     const pct = calcProgressPct(rep.achieved_till_date_cr, rep.plan_month_cr);
     const msgText = admin.isFinalApprover
       ? prompt.messageText
-      : `FYI: ${rep.site_name} — Daily Progress (${formatShortDate(rep.report_date)}) is pending Vinay Sir / Prasoon Sir review (${pct}% achieved).`;
+      : `FYI: ${rep.site_name} — Daily Progress (${formatShortDate(rep.report_date)}) pending (${pct}%).`;
     const refId = newAutoId("PRV", now);
     const out = await sendSmartWhatsapp(
       env,
@@ -175,7 +175,7 @@ async function dispatchBatchedReviewToAdmin(opts: {
       anyFree = true;
       if (admin.isFinalApprover && pending.length === 1) {
         await sendInteractiveButtons(env, fetcher, admin.phone, {
-          body: `Approve ${rep.site_name}'s Daily Progress (${pct}% achieved) to send to CEO & GM?`,
+          body: `Approve ${rep.site_name} Daily Progress (${pct}%)?`,
           buttons: [
             { id: `adm:approve:${rep.report_id}`, title: "Approve" },
             { id: `adm:changes_prog:${rep.report_id}`, title: "Hold / Feedback" },
@@ -288,7 +288,7 @@ async function dispatchCeoApprovedBatch(opts: {
     const pdfBytes = buildProgressPdfBytes([rep], rep.report_date);
     const payload = buildSiteProgressBriefPayload(rep);
     const id = newAutoId("BDP", now);
-    const res = await deliverWhatsappDirect(
+    const res = await sendSmartWhatsapp(
       env,
       {
         refId: id,
@@ -337,7 +337,7 @@ async function dispatchGmApprovedBatch(
     const filename = `Progress_Sheet_${siteSlug(rep.site_name)}_${rep.report_date}.pdf`;
     for (const gm of gmTargets) {
       const id = newAutoId("BDP", now);
-      const res = await deliverWhatsappDirect(
+      const res = await sendSmartWhatsapp(
         env,
         { refId: id, siteName: rep.site_name, channelKey: "gm_planning_progress", recipientName: gm.name, recipientRole: "cc", target: gm.target, messageText: payload.messageText, templateParams: payload.templateParams, templateName: briefTpl, mediaAttachment: { bytes: pdfBytes, mimeType: "application/pdf", filename, kind: "document" }, otherCeoSites: [] },
         fetcher,

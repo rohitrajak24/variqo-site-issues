@@ -17,10 +17,10 @@ import siteIssueApprovalGetSql from "./sql/site_issue_approval_get.sql";
 import siteIssueApprovalMarkSentSql from "./sql/site_issue_approval_mark_sent.sql";
 import siteIssueApprovalsByDateSql from "./sql/site_issue_approvals_by_date.sql";
 import siteIssueApprovalUpsertSql from "./sql/site_issue_approval_upsert.sql";
-import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import { normalizeTransport } from "./whatsapp-dispatch";
 import { dispatchIssueChangesFeedback } from "./whatsapp-approvals-flow";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
-import { normalizePhoneE164 } from "./whatsapp-session";
+import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
 
 export type IssueDispatchAudience = "both" | "ceo_only" | "gm_only";
 
@@ -421,7 +421,7 @@ async function sendIssueSelfPreview(opts: {
   const tpl = (env.META_WHATSAPP_BRIEF_TEMPLATE_NAME ?? "variqo_daily_brief_pdf_v1").trim() || "variqo_daily_brief_pdf_v1";
   const dateLbl = formatShortDate(issuesRes.as_on);
   const issueWord = readyRows.length === 1 ? "issue" : "issues";
-  const res = await deliverWhatsappDirect(
+  const res = await sendSmartWhatsapp(
     env,
     {
       refId: newAutoId("BD", now),
@@ -430,12 +430,12 @@ async function sendIssueSelfPreview(opts: {
       recipientName: self?.name ?? actor.name,
       recipientRole: "cc",
       target,
-      messageText: `Please find the attached preview PDF for ${siteName}'s Site Issue Sheet (${dateLbl}) — ${readyRows.length} open ${issueWord}.`,
+      messageText: `${siteName} — Site Issue Sheet (${dateLbl}) preview · ${readyRows.length} open.`,
       templateParams: [
         `${siteName} — Site Issue Sheet Preview (${dateLbl})`,
-        `Please find the attached preview PDF above for ${siteName}.`,
-        `${readyRows.length} open ${issueWord} included in this sheet.`,
-        "This is a preview sent only to you.",
+        `${readyRows.length} open ${issueWord}.`,
+        "Preview sent to you.",
+        "-",
       ],
       templateName: tpl,
       otherCeoSites: [],

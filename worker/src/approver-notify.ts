@@ -55,12 +55,12 @@ export async function sendApproverCopyPdf(opts: {
   const portalUrl = basePortalUrl(env);
   const dateLbl = formatShortDate(asOn);
   const approverLabel = approvedByName.trim() || "Partner/ED";
-  const messageText = `Copy for records — ${siteName} ${sheetTitle} (${dateLbl}), approved by ${approverLabel} and sent to ${audienceLabel}.`;
+  const messageText = `${siteName} — ${sheetTitle} (${dateLbl}) sent to ${audienceLabel} (by ${approverLabel}).`;
   const templateParams = [
     sanitizeParam(`${siteName} — ${sheetTitle} (${dateLbl})`, 140),
-    sanitizeParam(`Approved by ${approverLabel} and sent to ${audienceLabel}.`, 220),
-    sanitizeParam("Copy attached for your records.", 220),
-    sanitizeParam(`Open portal: ${portalUrl}/`, 220),
+    sanitizeParam(`Approved by ${approverLabel}, sent to ${audienceLabel}.`, 220),
+    sanitizeParam("Copy for records.", 220),
+    sanitizeParam(portalUrl, 220),
   ];
 
   const out: ApproverCopyResult[] = [];
@@ -143,23 +143,22 @@ async function sendSingleIssueSubmissionAlert(opts: {
   const { env, admin, siteName, asOn, sender, openCount, pdfBytes, filename, now, fetcher } = opts;
   const portalUrl = basePortalUrl(env);
   const dateLbl = formatShortDate(asOn);
-  const issueWord = openCount === 1 ? "issue" : "issues";
   const isApprover = admin.isFinalApprover;
   const messageText = isApprover
-    ? `Hi sir, ${sender} submitted ${siteName}'s Site Issue Sheet (${dateLbl}, ${openCount} open ${issueWord}) for your final approval.`
-    : `FYI: ${sender} submitted ${siteName}'s Site Issue Sheet (${dateLbl}, ${openCount} open ${issueWord}) to Vinay Sir & Prasoon Sir for final approval.`;
+    ? `${siteName} — Site Issue Sheet (${dateLbl}) by ${sender} (${openCount} open).`
+    : `FYI: ${siteName} — Site Issue Sheet (${dateLbl}) by ${sender} (${openCount} open).`;
   const templateParams = isApprover
     ? [
-        sanitizeParam(`${siteName} — Site Issue Sheet for Approval (${dateLbl})`, 140),
-        sanitizeParam(`${sender} submitted ${siteName}'s Site Issue Sheet (${openCount} open ${issueWord}).`, 220),
-        sanitizeParam("Tap Approve to send to CEO & GM, or Hold / Feedback to request edits.", 220),
-        sanitizeParam(`Send "Hi" here for 1-tap Approve / Hold / Feedback buttons (${portalUrl}/)`, 220),
+        sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
+        sanitizeParam(`${sender} submitted (${openCount} open).`, 220),
+        sanitizeParam('Send "Hi" for Approve / Hold buttons.', 220),
+        sanitizeParam(portalUrl, 220),
       ]
     : [
-        sanitizeParam(`${siteName} — Site Issue Sheet Submitted (${dateLbl})`, 140),
-        sanitizeParam(`${sender} submitted ${siteName}'s Site Issue Sheet (${openCount} open ${issueWord}).`, 220),
-        sanitizeParam("Sent to Vinay Sir & Prasoon Sir for final approval.", 220),
-        sanitizeParam(`Open portal: ${portalUrl}/`, 220),
+        sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
+        sanitizeParam(`${sender} submitted (${openCount} open).`, 220),
+        sanitizeParam("Pending final approval.", 220),
+        sanitizeParam(portalUrl, 220),
       ];
   const res = await sendSmartWhatsapp(
     env,
@@ -185,7 +184,7 @@ async function sendSingleIssueSubmissionAlert(opts: {
   }
   if (isApprover && res.usedFreeWindow) {
     await sendInteractiveButtons(env, fetcher, admin.phone, {
-      body: `Approve ${siteName}'s Site Issue Sheet (${openCount} open ${issueWord}) to send automatically to CEO & GM?`,
+      body: `Approve ${siteName} Site Issue Sheet?`,
       buttons: [
         { id: `adm:approve_issue:${siteName}`, title: "Approve" },
         { id: `adm:changes_issue:${siteName}`, title: "Hold / Feedback" },
@@ -228,31 +227,30 @@ function buildProgressSubmissionCopy(opts: {
   const { admin, report, sender, isResubmission, portalUrl } = opts;
   const dateLbl = formatShortDate(report.report_date);
   const verb = isResubmission ? "updated" : "submitted";
-  const tplLine2 = `${sender} ${verb} ${report.site_name}'s progress sheet (${report.financial_pct}% achieved).`;
+  const pct = report.financial_pct;
   if (!admin.isFinalApprover) {
     return {
       channelKey: "progress_submission_fyi",
-      messageText: `FYI: ${sender} ${verb} ${report.site_name}'s Daily Progress (${dateLbl}, ${report.financial_pct}% achieved) to Vinay Sir & Prasoon Sir for final approval.`,
+      messageText: `FYI: ${report.site_name} — Daily Progress (${dateLbl}) by ${sender} (${pct}%).`,
       templateParams: [
-        sanitizeParam(`${report.site_name} — ${isResubmission ? "Updated Progress" : "Daily Progress Submitted"} (${dateLbl})`, 140),
-        sanitizeParam(tplLine2, 220),
-        sanitizeParam("Sent to Vinay Sir & Prasoon Sir for final approval.", 220),
-        sanitizeParam(`Open portal: ${portalUrl}/`, 220),
+        sanitizeParam(`${report.site_name} — Daily Progress (${dateLbl})`, 140),
+        sanitizeParam(`${sender} ${verb} (${pct}%).`, 220),
+        sanitizeParam("Pending final approval.", 220),
+        sanitizeParam(portalUrl, 220),
       ],
     };
   }
-  const tplLine1 = `${report.site_name} — ${isResubmission ? "Updated Progress Ready" : "Daily Progress for Approval"} (${dateLbl})`;
   const messageText = isResubmission
-    ? `Hi sir, ${sender} updated ${report.site_name}'s progress sheet (${dateLbl}) as requested for your approval.`
-    : `Hi sir, ${sender} submitted ${report.site_name}'s progress sheet (${dateLbl}, ${report.financial_pct}% achieved) for your final approval.`;
+    ? `${report.site_name} — Progress updated by ${sender} (${pct}%).`
+    : `${report.site_name} — Daily Progress (${dateLbl}) by ${sender} (${pct}%).`;
   return {
     channelKey: isResubmission ? "progress_resubmit" : "progress_submit",
     messageText,
     templateParams: [
-      sanitizeParam(tplLine1, 140),
-      sanitizeParam(tplLine2, 220),
-      sanitizeParam("Tap Approve to send to CEO & GM, or Hold / Feedback to request edits.", 220),
-      sanitizeParam(`Send "Hi" here for 1-tap Approve / Hold / Feedback buttons (${portalUrl}/)`, 220),
+      sanitizeParam(`${report.site_name} — Daily Progress (${dateLbl})`, 140),
+      sanitizeParam(`${sender} ${verb} (${pct}%).`, 220),
+      sanitizeParam('Send "Hi" for Approve / Hold buttons.', 220),
+      sanitizeParam(portalUrl, 220),
     ],
   };
 }

@@ -143,8 +143,8 @@ async function handleApproveCommand(
   }
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "", "", "", now, "");
   const sitesCsv = targets.map((t) => t.site_name).join(", ");
-  const statusPhrase = autoSentCount > 0 ? "approved, and the PDF has been sent to CEO & GM" : "approved. The PDF will be sent once CEO/GM numbers are added";
-  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${sitesCsv} ${statusPhrase}.`);
+  const statusPhrase = autoSentCount > 0 ? "approved & sent to CEO & GM" : "approved (will send once CEO/GM numbers are added)";
+  await sendNativeText(env, fetcher, reviewer.phone, `Done — ${sitesCsv} ${statusPhrase}.`);
   if (autoSentCount === 0) {
     await notifyOtherReviewers(env, members, reviewer.phone, sitesCsv, `${reviewer.label} approved ${sitesCsv}.`, `${reviewer.label} approved ${sitesCsv}.`, now, fetcher);
   }
@@ -211,7 +211,7 @@ async function promptProgressChangesRequired(
     return;
   }
   await setWhatsappSessionPending(env.DB_ISSUES, reviewer.phone, "admin_feedback", reportId, siteName, now, JSON.stringify({ decision: "held" }));
-  await sendNativeText(env, fetcher, reviewer.phone, `Please describe what should be changed for ${siteName}'s Daily Progress, sir (you can type or send a voice note):`);
+  await sendNativeText(env, fetcher, reviewer.phone, `What should be changed for ${siteName} Progress? (type or voice note)`);
 }
 
 async function handleApproveIssueFromWhatsapp(
@@ -234,8 +234,8 @@ async function handleApproveIssueFromWhatsapp(
   const actor: TeamMember = { email: reviewer.email, name: reviewer.name, role: "admin", allowedSites: [] };
   const res = await setSiteIssueApproval(env, actor, JSON.stringify({ site_name: canonical, decision: "approved" }), now, fetcher);
   const sent = (res.dispatch?.results ?? []).filter((r) => r.status === "sent" || r.status === "queued").length;
-  const tail = sent > 0 ? ", and the PDF has been sent to CEO & GM (with copy to admins)" : ". The PDF will be sent once CEO/GM numbers are added";
-  await sendNativeText(env, fetcher, reviewer.phone, `Done sir — ${canonical} Site Issue Sheet approved${tail}.`);
+  const tail = sent > 0 ? " & sent to CEO & GM" : " (will send once CEO/GM numbers are added)";
+  await sendNativeText(env, fetcher, reviewer.phone, `Done — ${canonical} Site Issue Sheet approved${tail}.`);
   void members;
 }
 

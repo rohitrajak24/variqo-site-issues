@@ -89,7 +89,7 @@ export async function sendSingleSiteIssuePdf(
     document: {
       id: pdfUp.mediaId,
       filename: sheetFile,
-      caption: `Please find the attached PDF for ${siteName}'s Site Issue Sheet (${formatShortDate(list.as_on)}) — ${openRows.length} open, ${closedRows.length} recently closed.`,
+      caption: `${siteName} — Site Issue Sheet (${formatShortDate(list.as_on)}) · ${openRows.length} open.`,
     },
   });
   if (!ok) return false;

@@ -38,9 +38,10 @@ import dailyBriefDispatchesRecentSql from "./sql/daily_brief_dispatches_recent.s
 import progressListCurrentSql from "./sql/progress_list_current.sql";
 import siteIssueApprovalMarkSentSql from "./sql/site_issue_approval_mark_sent.sql";
 import siteIssueApprovalsByDateSql from "./sql/site_issue_approvals_by_date.sql";
-import { deliverWhatsappDirect, normalizeTransport } from "./whatsapp-dispatch";
+import { normalizeTransport } from "./whatsapp-dispatch";
 import { sendSmartInteractiveOrTemplate } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
+import { sendSmartWhatsapp } from "./whatsapp-session";
 
 export { resolveLeadershipContacts };
 export type AutomationJobType = "site_nudge" | "leadership_digest" | "daily_client_brief";
@@ -350,7 +351,7 @@ export async function runSiteNudgeJob(
     });
     for (const leader of leadership.waTargets) {
       const waId = newAutoId("BD", now);
-      const waRes = await deliverWhatsappDirect(env, { refId: waId, siteName: "LEADERSHIP", channelKey: "leadership_nudge", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: leadFmt.messageText, templateParams: leadFmt.templateParams, templateName: nudgeTpl, otherCeoSites: [] }, fetcher, now);
+      const waRes = await sendSmartWhatsapp(env, { refId: waId, siteName: "LEADERSHIP", channelKey: "leadership_nudge", recipientName: leader.name, recipientRole: "internal", target: leader.target, messageText: leadFmt.messageText, templateParams: leadFmt.templateParams, templateName: nudgeTpl, otherCeoSites: [] }, fetcher, now);
       dispatches.push(buildDispatchRecord(waId, { scopeKey: "leadership_nudge", scopeLabel: "09:00 AM Leadership Compliance Alert", recipientName: leader.name, channel: "whatsapp", target: leader.target, r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high }, waRes));
     }
   }

@@ -421,7 +421,7 @@ async function seedMultiSiteCronRoster(): Promise<string> {
     await postWa(waEnv, fetcher, princePhone, waList("site:submit_pick", "Send for Approval"));
     expect(sent.at(-1)?.listIds).toContain("site:submit_issues:SAB");
     await postWa(waEnv, fetcher, princePhone, waList("site:submit_issues:SAB", "SAB"));
-    expect(sent.at(-1)?.textBody).toContain("Sent SAB Site Issue Sheet PDF");
+    expect(sent.at(-1)?.textBody).toContain("Sent SAB Site Issue Sheet for approval");
 
     // 2. Multi-site editor with progress sheets on BOTH NAB & SAB sees interactive sheet picker on Fix Progress
     const saveProg = (site: string) =>
@@ -449,7 +449,7 @@ async function seedMultiSiteCronRoster(): Promise<string> {
     const before0900 = sent.length;
     await handleScheduledCron("30 3 * * *", waEnv, NOW, fetcher);
     const batch0900 = sent.slice(before0900).filter((m) => m.to === stripPhone(PHONES.rohit));
-    expect(batch0900.some((m) => m.textBody.includes("pending updates") || m.textBody.includes("haven't shared today's site update"))).toBe(true);
+    expect(batch0900.some((m) => m.textBody.includes("Pending today's update") || m.textBody.includes("Pending updates"))).toBe(true);
     expect(batch0900.some((m) => m.textBody.includes("LBG update due"))).toBe(false);
 
     // 5. 09:30 AM cron skips 0-issue sites (LBG, NAB) & already-approved sites (SAB), sending only active unapproved sites (SLB)
@@ -459,9 +459,14 @@ async function seedMultiSiteCronRoster(): Promise<string> {
       env: localEnv("partner@variqo.in", { GM_PLANNING_TARGET: "" }),
       body: { site_name: "SAB", decision: "approved" },
     });
+    await postWa(waEnv, fetcher, PHONES.rohit, waTxt("Hi"));
     const before0930 = sent.length;
-    await handleScheduledCron("0 4 * * *", waEnv, new Date("2026-12-09T04:00:00Z"), fetcher);
-    const vinay0930 = sent.slice(before0930).filter((m) => m.to === stripPhone(PHONES.vinay)).map((m) => m.textBody).join("\n");
+    await handleScheduledCron("0 4 * * *", waEnv, new Date(NOW.getTime() + 60_000), fetcher);
+    const slice0930 = sent.slice(before0930);
+    const vinay0930 = slice0930.filter((m) => m.to === stripPhone(PHONES.vinay)).map((m) => m.textBody).join("\n");
+    const rohit0930Doc = slice0930.find((m) => m.to === stripPhone(PHONES.rohit) && m.type === "document" && m.textBody.includes("SLB"));
+    expect(rohit0930Doc?.textBody).toContain("SLB — Site Issue Sheet");
+    expect(rohit0930Doc?.textBody).not.toContain("Executive Summary");
     expect(vinay0930).toContain("SLB");
     expect(vinay0930).not.toContain("LBG");
     expect(vinay0930).not.toContain("SAB — Site Issue Sheet");

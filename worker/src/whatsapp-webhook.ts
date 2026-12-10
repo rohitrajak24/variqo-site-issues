@@ -20,10 +20,10 @@ import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.sql";
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
-import { deliverWhatsappDirect, normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
+import { normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
 import { firstName, sendInteractiveButtons, sendNativeText } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
-import { getWhatsappSession, recordInboundSession, setWhatsappSessionPending } from "./whatsapp-session";
+import { getWhatsappSession, recordInboundSession, sendSmartWhatsapp, setWhatsappSessionPending } from "./whatsapp-session";
 import { sendSiteIssuesMenu, tryHandleSiteIssueAction } from "./whatsapp-site-issues-flow";
 import { tryHandleAdminIssueSubmitAndProgress, tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
 
@@ -321,8 +321,8 @@ async function sendButtonConfirmation(
   const body = opts.isAck
     ? "Thank you sir."
     : opts.isCallPartnerEd
-      ? `Noted sir — Partner & ED have been informed and will call you shortly.${callTail}`
-      : "Noted sir — Variqo leadership has been informed and will reach out shortly.";
+      ? `Noted sir — Partner & ED will call you shortly.${callTail}`
+      : "Noted sir — our team has been informed.";
   try {
     await fetcher(`https://graph.facebook.com/${version}/${phoneId}/messages`, {
       method: "POST",
@@ -391,7 +391,7 @@ async function forwardInboundAlerts(opts: {
 }): Promise<string> {
   const waStatuses: string[] = [];
   for (const target of opts.waTargets) {
-    const waOut = await deliverWhatsappDirect(
+    const waOut = await sendSmartWhatsapp(
       opts.env,
       { refId: `URG_${opts.now.getTime()}`, siteName: opts.routedSitesCsv || "CLIENT-REPLY", channelKey: opts.channelKey || "urgent_reply", recipientName: target.name, recipientRole: "internal", target: target.target, messageText: opts.alert.urgentText, templateParams: opts.alert.tplParams, templateName: opts.urgentTpl, otherCeoSites: [] },
       opts.fetcher,
@@ -483,7 +483,7 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
         { id: "adm:full_pdf", title: "All Site PDFs" },
       ];
   await sendInteractiveButtons(ctx.env, ctx.fetcher, m.senderPhone, {
-    body: `Hi ${firstName(admin.name)} sir, what would you like to do?`,
+    body: `Hi ${firstName(admin.name)} sir:`,
     buttons,
   });
   return true;

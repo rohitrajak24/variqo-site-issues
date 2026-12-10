@@ -44,7 +44,7 @@ async function handleNoIssuesCheckin(
     await recordSiteNoIssuesCheckin(env.DB_ISSUES, s, actor.email, now);
   }
   const label = sites.join(", ") || "your site";
-  await sendNativeText(env, fetcher, phone, `Got it ${firstName(actor.name)}, ${label} marked checked for today.`);
+  await sendNativeText(env, fetcher, phone, `Checked — ${label} updated for today.`);
   return true;
 }
 
@@ -120,7 +120,7 @@ async function handleProgressPastedText(
   const pct = draft.plan_month_cr > 0 ? Math.round((draft.achieved_till_date_cr / draft.plan_month_cr) * 100) : 0;
   const fixNote = parsed.corrections.length > 0 ? ` (auto-fixed ${parsed.corrections.length} %)` : "";
   await sendInteractiveButtons(env, fetcher, phone, {
-    body: `Got ${targetSite} (${draft.report_date}): Rs.${draft.achieved_till_date_cr}/${draft.plan_month_cr} Cr (${pct}%), ${parsed.parsedCount} activities${fixNote}. Submit for review?`,
+    body: `${targetSite} (${draft.report_date}): Rs.${draft.achieved_till_date_cr}/${draft.plan_month_cr} Cr (${pct}%), ${parsed.parsedCount} items${fixNote}. Submit?`,
     buttons: [
       { id: "prog_ok", title: "Confirm & Submit" },
       { id: "site:cancel", title: "Cancel" },
@@ -152,7 +152,7 @@ async function handleProgressConfirm(
         fetcher,
       }).catch(() => {});
     }
-    await sendNativeText(env, fetcher, phone, `Submitted ${saved.report.site_name} progress for review.`);
+    await sendNativeText(env, fetcher, phone, `Submitted ${saved.report.site_name} progress for approval.`);
   } catch {
     await sendNativeText(env, fetcher, phone, "Could not save progress. Please check the numbers and try again.");
   }
@@ -200,7 +200,7 @@ async function handleProgressQuickFixReply(
       fetcher,
     }).catch(() => {});
   }
-  await sendNativeText(env, fetcher, phone, `Updated ${report.site_name} (${edited.summary}) and sent for review.`);
+  await sendNativeText(env, fetcher, phone, `Updated ${report.site_name} (${edited.summary}) — sent for approval.`);
   return true;
 }
 
@@ -336,7 +336,7 @@ async function handleSiteCommonControls(opts: {
   }
   if (/^(hi|hello|menu|help)$/i.test(txt)) {
     await sendInteractiveButtons(env, fetcher, msg.senderPhone, {
-      body: `Hi ${firstName(actor.name)}, how can I help with ${defaultSite}?`,
+      body: `Hi ${firstName(actor.name)} (${defaultSite}):`,
       buttons: [
         { id: "site:issues", title: "Update Issues" },
         { id: "site:prog_menu", title: "Fix Progress" },
@@ -381,7 +381,7 @@ async function submitIssuesButtonAction(
   try {
     const res = await submitSiteIssueForApproval(env, actor, JSON.stringify({ site_name: targetSite }), now, fetcher);
     const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-    await sendNativeText(env, fetcher, phone, `Sent ${res.site_name} Site Issue Sheet PDF to the admin team for Vinay Sir & Prasoon Sir approval (${okCount}/${res.results.length}).`);
+    await sendNativeText(env, fetcher, phone, `Sent ${res.site_name} Site Issue Sheet for approval (${okCount}/${res.results.length}).`);
   } catch {
     await sendNativeText(env, fetcher, phone, `Could not send ${targetSite} for approval right now.`);
   }

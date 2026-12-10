@@ -37,10 +37,10 @@ export async function promptAdminFeedbackWithQuickButtons(
   const payload = JSON.stringify({ decision });
   await setWhatsappSessionPending(env.DB_ISSUES, reviewerPhone, "admin_feedback", target.report_id, target.site_name, now, payload);
   const prompt = decision === "rejected"
-    ? `What should the ${target.site_name} team fix, sir?`
-    : `What should the ${target.site_name} team update, sir?`;
+    ? `${target.site_name} — what needs fixing?`
+    : `${target.site_name} — what needs updating?`;
   await sendInteractiveButtons(env, fetcher, reviewerPhone, {
-    body: `${prompt} Tap a quick reason or type / send a voice note:`,
+    body: `${prompt} Pick a reason or reply with text / voice note:`,
     buttons: [
       { id: "adm_fb:Check quantities please", title: "Check Quantities" },
       { id: "adm_fb:Please update remarks", title: "Update Remarks" },

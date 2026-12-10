@@ -27,22 +27,20 @@ export function formatExecutiveClientBrief(opts: {
   const highCount = opts.rows.filter((r) => r.criticality === "High").length;
   const headingTag = opts.isWeeklySummary ? "Weekly Site Issue Sheet" : "Site Issue Sheet";
   const dateLbl = formatShortDate(opts.asOn);
-  let summarySentence = "No open site issues reported today.";
-  if (open === 0 && closed.length > 0) {
-    summarySentence = `No open issues today, and ${closed.length} ${closed.length === 1 ? "issue was" : "issues were"} closed in the last 48 hours.`;
-  } else if (open > 0) {
-    const highNote = highCount > 0 ? ` (${highCount} high priority)` : "";
-    const closedNote = closed.length > 0 ? `, with ${closed.length} recently closed (48h)` : "";
-    summarySentence = `${open} open ${open === 1 ? "issue" : "issues"}${highNote}${closedNote}.`;
-  }
+  const summarySentence =
+    open === 0
+      ? closed.length > 0
+        ? `All clear (${closed.length} closed recently).`
+        : "All clear today."
+      : `${open} open${highCount > 0 ? ` (${highCount} High)` : ""}${closed.length > 0 ? `, ${closed.length} closed` : ""}.`;
 
-  const messageText = `Hi sir, please find the attached PDF for ${opts.scopeTitle}'s ${headingTag} (${dateLbl}). ${summarySentence}`;
+  const messageText = `${opts.scopeTitle} — ${headingTag} (${dateLbl}) attached.`;
 
   const templateParams = [
     sanitizeParam(`${opts.scopeTitle} — ${headingTag} (${dateLbl})`, 140),
-    sanitizeParam(`Please find the attached PDF above for ${opts.scopeTitle}.`, 220),
     sanitizeParam(summarySentence, 220),
-    sanitizeParam("Please reply here if you have any questions or would like to discuss.", 220),
+    sanitizeParam("PDF attached above.", 220),
+    sanitizeParam("Reply here anytime.", 220),
   ];
   return { messageText, templateParams };
 }
@@ -53,12 +51,12 @@ export function formatDailyProgressClientBrief(
   pct: number,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(reportDate);
-  const messageText = `Hi sir, please find the attached PDF for ${siteName}'s Daily Progress (${dateLbl}) — ${pct}% achieved so far.`;
+  const messageText = `${siteName} — Daily Progress (${dateLbl}) · ${pct}% achieved.`;
   const templateParams = [
     sanitizeParam(`${siteName} — Daily Progress (${dateLbl})`, 140),
-    sanitizeParam(`Please find the attached PDF above for ${siteName} (${pct}% achieved).`, 220),
-    sanitizeParam("All site activities and numbers are included in the attached PDF.", 220),
-    sanitizeParam("Please reply here if you have any questions or need any details.", 220),
+    sanitizeParam(`${pct}% achieved. PDF attached above.`, 220),
+    sanitizeParam("Full details in the PDF.", 220),
+    sanitizeParam("Reply here anytime.", 220),
   ];
   return { messageText, templateParams };
 }
@@ -71,13 +69,13 @@ export function formatSiteLeadershipReviewBrief(
   portalUrl: string,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(asOn);
-  const heldPart = heldCount > 0 ? `, ${heldCount} on hold` : "";
-  const messageText = `Good morning sir, please find the attached ${siteName} Site Issue Sheet PDF (${dateLbl}) for your review — ${readyCount} open${heldPart}.`;
+  const heldPart = heldCount > 0 ? `, ${heldCount} held` : "";
+  const messageText = `${siteName} — Site Issue Sheet (${dateLbl}) · ${readyCount} open${heldPart}.`;
   const templateParams = [
-    sanitizeParam(`${siteName} — Site Issue Sheet for Review (${dateLbl})`, 140),
-    sanitizeParam(`Please find the attached PDF above (${readyCount} open${heldPart}).`, 220),
-    sanitizeParam("Once approved, this PDF will be sent straight to the CEO and GM.", 220),
-    sanitizeParam(`Review & approve here: ${portalUrl}`, 220),
+    sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
+    sanitizeParam(`${readyCount} open${heldPart} — ready for review.`, 220),
+    sanitizeParam('Send "Hi" for Approve / Hold buttons.', 220),
+    sanitizeParam(portalUrl, 220),
   ];
   return { messageText, templateParams };
 }
@@ -90,17 +88,17 @@ export function formatSiteNudgeText(
 ): { readonly messageText: string; readonly templateParams: readonly string[]; readonly reason: string } {
   const reasons: string[] = [];
   if (!site.updated_today) reasons.push("Issues not updated");
-  if (progressMissing) reasons.push("Daily progress not submitted");
+  if (progressMissing) reasons.push("Daily progress missing");
   if (site.incomplete_count > 0) reasons.push(`${site.incomplete_count} incomplete`);
   if (site.stale_count > 0) reasons.push(`${site.stale_count} stale (>=3d)`);
   const reason = reasons.join("; ") || "Update required";
   const dateLbl = formatShortDate(asOn);
 
-  const messageText = `Good morning, gentle reminder to share today's ${site.site_name} update before 9:30 AM so we can prepare the sheet on time.`;
+  const messageText = `Morning — please share today's ${site.site_name} update before 9:30 AM.`;
 
   const templateParams = [
-    sanitizeParam(`Good morning — ${site.site_name} update due (${dateLbl})`, 100),
-    sanitizeParam(`Pending: ${reason}. Please update before 9:30 AM.`, 200),
+    sanitizeParam(`${site.site_name} — Daily Update (${dateLbl})`, 100),
+    sanitizeParam(`${reason}. Please update before 9:30 AM.`, 200),
     sanitizeParam(portalUrl, 200),
   ];
   return { messageText, templateParams, reason };
@@ -113,10 +111,10 @@ export function formatLeadershipNudgeText(
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(asOn);
   const siteCsv = flagged.map((f) => f.site.site_name).join(", ");
-  const messageText = `Good morning sir, quick update — ${siteCsv} haven't shared today's site update yet. Reminders have been sent to their teams.`;
+  const messageText = `Pending today's update: ${siteCsv}. Reminders sent.`;
   const templateParams = [
-    sanitizeParam(`Good morning sir — pending updates (${dateLbl})`, 100),
-    sanitizeParam(`Still awaiting updates from: ${siteCsv}. Reminders have been sent.`, 200),
+    sanitizeParam(`Pending updates (${dateLbl})`, 100),
+    sanitizeParam(`Awaiting: ${siteCsv}. Reminders sent.`, 200),
     sanitizeParam(portalUrl, 200),
   ];
   return { messageText, templateParams };
@@ -132,10 +130,10 @@ export function formatLeadershipPreviewText(opts: {
   readonly portalUrl: string;
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(opts.asOn);
-  const messageText = `Good morning sir, please find today's site issue PDFs attached for your review (${opts.readyRows.length} open, ${opts.heldRows.length} on hold).`;
+  const messageText = `Site Issue Sheets (${dateLbl}) ready for review — ${opts.readyRows.length} open, ${opts.heldRows.length} held.`;
   const templateParams = [
-    sanitizeParam(`Site Issue PDFs Ready for Review (${dateLbl})`, 140),
-    sanitizeParam(`Please find the attached PDFs (${opts.readyRows.length} open, ${opts.heldRows.length} on hold).`, 220),
+    sanitizeParam(`Site Issue Sheets (${dateLbl})`, 140),
+    sanitizeParam(`${opts.readyRows.length} open, ${opts.heldRows.length} held.`, 220),
     sanitizeParam(`${opts.compliance.updated_today_count} of ${opts.compliance.total_sites} sites updated today.`, 220),
     sanitizeParam(opts.portalUrl, 220),
   ];
