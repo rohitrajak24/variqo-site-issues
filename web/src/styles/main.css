@@ -6475,10 +6475,10 @@ body {
 }
 
 .mode-tab.is-active {
-  background: var(--brutal);
+  background: var(--brand);
   color: #ffffff;
   border: 2px solid var(--brutal);
-  box-shadow: 2px 2px 0 var(--brand);
+  box-shadow: 2px 2px 0 var(--brutal);
 }
 
 .mode-tab.is-active::after {
@@ -6635,11 +6635,15 @@ body {
 }
 
 .lhead {
-  background: var(--brutal);
+  background: #fff7ed;
   border: 2px solid var(--brutal);
   border-radius: 10px;
-  box-shadow: 3px 3px 0 var(--brand);
-  color: #ffffff;
+  box-shadow: 3px 3px 0 var(--brutal);
+  color: var(--brutal);
+}
+
+.lhead-col[data-col="actions"] {
+  color: var(--muted);
 }
 
 .lsite {
@@ -6651,21 +6655,34 @@ body {
 
 .lband,
 .issue-site-head {
-  background: var(--brutal);
+  background: #eff6ff;
   border: 0;
   border-bottom: 2px solid var(--brutal);
-  color: #ffffff;
+  border-left: 6px solid #2563eb;
+  color: var(--brutal);
+}
+
+.lsite[data-tone="high"] .lband,
+.issue-site-section[data-tone="high"] .issue-site-head {
+  background: #fff3eb;
+  border-left: 6px solid var(--brand);
+}
+
+.lsite[data-tone="clear"] .lband {
+  background: #f0fdf4;
+  border-left: 6px solid #1baf7a;
 }
 
 .issue-site-head {
   border: 2px solid var(--brutal);
+  border-left: 6px solid #2563eb;
   border-radius: var(--r-md);
   box-shadow: 3px 3px 0 var(--brutal);
 }
 
 .lband-name,
 .issue-site-name {
-  color: #ffffff;
+  color: var(--brutal);
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.02em;
@@ -6680,7 +6697,7 @@ body {
 
 .lband .lbadge,
 .issue-site-head .lbadge {
-  border: 1.5px solid #ffffff;
+  border: 1.5px solid var(--brutal);
   font-weight: 800;
 }
 
@@ -6693,7 +6710,7 @@ body {
 .lband .lbadge[data-tone="high"],
 .issue-site-head .lbadge[data-tone="high"] {
   background: #ff385c;
-  border-color: #ff385c;
+  border-color: var(--brutal);
   color: #ffffff;
 }
 
@@ -6702,30 +6719,30 @@ body {
 .issue-site-head .lbadge[data-tone="warn"],
 .issue-site-head .lbadge[data-tone="old"] {
   background: #eda100;
-  border-color: #eda100;
+  border-color: var(--brutal);
   color: var(--brutal);
 }
 
 .lband .lbadge[data-tone="fresh"],
 .issue-site-head .lbadge[data-tone="fresh"] {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.4);
-  color: #ffffff;
+  background: #ffffff;
+  border-color: var(--brutal);
+  color: var(--ink-2);
 }
 
 .lband-add,
 .issue-site-add {
-  background: var(--brand);
-  border: 2px solid #ffffff;
-  color: #ffffff;
-  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  background: #ffffff;
+  border: 2px solid var(--brutal);
+  color: var(--brutal);
+  box-shadow: 2px 2px 0 var(--brutal);
 }
 
 .lband-add:hover,
 .issue-site-add:hover {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: var(--brutal);
+  background: var(--brand);
+  border-color: var(--brutal);
+  color: #ffffff;
 }
 
 .ledger .lrow {
@@ -6995,10 +7012,50 @@ select {
   box-shadow: 6px 6px 0 var(--brutal);
 }
 
-[data-composer-shell="true"] .composer-head {
+[data-composer-shell="true"] .sheet-handle {
+  background: #fff7ed;
+}
+
+[data-composer-shell="true"] .sheet-handle::before {
   background: var(--brutal);
+}
+
+[data-composer-shell="true"] .composer-head {
+  background: #fff7ed;
   background-image: none;
+  color: var(--brutal);
+  border-top: 4px solid var(--brand);
   border-bottom: 2px solid var(--brutal);
+}
+
+[data-composer-shell="true"] .composer-head h3 {
+  color: var(--brutal);
+  font-weight: 900;
+}
+
+[data-composer-shell="true"] .composer-mode {
+  background: #dcfce7;
+  border: 1.5px solid var(--brutal);
+  color: #047857;
+  font-weight: 800;
+}
+
+[data-composer-shell="true"] .composer-card.is-quick-update .composer-mode {
+  background: var(--brand);
+  border-color: var(--brutal);
+  color: #ffffff;
+}
+
+[data-composer-shell="true"] .btn-icon-close {
+  background: #ffffff;
+  border: 2px solid var(--brutal);
+  color: var(--brutal);
+  box-shadow: 2px 2px 0 var(--brutal);
+}
+
+[data-composer-shell="true"] .btn-icon-close:hover {
+  background: #fff1f2;
+  color: #be123c;
 }
 
 .composer-box-action {
