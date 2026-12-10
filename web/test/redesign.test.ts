@@ -347,5 +347,9 @@ describe("redesigned issues workspace", () => {
     (card.querySelector('button[data-issue-site-chip="Beta Site"]') as HTMLButtonElement).click();
     const betaHighAged = [...card.querySelectorAll<HTMLElement>("[data-entry]")].map((n) => n.dataset["entry"]);
     expect(betaHighAged).toEqual(["B_1"]);
+
+    // Direct 1-tap per-site PDF download button exists right inside each site section header (no accordion needed)
+    expect(card.querySelector("details.list-tools")).toBeNull();
+    expect(card.querySelector('.issue-site-section[data-issue-site="Beta Site"] button[data-action="site-export-pdf"]')).not.toBeNull();
   });
 });

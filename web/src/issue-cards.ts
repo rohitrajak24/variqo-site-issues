@@ -1,7 +1,7 @@
 // Issue cards for the phone-first issues list: tags, facts, one-tap actions, check-in grouping.
 import { btn, el } from "./dom";
-import { field, noData } from "./forms-common";
-import { svgIcon } from "./mobile-nav";
+import { noData } from "./forms-common";
+import { ICONS, svgIcon } from "./mobile-nav";
 import type { SiteIssueRow } from "./site-issues-schema";
 import { AGED_DAYS, ageLabel, ageTone as triageAgeTone, byUrgency, groupIssuesBySite } from "./triage";
 import { istDayOf, laneBar, plural, shortDay } from "./ui-format";
@@ -46,6 +46,7 @@ export interface CardOpts {
   readonly onToggleHold: (row: SiteIssueRow) => void;
   readonly onDelete?: (row: SiteIssueRow) => void;
   readonly onAddForSite?: (site: string) => void;
+  readonly onDownloadSitePdf?: (site: string) => void;
 }
 
 function attachmentHref(photoKey: string): string {
@@ -210,13 +211,18 @@ function siteSectionHeader(site: string, rows: readonly SiteIssueRow[], opts: Ca
   const badges: HTMLElement[] = [el("span", { class: "lbadge", "data-tone": "open" }, [`${rows.length} open`])];
   if (high > 0) badges.push(el("span", { class: "lbadge", "data-tone": "high" }, [`${high} high`]));
   if (oldest > 0) badges.push(el("span", { class: "lbadge", "data-tone": triageAgeTone(oldest) }, [`oldest ${ageLabel(oldest).toLowerCase()}`]));
+  const rightBtns: HTMLElement[] = [];
+  if (opts.onDownloadSitePdf !== undefined) {
+    rightBtns.push(btn("issue-site-pdf", ["Download PDF"], () => opts.onDownloadSitePdf!(site), { "data-action": "site-export-pdf", "data-site": site }));
+  }
+  if (opts.canEnter && opts.onAddForSite !== undefined) {
+    rightBtns.push(btn("issue-site-add", ["+ Add issue"], () => opts.onAddForSite!(site), { "data-action": "site-add-issue", "data-site": site }));
+  }
   const kids: HTMLElement[] = [
     el("h3", { class: "issue-site-name" }, [site]),
     el("div", { class: "issue-site-badges" }, badges),
   ];
-  if (opts.canEnter && opts.onAddForSite !== undefined) {
-    kids.push(btn("issue-site-add", ["+ Add issue"], () => opts.onAddForSite!(site), { "data-action": "site-add-issue", "data-site": site }));
-  }
+  if (rightBtns.length > 0) kids.push(el("div", { class: "issue-site-actions" }, rightBtns));
   return el("header", { class: "issue-site-head" }, kids);
 }
 
@@ -278,11 +284,17 @@ export function buildIssuesSiteChips(
   const sync = (): void => {
     const activeLower = getSelectedSite().trim().toLowerCase();
     const out: HTMLElement[] = [makeChip("All sites", open.length, "all", "", activeLower === "")];
-    for (const s of sites) {
-      const matches = open.filter((r) => r.site_name.trim().toLowerCase() === s.trim().toLowerCase());
-      const tone = matches.length === 0 ? "clear" : matches.some((r) => r.criticality === "High") ? "high" : "open";
-      const isOn = activeLower !== "" && activeLower === s.trim().toLowerCase();
-      out.push(makeChip(s, matches.length, tone, isOn ? "" : s, isOn));
+    const ranked = sites
+      .map((s) => {
+        const matches = open.filter((r) => r.site_name.trim().toLowerCase() === s.trim().toLowerCase());
+        return { site: s, count: matches.length, hasHigh: matches.some((r) => r.criticality === "High") };
+      })
+      .filter((x) => x.count > 0 || (activeLower !== "" && x.site.trim().toLowerCase() === activeLower))
+      .sort((a, b) => Number(b.hasHigh) - Number(a.hasHigh) || b.count - a.count || a.site.localeCompare(b.site));
+    for (const item of ranked) {
+      const tone = item.count === 0 ? "clear" : item.hasHigh ? "high" : "open";
+      const isOn = activeLower !== "" && activeLower === item.site.trim().toLowerCase();
+      out.push(makeChip(item.site, item.count, tone, isOn ? "" : item.site, isOn));
     }
     host.replaceChildren(...out);
   };
@@ -354,33 +366,100 @@ export function buildIssuesSectionHeader(parts: {
   readonly dispatchNode: HTMLElement | null;
   readonly onNewIssue: (() => void) | null;
 }): HTMLElement {
-  const siteField = field("Site", parts.filterSelect);
-  if (!parts.showSiteFilter) siteField.hidden = true;
+  parts.filterSelect.classList.add("sr-only");
   const searchWrap = el("label", { class: "lsearch-wrap issues-search-wrap" }, [
     el("span", { class: "lsearch-icon", "aria-hidden": "true" }, [svgIcon("M21 21l-4.35-4.35M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0z", 16)]),
     parts.searchInput,
   ]);
   const dockKids: HTMLElement[] = [
+    parts.filterSelect,
     el("div", { class: "issues-dock-row" }, [searchWrap, parts.critNode, parts.agedNode]),
   ];
   if (parts.siteChipsNode !== null) {
     dockKids.push(el("div", { class: "ltoolbar-sites" }, [el("span", { class: "ltoolbar-label" }, ["Sites"]), parts.siteChipsNode]));
   }
   const filterDock = el("div", { class: "issues-filter-dock", "data-card": "issues-filter-dock" }, dockKids);
-  const exportBar = el("div", { class: "export-bar" }, parts.exportControls);
   const titleMetaKids: HTMLElement[] = [el("h2", {}, [parts.isAdmin ? "All issues" : "Your site issues"]), parts.countPill];
   if (parts.isAdmin) titleMetaKids.push(el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"]));
-  const titleKids: HTMLElement[] = [el("div", { class: "issues-title-meta" }, titleMetaKids)];
+  const rightActions: HTMLElement[] = [...parts.exportControls];
   if (parts.isAdmin && parts.onNewIssue !== null) {
-    titleKids.push(btn("btn btn-main btn-new", ["+ Log issue"], parts.onNewIssue, { "data-action": "new-issue" }));
+    rightActions.push(btn("btn btn-main btn-new", ["+ Log issue"], parts.onNewIssue, { "data-action": "new-issue" }));
   }
-  const tools = el("details", { class: "list-tools" }, [
-    el("summary", {}, ["Export PDF, Excel & resolved"]),
-    el("div", { class: "filter-bar" }, [siteField]),
-    exportBar,
-  ]);
+  const titleKids: HTMLElement[] = [el("div", { class: "issues-title-meta" }, titleMetaKids)];
+  if (rightActions.length > 0) titleKids.push(el("div", { class: "issues-title-actions" }, rightActions));
   const headKids: HTMLElement[] = [el("div", { class: "issues-title-row" }, titleKids)];
   if (parts.dispatchNode !== null) headKids.push(parts.dispatchNode);
-  headKids.push(filterDock, tools);
+  headKids.push(filterDock);
   return el("div", { class: "issues-section-head" }, headKids);
+}
+
+export const CEO_PDF_SCOPES: Readonly<Record<string, { readonly label: string; readonly sites: readonly string[]; readonly slug: string }>> = {
+  ceo_pawan_saluja: { label: "CEO: Mr. Pawan Saluja", sites: ["SLB", "LBG", "SAB", "NAB"], slug: "Pawan_Saluja" },
+  ceo_veerendra_singh: { label: "CEO: Mr. Veerendra Singh", sites: ["DBK", "VRK 11", "VRK 12"], slug: "Veerendra_Singh" },
+  ceo_a_saravanan: { label: "CEO: Mr. A. Saravanan", sites: ["Jaipur Metro", "MP Ujjain"], slug: "A_Saravanan" },
+};
+
+export type KpiKind = "open" | "high" | "aged" | "sites";
+
+export function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[], activeCrit: string, agedOnly: boolean, onTapKpi: (kind: KpiKind) => void): void {
+  const open = visible.filter((r) => r.resolved === 0);
+  const highCount = open.filter((r) => r.criticality === "High").length;
+  const agedCount = open.filter((r) => r.aging_days >= AGED_DAYS).length;
+  const siteCount = new Set(open.map((r) => r.site_name)).size;
+  const cards: Array<readonly [KpiKind, string, number, string, string]> = [
+    ["open", "Open issues", open.length, "info", ICONS.list],
+    ["high", "High priority", highCount, "danger", ICONS.alert],
+    ["aged", "Older than 14 days", agedCount, "warn", ICONS.clock],
+    ["sites", "Sites with issues", siteCount, "violet", ICONS.pin],
+  ];
+  host.replaceChildren(
+    ...cards.map(([kind, label, val, tone, icon]) =>
+      btn(
+        `kpi-card${(kind === "high" && activeCrit === "High") || (kind === "aged" && agedOnly) ? " is-active" : ""}`,
+        [
+          el("span", { class: "kpi-icon", "aria-hidden": "true" }, [svgIcon(icon, 18)]),
+          el("span", { class: "kpi-text" }, [el("strong", { class: "kpi-value" }, [String(val)]), el("span", { class: "kpi-label" }, [label])]),
+        ],
+        () => onTapKpi(kind),
+        { "data-kpi": kind, ...(tone ? { "data-tone": tone } : {}) },
+      ),
+    ),
+  );
+}
+
+export function buildCeoQueueStrip(
+  rows: readonly SiteIssueRow[],
+  onPickScope: (scopeKey: string, sites: readonly string[] | null) => void,
+): { readonly node: HTMLElement; readonly syncActive: (scopeKey: string) => void } {
+  const openRows = rows.filter((r) => r.resolved === 0);
+  const items: Array<{ readonly key: string; readonly label: string; readonly sites: readonly string[] | null }> = [
+    { key: "all", label: "GM Planning, all sites", sites: null },
+    ...Object.entries(CEO_PDF_SCOPES).map(([key, info]) => ({ key, label: info.label.replace("CEO: ", ""), sites: info.sites })),
+  ];
+  const buttons = items.map((item) => {
+    const scoped = item.sites === null ? openRows : openRows.filter((r) => item.sites!.some((s) => s.toLowerCase() === r.site_name.trim().toLowerCase()));
+    const ready = scoped.filter((r) => r.client_hold !== 1).length;
+    const held = scoped.length - ready;
+    const meta = held > 0 ? `${plural(ready, "issue")} going, ${held} held` : plural(ready, "issue");
+    const button = btn(
+      item.key === "all" ? "queue-chip is-active" : "queue-chip",
+      [el("span", { class: "queue-name" }, [item.label]), el("span", { class: "queue-meta" }, [meta])],
+      () => onPickScope(item.key, item.sites),
+      { "data-ceo-queue": item.key },
+    );
+    return { key: item.key, button };
+  });
+  const syncActive = (scopeKey: string): void => {
+    for (const b of buttons) b.button.classList.toggle("is-active", b.key === scopeKey);
+  };
+  return {
+    node: el("div", { class: "ceo-queue-strip", "data-card": "ceo-queue-preview" }, [
+      el("div", { class: "ceo-queue-head" }, [
+        el("h3", {}, ["10:00 client brief"]),
+        el("p", {}, ["Tap a recipient to see exactly which issues they will get."]),
+      ]),
+      el("div", { class: "ceo-queue-chips" }, buttons.map((b) => b.button)),
+    ]),
+    syncActive,
+  };
 }

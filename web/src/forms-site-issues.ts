@@ -5,15 +5,25 @@
 import type { IssueAudience, IssuePdfSendResult, PhotoUploadResult, SiteExecEntry, SiteIssueApprovalRow } from "./client";
 import { btn, el, sel } from "./dom";
 import { haptic } from "./sheet-gesture";
-import { errorText, field, hideMessage, messageLine, showMessage } from "./forms-common";
-import { buildAgedChip, buildCheckinHeader, buildCritFilterGroup, buildIssuesSectionHeader, buildIssuesSiteChips, renderGroups, type CardOpts } from "./issue-cards";
+import { errorText, hideMessage, messageLine, showMessage } from "./forms-common";
+import {
+  buildAgedChip,
+  buildCeoQueueStrip,
+  buildCheckinHeader,
+  buildCritFilterGroup,
+  buildIssuesSectionHeader,
+  buildIssuesSiteChips,
+  CEO_PDF_SCOPES,
+  renderGroups,
+  renderKpiStrip,
+  type CardOpts,
+  type KpiKind,
+} from "./issue-cards";
 import { issueComposerBlock } from "./issue-composer";
 import { buildIssuePdfDispatchBar, buildSiteSubmitApprovalBar } from "./issue-dispatch-bar";
-import { ICONS, svgIcon } from "./mobile-nav";
 import { buildVariqoIssuesPdfBytes, downloadVariqoIssuesPdf } from "./pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
 import { AGED_DAYS } from "./triage";
-import { plural } from "./ui-format";
 import { exportWorkbookXlsx, variqoSheet, xc, type XlsxRowInput, type XlsxSheet } from "./xlsx-export";
 
 export interface SiteIssuesActions {
@@ -35,12 +45,6 @@ export interface SiteIssuesActions {
   readonly defaultGm?: string;
   readonly trackedSites?: readonly string[];
 }
-
-const CEO_PDF_SCOPES: Readonly<Record<string, { readonly label: string; readonly sites: readonly string[]; readonly slug: string }>> = {
-  ceo_pawan_saluja: { label: "CEO: Mr. Pawan Saluja", sites: ["SLB", "LBG", "SAB", "NAB"], slug: "Pawan_Saluja" },
-  ceo_veerendra_singh: { label: "CEO: Mr. Veerendra Singh", sites: ["DBK", "VRK 11", "VRK 12"], slug: "Veerendra_Singh" },
-  ceo_a_saravanan: { label: "CEO: Mr. A. Saravanan", sites: ["Jaipur Metro", "MP Ujjain"], slug: "A_Saravanan" },
-};
 
 export { isCheckedToday } from "./issue-cards";
 
@@ -191,71 +195,6 @@ function filterRows(
   });
 }
 
-type KpiKind = "open" | "high" | "aged" | "sites";
-
-function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[], activeCrit: string, agedOnly: boolean, onTapKpi: (kind: KpiKind) => void): void {
-  const open = visible.filter((r) => r.resolved === 0);
-  const highCount = open.filter((r) => r.criticality === "High").length;
-  const agedCount = open.filter((r) => r.aging_days >= AGED_DAYS).length;
-  const siteCount = new Set(open.map((r) => r.site_name)).size;
-  const cards: Array<readonly [KpiKind, string, number, string, string]> = [
-    ["open", "Open issues", open.length, "info", ICONS.list],
-    ["high", "High priority", highCount, "danger", ICONS.alert],
-    ["aged", "Older than 14 days", agedCount, "warn", ICONS.clock],
-    ["sites", "Sites with issues", siteCount, "violet", ICONS.pin],
-  ];
-  host.replaceChildren(
-    ...cards.map(([kind, label, val, tone, icon]) =>
-      btn(
-        `kpi-card${(kind === "high" && activeCrit === "High") || (kind === "aged" && agedOnly) ? " is-active" : ""}`,
-        [
-          el("span", { class: "kpi-icon", "aria-hidden": "true" }, [svgIcon(icon, 18)]),
-          el("span", { class: "kpi-text" }, [el("strong", { class: "kpi-value" }, [String(val)]), el("span", { class: "kpi-label" }, [label])]),
-        ],
-        () => onTapKpi(kind),
-        { "data-kpi": kind, ...(tone ? { "data-tone": tone } : {}) },
-      ),
-    ),
-  );
-}
-
-function buildCeoQueueStrip(
-  rows: readonly SiteIssueRow[],
-  onPickScope: (scopeKey: string, sites: readonly string[] | null) => void,
-): { readonly node: HTMLElement; readonly syncActive: (scopeKey: string) => void } {
-  const openRows = rows.filter((r) => r.resolved === 0);
-  const items: Array<{ readonly key: string; readonly label: string; readonly sites: readonly string[] | null }> = [
-    { key: "all", label: "GM Planning, all sites", sites: null },
-    ...Object.entries(CEO_PDF_SCOPES).map(([key, info]) => ({ key, label: info.label.replace("CEO: ", ""), sites: info.sites })),
-  ];
-  const buttons = items.map((item) => {
-    const scoped = item.sites === null ? openRows : openRows.filter((r) => item.sites!.some((s) => s.toLowerCase() === r.site_name.trim().toLowerCase()));
-    const ready = scoped.filter((r) => r.client_hold !== 1).length;
-    const held = scoped.length - ready;
-    const meta = held > 0 ? `${plural(ready, "issue")} going, ${held} held` : plural(ready, "issue");
-    const button = btn(
-      item.key === "all" ? "queue-chip is-active" : "queue-chip",
-      [el("span", { class: "queue-name" }, [item.label]), el("span", { class: "queue-meta" }, [meta])],
-      () => onPickScope(item.key, item.sites),
-      { "data-ceo-queue": item.key },
-    );
-    return { key: item.key, button };
-  });
-  const syncActive = (scopeKey: string): void => {
-    for (const b of buttons) b.button.classList.toggle("is-active", b.key === scopeKey);
-  };
-  return {
-    node: el("div", { class: "ceo-queue-strip", "data-card": "ceo-queue-preview" }, [
-      el("div", { class: "ceo-queue-head" }, [
-        el("h3", {}, ["10:00 client brief"]),
-        el("p", {}, ["Tap a recipient to see exactly which issues they will get."]),
-      ]),
-      el("div", { class: "ceo-queue-chips" }, buttons.map((b) => b.button)),
-    ]),
-    syncActive,
-  };
-}
-
 function resolvePdfExport(
   list: SiteIssueList,
   selectedSite: string,
@@ -280,23 +219,30 @@ function resolvePdfExport(
   };
 }
 
+function orderPdfSites(rows: readonly SiteIssueRow[], sites: readonly string[]): string[] {
+  const openSet = new Set(rows.filter((r) => r.resolved === 0).map((r) => r.site_name.trim().toLowerCase()));
+  const base = sites.length > 0 ? [...sites] : [...new Set(rows.map((r) => r.site_name))];
+  return base.sort((a, b) => Number(openSet.has(b.trim().toLowerCase())) - Number(openSet.has(a.trim().toLowerCase())) || a.localeCompare(b));
+}
+
 function maybeBuildDispatchBar(
   allowedSites: readonly string[] | null,
   pdfSites: readonly string[],
   actions: SiteIssuesActions,
   targetSite: () => string,
-  scopeSel: HTMLSelectElement | null,
+  onPickSite: (site: string) => void,
+  onDownloadPdf: (site: string) => void,
 ): { readonly node: HTMLElement; readonly sync: () => void } | null {
   if (allowedSites !== null) {
     if (actions.onSubmitApproval === undefined) return null;
     const submitBar = buildSiteSubmitApprovalBar({
       sites: pdfSites,
       getTargetSite: targetSite,
-      onPickSite: (site) => { if (scopeSel !== null) selectSiteOption(scopeSel, site); submitBar.sync(); },
+      onPickSite: (site) => { onPickSite(site); submitBar.sync(); },
       onSubmitApproval: actions.onSubmitApproval,
+      onDownloadPdf,
       onReload: actions.reload,
     });
-    scopeSel?.addEventListener("change", () => submitBar.sync());
     return submitBar;
   }
   if (actions.onApprovePdf === undefined && actions.onSendIssuePdf === undefined && actions.onSubmitApproval === undefined && actions.isFinalApprover !== true) return null;
@@ -305,13 +251,13 @@ function maybeBuildDispatchBar(
     approvals: actions.issueApprovals ?? [],
     sites: pdfSites,
     getTargetSite: targetSite,
-    onPickSite: (site) => { if (scopeSel !== null) selectSiteOption(scopeSel, site); dispatchBar.sync(); },
+    onPickSite: (site) => { onPickSite(site); dispatchBar.sync(); },
+    onDownloadPdf,
     onReload: actions.reload,
     ...(actions.onApprovePdf === undefined ? {} : { onApprove: actions.onApprovePdf }),
     ...(actions.onSendIssuePdf === undefined ? {} : { onSend: actions.onSendIssuePdf }),
     ...(actions.onSubmitApproval === undefined ? {} : { onSubmitApproval: actions.onSubmitApproval }),
   });
-  scopeSel?.addEventListener("change", () => dispatchBar.sync());
   return dispatchBar;
 }
 
@@ -323,37 +269,43 @@ function buildExportControls(
   getSiteFilter: () => string,
 ): {
   readonly controls: HTMLElement[];
-  readonly scopeSel: HTMLSelectElement | null;
+  readonly syncDispatchSite: (site: string) => void;
+  readonly downloadForSite: (site: string) => void;
   readonly dispatchBar: { readonly node: HTMLElement; readonly sync: () => void } | null;
 } {
   const exporterXlsx = actions.exportXlsx ?? exportWorkbookXlsx;
   const exporterPdf = actions.exportPdf ?? downloadVariqoIssuesPdf;
-  const pdfSites = sites.length > 0 ? sites : [...new Set(list.rows.map((r) => r.site_name))];
-  const scopeSel =
-    pdfSites.length > 1
-      ? sel({ name: "pdf_scope", "aria-label": "Site PDF" }, pdfSites.map((s) => [s, s] as const))
-      : null;
-
-  const targetSite = (): string => (scopeSel?.value || getSiteFilter() || pdfSites[0] || list.rows[0]?.site_name || "").trim();
-  const pdfBtn = btn("btn btn-pdf", ["Download Site PDF"], () => {
-    const payload = resolvePdfExport(list, scopeSel?.value ?? "", pdfSites, getSiteFilter(), allowedSites === null);
+  const pdfSites = orderPdfSites(list.rows, sites);
+  let pickedPdfSite = pdfSites[0] ?? list.rows[0]?.site_name ?? "";
+  const targetSite = (): string => (pickedPdfSite || getSiteFilter() || pdfSites[0] || list.rows[0]?.site_name || "").trim();
+  const downloadForSite = (site: string): void => {
+    const payload = resolvePdfExport(list, site, pdfSites, getSiteFilter(), allowedSites === null);
     exporterPdf(payload.filename, payload.bytes);
-  }, { "data-action": "export-pdf" });
-  const excelBtn = btn("btn", ["Download Excel"], () => {
-    exporterXlsx(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
-  }, { "data-action": "export-xlsx" });
-  const controls: HTMLElement[] = scopeSel !== null ? [field("PDF for", scopeSel), pdfBtn, excelBtn] : [pdfBtn, excelBtn];
+  };
+  const dispatchBar = maybeBuildDispatchBar(allowedSites, pdfSites, actions, targetSite, (s) => { pickedPdfSite = s; }, downloadForSite);
+  const controls: HTMLElement[] = [];
+  if (dispatchBar === null) {
+    controls.push(btn("btn btn-util btn-pdf-inline", ["Download PDF"], () => downloadForSite(targetSite()), { "data-action": "export-pdf" }));
+  }
+  controls.push(
+    btn("btn btn-util", ["Excel"], () => {
+      exporterXlsx(`Site_Escalation_Tracker_${list.as_on}.xlsx`, [buildSiteIssuesExportSheet(list)]);
+    }, { "data-action": "export-xlsx" }),
+  );
   if (actions.onToggleResolved !== undefined) {
     const active = actions.includeResolved === true;
     controls.push(
-      btn(active ? "btn is-on" : "btn", [active ? "Hide resolved" : "Show resolved"], () => actions.onToggleResolved?.(!active), {
+      btn(active ? "btn btn-util is-on" : "btn btn-util", [active ? "Hide resolved" : "Show resolved"], () => actions.onToggleResolved?.(!active), {
         "data-action": "toggle-resolved",
         "aria-pressed": active ? "true" : "false",
       }),
     );
   }
-  const dispatchBar = maybeBuildDispatchBar(allowedSites, pdfSites, actions, targetSite, scopeSel);
-  return { controls, scopeSel, dispatchBar };
+  const syncDispatchSite = (site: string): void => {
+    if (site.trim() !== "") pickedPdfSite = site.trim();
+    dispatchBar?.sync();
+  };
+  return { controls, syncDispatchSite, downloadForSite, dispatchBar };
 }
 
 function createIssuesEditor(
@@ -406,28 +358,28 @@ function renderFilterNote(note: HTMLElement, parts: readonly string[], onClear: 
   );
 }
 
-function buildCardOpts(
-  asOn: string,
-  canEnter: boolean,
-  isAdmin: boolean,
-  actions: SiteIssuesActions,
-  actionMsg: HTMLElement,
-  onUpdate: (row: SiteIssueRow) => void,
-  onEdit?: (row: SiteIssueRow) => void,
-  onAddForSite?: (site: string) => void,
-): CardOpts {
-  const onDelete = makeDeleteHandler(actions, actionMsg);
+function buildCardOpts(parts: {
+  readonly asOn: string;
+  readonly canEnter: boolean;
+  readonly isAdmin: boolean;
+  readonly actions: SiteIssuesActions;
+  readonly actionMsg: HTMLElement;
+  readonly cb: ReturnType<typeof editorCallbacks>;
+  readonly onDownloadSitePdf?: (site: string) => void;
+}): CardOpts {
+  const onDelete = makeDeleteHandler(parts.actions, parts.actionMsg);
   return {
-    asOn,
-    canEnter,
-    isAdmin,
-    canHold: isAdmin && actions.toggleHold !== undefined,
-    onUpdate,
-    ...(onEdit === undefined ? {} : { onEdit }),
-    ...(onAddForSite === undefined ? {} : { onAddForSite }),
-    onNoChange: makeNoChangeHandler(actions, actionMsg),
-    onResolve: makeResolveHandler(actions, actionMsg),
-    onToggleHold: makeHoldHandler(actions, actionMsg),
+    asOn: parts.asOn,
+    canEnter: parts.canEnter,
+    isAdmin: parts.isAdmin,
+    canHold: parts.isAdmin && parts.actions.toggleHold !== undefined,
+    onUpdate: parts.cb.onUpdate,
+    ...(parts.cb.onEdit === undefined ? {} : { onEdit: parts.cb.onEdit }),
+    ...(parts.cb.onAddForSite === undefined ? {} : { onAddForSite: parts.cb.onAddForSite }),
+    ...(parts.onDownloadSitePdf === undefined ? {} : { onDownloadSitePdf: parts.onDownloadSitePdf }),
+    onNoChange: makeNoChangeHandler(parts.actions, parts.actionMsg),
+    onResolve: makeResolveHandler(parts.actions, parts.actionMsg),
+    onToggleHold: makeHoldHandler(parts.actions, parts.actionMsg),
     ...(onDelete === undefined ? {} : { onDelete }),
   };
 }
@@ -578,7 +530,7 @@ export function siteIssuesCard(
   defaultSites: readonly string[] = allowedSites ?? [],
 ): HTMLElement {
   const isAdmin = allowedSites === null;
-  const sites = allowedSites !== null ? [...allowedSites] : collectAdminSites(list.rows, actions.trackedSites);
+  const sites = isAdmin ? collectAdminSites(list.rows, actions.trackedSites) : [...allowedSites];
   const filterOpts = siteFilterOptions(sites, isAdmin);
   const showSiteFilter = filterOpts.length > 1;
   const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
@@ -591,11 +543,15 @@ export function siteIssuesCard(
   const countPill = el("span", { class: "section-count-pill", "data-issue-count": "true" }, [`${list.rows.length}`]);
   const actionMsg = messageLine();
   const filterNote = el("div", { class: "filter-note", role: "status", hidden: "" });
-  const cardOpts = buildCardOpts(list.as_on, canEnter, isAdmin, actions, actionMsg, cb.onUpdate, cb.onEdit, cb.onAddForSite);
+  const exp = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
+  const cardOpts = buildCardOpts({ asOn: list.as_on, canEnter, isAdmin, actions, actionMsg, cb, onDownloadSitePdf: exp.downloadForSite });
   const f = createFilterBarState(list, isAdmin, filterSelect, searchInput, () => redraw());
-  let syncSiteChips = (): void => {};
+  const syncSiteScope = (): void => exp.syncDispatchSite(filterSelect.value);
+  const siteChips = showSiteFilter
+    ? buildIssuesSiteChips(list.rows, sites, () => filterSelect.value, (site) => { selectSiteOption(filterSelect, site); syncSiteScope(); redraw(); })
+    : null;
   const redraw = (): void => {
-    syncSiteChips();
+    siteChips?.sync();
     const visible = filterRows(list.rows, filterSelect.value, f.crit(), f.aged(), searchInput.value, f.ceoSites());
     countPill.textContent = visible.length === list.rows.length ? `${list.rows.length}` : `${visible.length} of ${list.rows.length}`;
     renderKpiStrip(kpiHost, visible, f.crit(), f.aged(), (kind) => handleKpiTap(kind, f, redraw, listHost));
@@ -603,15 +559,6 @@ export function siteIssuesCard(
     renderFilterNote(filterNote, activeFilterLabels(f.ceoLabel(), showSiteFilter ? filterSelect.value : "", f.crit(), f.aged(), searchInput.value), f.clearAll);
   };
 
-  const exp = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
-  const syncSiteScope = (): void => {
-    if (exp.scopeSel !== null && filterSelect.value !== "") selectSiteOption(exp.scopeSel, filterSelect.value);
-    exp.dispatchBar?.sync();
-  };
-  const siteChips = showSiteFilter
-    ? buildIssuesSiteChips(list.rows, sites, () => filterSelect.value, (site) => { selectSiteOption(filterSelect, site); syncSiteScope(); redraw(); })
-    : null;
-  if (siteChips !== null) syncSiteChips = siteChips.sync;
   filterSelect.addEventListener("change", () => { syncSiteScope(); redraw(); });
   searchInput.addEventListener("input", redraw);
   const onNewIssue = cb.onNewIssue(() => filterSelect.value);
