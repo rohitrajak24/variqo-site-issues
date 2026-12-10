@@ -108,6 +108,11 @@ describe("redesigned issues workspace", () => {
     const ledger = overview.querySelector('[data-card="site-ledger"]') as HTMLElement;
     expect(ledger).not.toBeNull();
     expect(ledger.querySelector('.lbadge[data-tone="high"]')?.textContent).toBe("1 high");
+    const headTexts = [...ledger.querySelectorAll(".lhead-col")].map((n) => n.textContent);
+    expect(headTexts).toContain("Aging");
+    expect(headTexts).not.toContain("Open");
+    expect(ledger.querySelector('[data-ledger-toggle="aged"]')?.textContent).toContain("Aging 14+ days");
+    expect(ledger.querySelector('button[data-ledger-chip="SLB"]')?.getAttribute("data-tone")).toBe("high");
     const firstRowHtml = ledger.querySelector('.lrow[data-entry-row="E_OLD"]')?.innerHTML ?? "";
     expect(firstRowHtml.indexOf("lcol-action")).toBeLessThan(firstRowHtml.indexOf("lcol-status"));
     (overview.querySelector('button[data-kpi="high"]') as HTMLButtonElement).click();

@@ -5309,3 +5309,240 @@ body {
 .lrow[data-criticality="High"] {
   background: color-mix(in srgb, var(--high-soft) 50%, var(--surface));
 }
+
+/* ==========================================================================
+   Ledger Command Dock Filters + Sticky Dark-Asphalt Executive Header Bar
+   ========================================================================== */
+
+.ledger .ltoolbar {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  gap: 10px;
+}
+
+.lsearch-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.lsearch-icon {
+  position: absolute;
+  left: 13px;
+  display: inline-flex;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.ledger .lsearch-wrap .lsearch {
+  width: 100%;
+  max-width: none;
+  padding-left: 38px;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+}
+
+.ltoolbar-sites {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.ltoolbar-label {
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.lchip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  flex: 0 0 auto;
+}
+
+.lchip[data-ledger-toggle][data-tone="high"] {
+  background: var(--high-soft);
+  border-color: var(--high-line);
+  color: var(--high);
+}
+
+.lchip[data-ledger-toggle][data-tone="high"] .lchip-dot {
+  background: var(--high-dot);
+}
+
+.lchip[data-ledger-toggle][data-tone="high"] .lchip-count {
+  background: #ffffff;
+  color: var(--high);
+}
+
+.lchip[data-ledger-toggle][data-tone="high"].is-on {
+  background: var(--high-dot);
+  border-color: var(--high-dot);
+  color: #ffffff;
+}
+
+.lchip[data-ledger-toggle][data-tone="aged"] {
+  background: var(--med-soft);
+  border-color: var(--med-line);
+  color: var(--med);
+}
+
+.lchip[data-ledger-toggle][data-tone="aged"] .lchip-dot {
+  background: var(--med-dot);
+}
+
+.lchip[data-ledger-toggle][data-tone="aged"] .lchip-count {
+  background: #ffffff;
+  color: var(--med);
+}
+
+.lchip[data-ledger-toggle][data-tone="aged"].is-on {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+.lchip[data-ledger-chip][data-tone="high"] {
+  border-color: var(--high-line);
+  color: var(--ink);
+}
+
+.lchip[data-ledger-chip][data-tone="high"] .lchip-dot {
+  background: var(--high-dot);
+}
+
+.lchip[data-ledger-chip][data-tone="high"] .lchip-count {
+  background: var(--high-soft);
+  color: var(--high);
+}
+
+.lchip[data-ledger-chip][data-tone="open"] {
+  border-color: var(--info-line);
+  color: var(--ink);
+}
+
+.lchip[data-ledger-chip][data-tone="open"] .lchip-dot {
+  background: var(--btn-bg);
+}
+
+.lchip[data-ledger-chip][data-tone="open"] .lchip-count {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.lchip[data-ledger-chip][data-tone="open"].is-on {
+  background: var(--btn-bg);
+  border-color: var(--btn-bg);
+  color: #ffffff;
+}
+
+.lchip[data-ledger-chip][data-tone="clear"] {
+  opacity: 0.7;
+}
+
+.lchip[data-ledger-chip][data-tone="clear"] .lchip-dot {
+  background: var(--ok-dot);
+}
+
+.lchip[data-ledger-chip][data-tone="clear"]:hover,
+.lchip[data-ledger-chip][data-tone="clear"].is-on {
+  opacity: 1;
+}
+
+.lchip[data-ledger-chip][data-tone="all"] .lchip-dot {
+  background: var(--ink);
+}
+
+.lchip.is-on .lchip-dot {
+  background: #ffffff;
+}
+
+.lchip.is-on .lchip-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* Sticky Dark-Asphalt Executive Column Header Bar */
+.lhead {
+  position: sticky;
+  top: 66px;
+  z-index: 6;
+  align-items: center;
+  padding: 10px 10px;
+  border-radius: 12px;
+  background: var(--asphalt);
+  color: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 36, 0.24);
+}
+
+.lhead-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.lhead-col[data-col="actions"] {
+  justify-content: flex-end;
+  padding-right: 4px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.lhead-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.lhead-col[data-col="prio"] .lhead-dot {
+  background: #ff385c;
+}
+
+.lhead-col[data-col="action"] .lhead-dot {
+  background: #ff5f04;
+}
+
+.lhead-col[data-col="status"] .lhead-dot {
+  background: #60a5fa;
+}
+
+.lhead-col[data-col="age"] .lhead-dot {
+  background: #fbbf24;
+}
+
+@media (max-width: 759px) {
+  .ledger .ltoolbar {
+    padding: 10px 12px;
+  }
+
+  .ltoolbar-sites {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .lcol-action[data-label]::before {
+    color: var(--brand-text);
+  }
+
+  .lcol-status[data-label]::before {
+    color: var(--info);
+  }
+}

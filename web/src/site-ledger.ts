@@ -47,6 +47,7 @@ interface Ctx {
 const ICON_CHECK = "M5 12.5l4.5 4.5L19 7.5";
 const ICON_TRASH = "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5";
 const ICON_OPEN = "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5";
+const ICON_SEARCH = "M21 21l-4.35-4.35M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0z";
 
 function clean(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -311,7 +312,9 @@ function groupBySite(rows: readonly SiteIssueRow[], forceSite: string): Array<re
 }
 
 function chip(label: string, count: number | null, active: boolean, onClick: () => void, attrs: Record<string, string>): HTMLButtonElement {
-  const kids: Array<Node | string> = [label];
+  const kids: Array<Node | string> = [];
+  if (attrs["data-tone"] !== undefined) kids.push(el("span", { class: "lchip-dot", "aria-hidden": "true" }));
+  kids.push(label);
   if (count !== null) kids.push(el("span", { class: "lchip-count" }, [String(count)]));
   return btn(`lchip${active ? " is-on" : ""}`, kids, onClick, { "aria-pressed": String(active), ...attrs });
 }
@@ -322,27 +325,52 @@ interface Toolbar {
 }
 
 function buildToolbar(open: readonly SiteIssueRow[], sites: readonly string[], f: Filters, onChange: () => void): Toolbar {
-  const search = el("input", { type: "search", class: "lsearch", name: "ledger_search", placeholder: "Search issue, person or status", "aria-label": "Search open issues", enterkeyhint: "search" });
+  const search = el("input", { type: "search", class: "lsearch", name: "ledger_search", placeholder: "Search issue, action, person or status", "aria-label": "Search open issues", enterkeyhint: "search" });
   search.value = f.query;
   search.addEventListener("input", () => { f.query = search.value; onChange(); });
+  const searchWrap = el("label", { class: "lsearch-wrap" }, [el("span", { class: "lsearch-icon", "aria-hidden": "true" }, [svgIcon(ICON_SEARCH, 16)]), search]);
   const siteRow = el("div", { class: "lchips lchips-sites", role: "group", "aria-label": "Filter by site" });
-  const toggles = el("div", { class: "lchips", role: "group", "aria-label": "Quick filters" });
+  const toggles = el("div", { class: "lchips lchips-urgency", role: "group", "aria-label": "Quick filters" });
   const redraw = (): void => {
-    const count = (s: string): number => open.filter((r) => r.site_name === s).length;
+    const stats = (s: string): { count: number; tone: string } => {
+      const rows = open.filter((r) => r.site_name === s);
+      const tone = rows.length === 0 ? "clear" : rows.some((r) => r.criticality === "High") ? "high" : "open";
+      return { count: rows.length, tone };
+    };
     siteRow.replaceChildren(
-      chip("All sites", open.length, f.site === "", () => { f.site = ""; onChange(); }, { "data-ledger-chip": "" }),
-      ...sites.map((s) => chip(s, count(s), f.site === s, () => { f.site = f.site === s ? "" : s; onChange(); }, { "data-ledger-chip": s })),
+      chip("All sites", open.length, f.site === "", () => { f.site = ""; onChange(); }, { "data-ledger-chip": "", "data-tone": "all" }),
+      ...sites.map((s) => {
+        const st = stats(s);
+        return chip(s, st.count, f.site === s, () => { f.site = f.site === s ? "" : s; onChange(); }, { "data-ledger-chip": s, "data-tone": st.tone });
+      }),
     );
     toggles.replaceChildren(
-      chip("High priority", open.filter((r) => r.criticality === "High").length, f.high, () => { f.high = !f.high; onChange(); }, { "data-ledger-toggle": "high" }),
-      chip(`Open ${AGED_DAYS}+ days`, open.filter((r) => r.aging_days >= AGED_DAYS).length, f.aged, () => { f.aged = !f.aged; onChange(); }, { "data-ledger-toggle": "aged" }),
+      chip("High priority", open.filter((r) => r.criticality === "High").length, f.high, () => { f.high = !f.high; onChange(); }, { "data-ledger-toggle": "high", "data-tone": "high" }),
+      chip(`Aging ${AGED_DAYS}+ days`, open.filter((r) => r.aging_days >= AGED_DAYS).length, f.aged, () => { f.aged = !f.aged; onChange(); }, { "data-ledger-toggle": "aged", "data-tone": "aged" }),
     );
   };
-  return { node: el("div", { class: "ltoolbar" }, [el("div", { class: "ltoolbar-row" }, [search, toggles]), siteRow]), redraw };
+  const sitesBar = el("div", { class: "ltoolbar-sites" }, [el("span", { class: "ltoolbar-label" }, ["Sites"]), siteRow]);
+  return { node: el("div", { class: "ltoolbar" }, [el("div", { class: "ltoolbar-row" }, [searchWrap, toggles]), sitesBar]), redraw };
 }
 
+const HEAD_COLS: ReadonlyArray<readonly [string, string, boolean]> = [
+  ["prio", "Priority", true],
+  ["issue", "Issue", false],
+  ["action", "Action required", true],
+  ["status", "Latest status", true],
+  ["who", "Responsibility", false],
+  ["age", "Aging", true],
+  ["actions", "Actions", false],
+];
+
 function ledgerHead(): HTMLElement {
-  return el("div", { class: "lhead", "aria-hidden": "true" }, ["Priority", "Issue", "Action required", "Latest status", "Responsibility", "Open", ""].map((t) => el("span", {}, [t])));
+  return el(
+    "div",
+    { class: "lhead", "aria-hidden": "true" },
+    HEAD_COLS.map(([col, label, hasDot]) =>
+      el("span", { class: "lhead-col", "data-col": col }, [...(hasDot ? [el("i", { class: "lhead-dot", "aria-hidden": "true" })] : []), label]),
+    ),
+  );
 }
 
 /** The site ledger: filter chips, then one band per site with editable rows and a quick-add row. */
