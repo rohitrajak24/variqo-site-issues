@@ -7170,17 +7170,93 @@ select {
   border-radius: calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px) 0 0;
   border-bottom: 2px solid var(--brutal);
   box-shadow: none;
-  padding: 16px 20px 12px;
-  gap: 10px;
+  padding: 10px 16px 8px;
+  gap: 8px;
   background: #fffdf9;
+}
+
+.overview-unified-board .route-head {
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.overview-unified-board .route-lead {
+  font-size: 1.0625rem;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.overview-unified-board .route-sub {
+  font-size: 0.75rem;
+  margin-top: 1px;
+}
+
+.overview-unified-board .route-head .kpi-strip {
+  gap: 6px;
+}
+
+.overview-unified-board .route-head .kpi-card {
+  min-height: 32px;
+  padding: 3px 10px 3px 4px;
+  gap: 5px;
+  box-shadow: 2px 2px 0 var(--brutal);
+}
+
+.overview-unified-board .route-head .kpi-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.overview-unified-board .route-head .kpi-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.overview-unified-board .route-head .kpi-value {
+  font-size: 0.9rem;
+}
+
+.overview-unified-board .route-head .kpi-label {
+  font-size: 0.75rem;
+}
+
+.overview-unified-board .route-scroll {
+  padding-bottom: 4px;
+}
+
+.overview-unified-board .station {
+  gap: 3px;
+  padding: 2px 4px;
+}
+
+.overview-unified-board .station-stop {
+  height: 32px;
+}
+
+.overview-unified-board .station-dot {
+  width: 28px;
+  height: 28px;
+  font-size: 0.78rem;
+}
+
+.overview-unified-board .station-name {
+  font-size: 0.75rem;
+}
+
+.overview-unified-board .station-state {
+  font-size: 0.6875rem;
+}
+
+.overview-unified-board .station-meta {
+  display: none;
 }
 
 .overview-unified-board > .ledger {
   border: 0;
   border-radius: 0 0 calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px);
   box-shadow: none;
-  padding: 12px 20px 18px;
-  gap: 10px;
+  padding: 10px 16px 14px;
+  gap: 8px;
   background: #ffffff;
 }
 
@@ -7190,20 +7266,34 @@ select {
   background: transparent;
   box-shadow: none;
   padding: 0;
-  gap: 8px;
+  gap: 6px;
 }
 
 .overview-unified-board .ltoolbar-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+}
+
+.overview-unified-board .lsearch {
+  min-height: 36px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 0.875rem;
+}
+
+.overview-unified-board .lchip {
+  min-height: 34px;
+  padding: 3px 10px;
+  font-size: 0.8rem;
 }
 
 .overview-unified-board .ledger-log-btn {
   margin-left: auto;
-  min-height: 40px;
-  padding: 0 18px;
+  min-height: 36px;
+  padding: 0 16px;
+  font-size: 0.85rem;
   white-space: nowrap;
 }
 
@@ -7213,7 +7303,7 @@ select {
 }
 
 .station.is-selected .station-dot {
-  box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px var(--brand);
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px var(--brand);
   transform: scale(1.08);
 }
 
@@ -7226,9 +7316,37 @@ select {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  margin: -2px 0;
+  font-size: 0.75rem;
+  font-weight: 700;
   color: var(--muted);
+}
+
+.overview-unified-board .lhead {
+  padding: 7px 10px;
+}
+
+.overview-unified-board .lband {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 7px 12px;
+}
+
+.overview-unified-board .lband-name {
+  font-size: 0.9rem;
+}
+
+.overview-unified-board .lband-add {
+  margin-left: auto;
+  min-height: 28px;
+  padding: 0 11px;
+  font-size: 0.75rem;
+}
+
+.overview-unified-board .ledger .lrow {
+  padding: 7px 10px;
 }
 
 @media (max-width: 759px) {
@@ -7237,12 +7355,12 @@ select {
   }
 
   .overview-unified-board > .route-card {
-    padding: 12px 14px 10px;
-    gap: 10px;
+    padding: 10px 12px 8px;
+    gap: 8px;
   }
 
   .overview-unified-board > .ledger {
-    padding: 10px 14px 14px;
+    padding: 8px 12px 12px;
     gap: 8px;
   }
 
