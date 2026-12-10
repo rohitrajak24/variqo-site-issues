@@ -14,6 +14,7 @@ export interface LedgerActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly reload: (notice?: string) => void;
   readonly onOpen: (row: SiteIssueRow) => void;
+  readonly onLogIssue?: () => void;
   readonly deleteIssue?: (entryId: string) => Promise<unknown>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
@@ -200,9 +201,9 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
   rowEl.append(
     el("div", { class: "lcol lcol-prio" }, [prio]),
     el("div", { class: "lcol lcol-issue" }, [issueBox!]),
-    el("div", { class: "lcol lcol-who", "data-label": "Responsibility" }, [whoBox!]),
-    el("div", { class: "lcol lcol-status", "data-label": "Latest status" }, [statusBox!]),
     el("div", { class: "lcol lcol-action", "data-label": "Action required" }, [actionBox!]),
+    el("div", { class: "lcol lcol-status", "data-label": "Latest status" }, [statusBox!]),
+    el("div", { class: "lcol lcol-who", "data-label": "Responsibility" }, [whoBox!]),
     el("div", { class: "lcol lcol-age" }, [age]),
     rowActions(rowEl, getRow, ctx),
   );
@@ -250,11 +251,19 @@ function quickAdd(site: string, ctx: Ctx): HTMLElement {
   return form;
 }
 
-function siteBand(site: string, rows: readonly SiteIssueRow[], ctx: Ctx): HTMLElement {
+function bandBadges(rows: readonly SiteIssueRow[]): HTMLElement[] {
+  if (rows.length === 0) return [el("span", { class: "lbadge", "data-tone": "clear" }, ["All clear"])];
   const high = rows.filter((r) => r.criticality === "High").length;
   const oldest = Math.max(0, ...rows.map((r) => r.aging_days));
+  const out: HTMLElement[] = [el("span", { class: "lbadge", "data-tone": "open" }, [`${rows.length} open`])];
+  if (high > 0) out.push(el("span", { class: "lbadge", "data-tone": "high" }, [`${high} high`]));
+  if (oldest > 0) out.push(el("span", { class: "lbadge", "data-tone": ageTone(oldest) }, [`oldest ${ageLabel(oldest).toLowerCase()}`]));
+  return out;
+}
+
+function siteBand(site: string, rows: readonly SiteIssueRow[], ctx: Ctx): HTMLElement {
+  const high = rows.filter((r) => r.criticality === "High").length;
   const tone = rows.length === 0 ? "clear" : high > 0 ? "high" : "open";
-  const meta = rows.length === 0 ? "No open issues" : [plural(rows.length, "open issue"), high > 0 ? `${high} high` : "", `oldest ${ageLabel(oldest).toLowerCase()}`].filter((p) => p !== "").join(" · ");
   const section = el("section", { class: "lsite", "data-ledger-site": site, "data-tone": tone });
   const addRow = quickAdd(site, ctx);
   addRow.hidden = rows.length > 0 && memory.refocusAdd !== site;
@@ -269,7 +278,7 @@ function siteBand(site: string, rows: readonly SiteIssueRow[], ctx: Ctx): HTMLEl
   section.append(
     el("header", { class: "lband" }, [
       el("h4", { class: "lband-name" }, [site]),
-      el("span", { class: "lband-meta" }, [meta]),
+      el("div", { class: "lband-meta" }, bandBadges(rows)),
       btn("lband-add", ["+ Add issue"], showAdd, { "data-action": "ledger-focus-add" }),
     ]),
     el("div", { class: "lrows", role: "rowgroup" }, [...[...rows].sort(byUrgency).map((r) => ledgerRow(r, ctx)), addRow]),
@@ -333,7 +342,7 @@ function buildToolbar(open: readonly SiteIssueRow[], sites: readonly string[], f
 }
 
 function ledgerHead(): HTMLElement {
-  return el("div", { class: "lhead", "aria-hidden": "true" }, ["Priority", "Issue", "Responsibility", "Latest status", "Action required", "Open", ""].map((t) => el("span", {}, [t])));
+  return el("div", { class: "lhead", "aria-hidden": "true" }, ["Priority", "Issue", "Action required", "Latest status", "Responsibility", "Open", ""].map((t) => el("span", {}, [t])));
 }
 
 /** The site ledger: filter chips, then one band per site with editable rows and a quick-add row. */
@@ -372,8 +381,12 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
   };
   const toolbar = buildToolbar(open, sites, f, () => render());
   const search = (): HTMLInputElement => toolbar.node.querySelector("input.lsearch") as HTMLInputElement;
+  const headKids: HTMLElement[] = [el("div", { class: "ledger-head-copy" }, [el("h3", {}, ["Issues by site"]), el("p", {}, ["Click any cell to edit · Enter saves, Esc undoes"])])];
+  if (actions.onLogIssue !== undefined) {
+    headKids.push(btn("btn btn-main ledger-log-btn", ["+ Log issue"], actions.onLogIssue, { "data-action": "ledger-log-issue" }));
+  }
   const node = el("section", { class: "ledger", "data-card": "site-ledger" }, [
-    el("div", { class: "ledger-head" }, [el("h3", {}, ["Issues by site"]), el("p", {}, ["Type straight into any cell. Enter saves, Esc undoes."])]),
+    el("div", { class: "ledger-head" }, headKids),
     toolbar.node,
     summary,
     message,

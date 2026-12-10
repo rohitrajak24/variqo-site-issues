@@ -3,8 +3,7 @@
 import type { AutomationState } from "./client";
 import { btn, el } from "./dom";
 import { isCheckedToday } from "./issue-cards";
-import type { SiteIssueList, SiteIssueRow } from "./site-issues-schema";
-import { AGED_DAYS, byUrgency } from "./triage";
+import type { SiteIssueList } from "./site-issues-schema";
 import { plural } from "./ui-format";
 
 type StationState = "checked" | "partial" | "waiting";
@@ -98,58 +97,5 @@ export function routeCard(list: SiteIssueList, automation: AutomationState | nul
       ...(totals !== null ? [totals] : []),
     ]),
     el("div", { class: "route-scroll" }, [route]),
-  ]);
-}
-
-function cruxMetaBadge(row: SiteIssueRow): HTMLElement {
-  const tags: HTMLElement[] = [el("span", { class: "site-pill" }, [row.site_name])];
-  if (row.criticality !== "") {
-    tags.push(el("span", { class: "tag", "data-tone": row.criticality.toLowerCase() }, [row.criticality]));
-  }
-  if (row.opened_on.trim() !== "") {
-    tags.push(el("span", { class: "tag", "data-tone": row.aging_days >= AGED_DAYS ? "age-urgent" : "age-ok" }, [`${row.aging_days}d`]));
-  }
-  return el("div", { class: "crux-eyebrow" }, tags);
-}
-
-function cruxItemNode(row: SiteIssueRow, onOpenIssue: (r: SiteIssueRow) => void): HTMLElement {
-  const bodyKids: HTMLElement[] = [cruxMetaBadge(row), el("h4", { class: "crux-issue" }, [row.issue])];
-  if (row.action_required !== "") {
-    bodyKids.push(el("p", { class: "crux-action" }, [el("span", { class: "crux-k" }, ["Action"]), row.action_required]));
-  } else if (row.current_status !== "") {
-    bodyKids.push(el("p", { class: "crux-status" }, [el("span", { class: "crux-k" }, ["Status"]), row.current_status]));
-  }
-  return el("article", { class: "crux-item", "data-spotlight-entry": row.entry_id, "data-criticality": row.criticality || "Open" }, [
-    el("div", { class: "crux-main" }, bodyKids),
-    btn("btn btn-ghost btn-compact crux-open-btn", ["Open"], () => onOpenIssue(row), {
-      "data-action": "spotlight-open",
-      "aria-label": `Open ${row.site_name}: ${row.issue}`,
-    }),
-  ]);
-}
-
-/** Immediate crux card on Admin Overview highlighting top urgent issues & next actions. */
-export function cruxSpotlightCard(
-  list: SiteIssueList,
-  onOpenIssue: (row: SiteIssueRow) => void,
-  onLogIssue: () => void,
-): HTMLElement {
-  const open = list.rows.filter((r) => r.resolved === 0).sort(byUrgency);
-  const top = open.slice(0, 4);
-  const highCount = open.filter((r) => r.criticality === "High").length;
-  const meta = open.length === 0 ? "All clear" : `${highCount > 0 ? `${plural(highCount, "high")} · ` : ""}${plural(open.length, "open")}`;
-  const body =
-    top.length === 0
-      ? el("p", { class: "crux-clear" }, ["All sites are clear today. Log a blocker anytime if needed."])
-      : el("div", { class: "crux-grid" }, top.map((r) => cruxItemNode(r, onOpenIssue)));
-  return el("section", { class: "crux-spotlight", "data-card": "crux-spotlight" }, [
-    el("header", { class: "crux-head" }, [
-      el("div", { class: "crux-head-copy" }, [
-        el("h3", {}, ["Needs attention now"]),
-        el("span", { class: "crux-count" }, [meta]),
-      ]),
-      btn("btn btn-main btn-compact", ["+ Log issue"], onLogIssue, { "data-action": "spotlight-new" }),
-    ]),
-    body,
   ]);
 }

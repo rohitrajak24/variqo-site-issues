@@ -104,12 +104,12 @@ describe("redesigned issues workspace", () => {
     expect(issues.hidden).toBe(true);
     const hero = overview.querySelector('[data-card="overview-hero"]') as HTMLElement;
     expect(hero.querySelector("[data-kpi-strip]")).not.toBeNull();
-    const spotlight = overview.querySelector('[data-card="crux-spotlight"]') as HTMLElement;
-    expect(spotlight).not.toBeNull();
-    const spotlightFirst = spotlight.querySelector("[data-spotlight-entry]") as HTMLElement;
-    expect(spotlightFirst.dataset["spotlightEntry"]).toBe("E_OLD");
-    expect(spotlightFirst.textContent).toContain("Approve drawing by 5 pm");
-    expect(overview.querySelector('[data-card="site-ledger"]')).not.toBeNull();
+    expect(overview.querySelector('[data-card="crux-spotlight"]')).toBeNull();
+    const ledger = overview.querySelector('[data-card="site-ledger"]') as HTMLElement;
+    expect(ledger).not.toBeNull();
+    expect(ledger.querySelector('.lbadge[data-tone="high"]')?.textContent).toBe("1 high");
+    const firstRowHtml = ledger.querySelector('.lrow[data-entry-row="E_OLD"]')?.innerHTML ?? "";
+    expect(firstRowHtml.indexOf("lcol-action")).toBeLessThan(firstRowHtml.indexOf("lcol-status"));
     (overview.querySelector('button[data-kpi="high"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
     expect(overview.hidden).toBe(true);
@@ -121,7 +121,7 @@ describe("redesigned issues workspace", () => {
     expect(issues.querySelectorAll("[data-entry]").length).toBe(2);
     expect(note.hidden).toBe(true);
     (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
-    (spotlightFirst.querySelector('button[data-action="spotlight-open"]') as HTMLButtonElement).click();
+    (ledger.querySelector('button[data-action="ledger-log-issue"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);
     expect(root.querySelector('button[data-mnav="issues"]')?.classList.contains("is-active")).toBe(true);
     (root.querySelector('button[data-mode-tab="admin"]') as HTMLButtonElement).click();

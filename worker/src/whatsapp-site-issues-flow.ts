@@ -57,7 +57,7 @@ export async function sendSiteIssuesMenu(
     ...list.rows.slice(0, submitRow === null ? 9 : 8).map((r) => ({
       id: `iss_pick:${r.entry_id}`,
       title: `${r.site_name}: ${r.issue}`.slice(0, 24),
-      description: `${r.criticality || "Open"} · ${r.aging_days}d · ${r.current_status || "Pending"}`.slice(0, 72),
+      description: `${r.criticality === "High" ? "HIGH" : r.criticality || "Open"} · ${r.aging_days}d · ${r.action_required || r.current_status || "Pending"}`.slice(0, 72),
     })),
   ];
   await sendInteractiveList(env, fetcher, phone, {
@@ -302,8 +302,15 @@ async function handleIssueButtonPart1(
       await sendNativeText(env, fetcher, phone, "That issue is no longer open.");
       return true;
     }
+    const prioTag = [row.criticality || "Open", row.aging_days > 0 ? `${row.aging_days}d` : ""].filter((x) => x !== "").join(" · ");
+    const lines = [
+      `*${row.site_name}* (${prioTag})`,
+      `*${row.issue}*`,
+      ...(row.action_required ? [`Action Required: ${row.action_required.slice(0, 140)}`] : []),
+      `Status: ${row.current_status || "Pending"}`,
+    ];
     await sendInteractiveButtons(env, fetcher, phone, {
-      body: `${row.site_name}: ${row.issue}\nPriority: ${row.criticality || "Open"} · Status: ${row.current_status || "Pending"}${row.action_required ? `\nAction Required: ${row.action_required.slice(0, 120)}` : ""}`,
+      body: lines.join("\n"),
       buttons: [
         { id: `iss_edit_menu:${row.entry_id}`, title: "Edit Issue" },
         { id: `iss_upd:${row.entry_id}`, title: "Update Status" },

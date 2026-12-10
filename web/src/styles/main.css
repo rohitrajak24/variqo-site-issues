@@ -3603,7 +3603,7 @@ h2 {
 /* ---------- Site ledger: every open issue, one band per site, typed into like a sheet ---------- */
 
 .ledger {
-  --lcols: 104px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.5fr) 72px 108px;
+  --lcols: 100px minmax(0, 2.1fr) minmax(0, 1.6fr) minmax(0, 1.5fr) minmax(0, 1fr) 74px 104px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -4129,9 +4129,9 @@ h2 {
     grid-template-areas:
       "prio age actions"
       "issue issue issue"
-      "who who who"
+      "action action action"
       "status status status"
-      "action action action";
+      "who who who";
     gap: 2px 8px;
     padding: 10px 10px 12px;
   }
@@ -4566,149 +4566,10 @@ body {
 }
 
 .route-lead,
-.crux-head h3,
 .issues-title-meta h2,
-.composer-head h3 {
+.composer-head h3,
+.ledger-head-copy h3 {
   text-wrap: balance;
-}
-
-/* Admin Overview Crux Spotlight */
-.crux-spotlight {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
-}
-
-.crux-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.crux-head-copy {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-
-.crux-head-copy h3 {
-  font-size: 1.125rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.crux-count {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.crux-clear {
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  background: var(--ok-soft);
-  border: 1px solid var(--ok-line);
-  color: var(--ok);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
-.crux-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-
-@media (min-width: 900px) {
-  .crux-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.crux-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.crux-item[data-criticality="High"] {
-  background: var(--high-soft);
-  border-color: var(--high-line);
-}
-
-.crux-main {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.crux-eyebrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.crux-issue {
-  margin: 0;
-  font-family: var(--font);
-  font-size: 1rem;
-  line-height: 1.35;
-  font-weight: 600;
-  color: var(--ink);
-  text-wrap: pretty;
-  overflow-wrap: anywhere;
-}
-
-.crux-action,
-.crux-status {
-  font-size: 0.875rem;
-  line-height: 1.4;
-  color: var(--ink-2);
-  text-wrap: pretty;
-  overflow-wrap: anywhere;
-}
-
-.crux-action {
-  color: var(--brand-text);
-  font-weight: 500;
-}
-
-.crux-k {
-  display: inline-block;
-  margin-right: 6px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--muted);
-}
-
-.crux-action .crux-k {
-  color: var(--brand-text);
-}
-
-.crux-open-btn {
-  flex: 0 0 auto;
-  min-height: 36px;
-  padding: 0 12px;
-  font-weight: 600;
 }
 
 .overview-secondary-grid {
@@ -4722,6 +4583,121 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
+}
+
+/* Primary CTAs in Variqo Orange (#F15A22) so action vs update hierarchy is instant */
+.checkin-cta,
+.ledger-log-btn,
+.btn-new {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+.checkin-cta:hover,
+.ledger-log-btn:hover,
+.btn-new:hover {
+  background: var(--brand-2);
+  border-color: var(--brand-2);
+  color: var(--brand-ink);
+}
+
+/* Ledger Header & Color-Coordinated Badges */
+.ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.ledger-head-copy h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ledger-head-copy p {
+  margin-top: 2px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.ledger-log-btn {
+  min-height: 40px;
+  padding: 6px 16px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.lband-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lbadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.lbadge[data-tone="high"],
+.lbadge[data-tone="old"] {
+  background: var(--high-soft);
+  border-color: var(--high-line);
+  color: var(--high);
+}
+
+.lbadge[data-tone="warn"] {
+  background: var(--med-soft);
+  border-color: var(--med-line);
+  color: var(--med);
+}
+
+.lbadge[data-tone="open"] {
+  background: var(--info-soft);
+  border-color: var(--info-line);
+  color: var(--info);
+}
+
+.lbadge[data-tone="clear"] {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+  color: var(--ok);
+}
+
+.lcell-age {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.lcell-age[data-age="warn"] {
+  background: var(--med-soft);
+  border-color: var(--med-line);
+  color: var(--med);
+}
+
+.lcell-age[data-age="old"] {
+  background: var(--high-soft);
+  border-color: var(--high-line);
+  color: var(--high);
 }
 
 /* Site Team Check-In Hero + Primary CTA */
@@ -4922,8 +4898,10 @@ body {
 
 /* Site Ledger Crux Clarity */
 .ledger .lcell-issue {
+  font-size: 0.9375rem;
   font-weight: 600;
   color: var(--ink);
+  line-height: 1.35;
 }
 
 .ledger .lcell-action_required:not(:placeholder-shown) {
@@ -4933,12 +4911,11 @@ body {
   font-weight: 500;
 }
 
-.lrow[data-criticality="High"] {
-  background: color-mix(in srgb, var(--high-soft) 55%, var(--surface));
+.ledger .lcell-responsibility {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .crux-item {
-    transition: none;
-  }
+.lrow[data-criticality="High"] {
+  background: color-mix(in srgb, var(--high-soft) 50%, var(--surface));
 }

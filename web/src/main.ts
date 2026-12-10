@@ -2,7 +2,7 @@
 // PWA install, offline queue, and admin tools grouped under one Admin tab.
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
 import { automationAdminCard, clientMessagesCard, clientRepliesPreview } from "./automation-view";
-import { cruxSpotlightCard, routeCard } from "./overview-home";
+import { routeCard } from "./overview-home";
 import { siteLedger, type LedgerActions } from "./site-ledger";
 import {
   createSiteIssuesApi,
@@ -280,7 +280,6 @@ function buildOverviewPanel(parts: {
   readonly clientMessages: readonly ClientWhatsappMessage[];
   readonly ledgerActions: LedgerActions;
   readonly onShowIssues: () => void;
-  readonly onLogIssue: () => void;
   readonly onSeeAllReplies: () => void;
 }): HTMLElement {
   const totals = parts.issuesCard.querySelector("[data-kpi-strip]");
@@ -291,7 +290,6 @@ function buildOverviewPanel(parts: {
   const secondary = el("div", { class: "overview-secondary-grid" }, [...(queue instanceof HTMLElement ? [queue] : []), replies]);
   const kids: HTMLElement[] = [
     routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite),
-    cruxSpotlightCard(parts.list, parts.ledgerActions.onOpen, parts.onLogIssue),
     ledger.node,
     secondary,
   ];
@@ -450,15 +448,15 @@ function buildAdminPanels(
         tabs.showTab("issues");
         focusEntry(card, row);
       },
+      onLogIssue: () => {
+        tabs.showTab("issues");
+        (card.querySelector('button[data-action="new-issue"], button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
+      },
       ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
       ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
       ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
     },
     onShowIssues: () => tabs.showTab("issues"),
-    onLogIssue: () => {
-      tabs.showTab("issues");
-      (card.querySelector('button[data-action="new-issue"], button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
-    },
     onSeeAllReplies: () => openDrawer("replies"),
   });
   return [tabs.panelFor("overview", [overview]), tabs.panelFor("issues", [card]), adminPanel];
