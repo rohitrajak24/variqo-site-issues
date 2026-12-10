@@ -92,15 +92,69 @@ export function agingDays(openedOn: string, asOnIso: string): number {
   return diff === null || diff < 0 ? 0 : diff;
 }
 
-export function sortSiteIssues<T extends { readonly criticality: string; readonly aging_days: number; readonly entry_id: string }>(
+export interface SiteIssueQueryFilter {
+  readonly criticality?: string;
+  readonly minAging?: number;
+  readonly search?: string;
+}
+
+interface SiteRankStats {
+  high: number;
+  maxAging: number;
+  count: number;
+}
+
+function siteRankMap<T extends { readonly site_name?: string; readonly criticality: string; readonly aging_days: number; readonly resolved?: number }>(
   rows: readonly T[],
-): T[] {
+): Map<string, SiteRankStats> {
+  const map = new Map<string, SiteRankStats>();
+  for (const r of rows) {
+    if (r.resolved === 1) continue;
+    const key = (r.site_name ?? "").trim().toLowerCase();
+    const cur = map.get(key) ?? { high: 0, maxAging: 0, count: 0 };
+    if (r.criticality === "High") cur.high += 1;
+    if (r.aging_days > cur.maxAging) cur.maxAging = r.aging_days;
+    cur.count += 1;
+    map.set(key, cur);
+  }
+  return map;
+}
+
+function compareSiteRank(ranks: Map<string, SiteRankStats>, siteA: string, siteB: string): number {
+  if (siteA === siteB) return 0;
+  const ra = ranks.get(siteA) ?? { high: 0, maxAging: 0, count: 0 };
+  const rb = ranks.get(siteB) ?? { high: 0, maxAging: 0, count: 0 };
+  return rb.high - ra.high || rb.maxAging - ra.maxAging || rb.count - ra.count || siteA.localeCompare(siteB);
+}
+
+export function sortSiteIssues<
+  T extends { readonly site_name?: string; readonly criticality: string; readonly aging_days: number; readonly resolved?: number; readonly entry_id: string },
+>(rows: readonly T[]): T[] {
+  const ranks = siteRankMap(rows);
   return [...rows].sort((a, b) => {
-    const ca = CRIT_ORDER[a.criticality] ?? 3;
-    const cb = CRIT_ORDER[b.criticality] ?? 3;
-    if (ca !== cb) return ca - cb;
-    if (b.aging_days !== a.aging_days) return b.aging_days - a.aging_days;
-    return a.entry_id.localeCompare(b.entry_id);
+    const resDiff = (a.resolved ?? 0) - (b.resolved ?? 0);
+    if (resDiff !== 0) return resDiff;
+    const siteDiff = compareSiteRank(ranks, (a.site_name ?? "").trim().toLowerCase(), (b.site_name ?? "").trim().toLowerCase());
+    if (siteDiff !== 0) return siteDiff;
+    const critDiff = (CRIT_ORDER[a.criticality] ?? 3) - (CRIT_ORDER[b.criticality] ?? 3);
+    return critDiff !== 0 ? critDiff : b.aging_days - a.aging_days || a.entry_id.localeCompare(b.entry_id);
+  });
+}
+
+function applyQueryFilters(rows: readonly SiteIssueRow[], query?: SiteIssueQueryFilter): SiteIssueRow[] {
+  if (query === undefined) return [...rows];
+  const crit = (query.criticality ?? "").trim().toLowerCase();
+  const minAging = query.minAging ?? 0;
+  const q = (query.search ?? "").trim().toLowerCase();
+  if (crit === "" && minAging <= 0 && q === "") return [...rows];
+  return rows.filter((r) => {
+    if (crit !== "" && r.criticality.trim().toLowerCase() !== crit) return false;
+    if (minAging > 0 && r.aging_days < minAging) return false;
+    if (q !== "") {
+      const hay = `${r.site_name} ${r.issue} ${r.action_required} ${r.current_status} ${r.responsibility} ${r.impact} ${r.ceo_name}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
   });
 }
 
@@ -187,6 +241,7 @@ export async function listSiteIssuesForMember(
   siteFilter: string | null,
   includeResolved: boolean,
   now: Date,
+  query?: SiteIssueQueryFilter,
 ): Promise<{
   readonly as_on: string;
   readonly site_filter: string | null;
@@ -196,7 +251,7 @@ export async function listSiteIssuesForMember(
   const asOn = istToday(now);
   if (member.role === "admin") {
     const res = await listSiteIssues(db, siteFilter, includeResolved, now);
-    return { ...res, allowed_sites: null };
+    return { ...res, allowed_sites: null, rows: sortSiteIssues(applyQueryFilters(res.rows, query)) };
   }
   const actorRows = await listActorIssues(db, member.email, siteFilter, includeResolved, asOn);
   let targetSites: readonly string[] = member.allowedSites;
@@ -216,7 +271,7 @@ export async function listSiteIssuesForMember(
   }
   for (const r of actorRows) byId.set(r.entry_id, r);
   const visibleSites = [...new Set([...member.allowedSites, ...actorRows.map((r) => r.site_name)])];
-  return { as_on: asOn, site_filter: canonicalFilter, allowed_sites: visibleSites, rows: sortSiteIssues([...byId.values()]) };
+  return { as_on: asOn, site_filter: canonicalFilter, allowed_sites: visibleSites, rows: sortSiteIssues(applyQueryFilters([...byId.values()], query)) };
 }
 
 async function resolveAttachmentMeta(

@@ -10,7 +10,7 @@ import {
   type Flow,
 } from "./pdf-issue-sheet";
 import { assemblePdf, C, CW, drawFooters, drawRunningHeader, longDate, M, Page, TONES, wrap } from "./pdf-kit";
-import type { SiteIssueRow } from "./site-issues";
+import { sortSiteIssues, type SiteIssueRow } from "./site-issues";
 
 export interface VariqoPdfOptions {
   readonly scopeLabel: string;
@@ -23,15 +23,8 @@ export interface VariqoPdfOptions {
 
 export { sanitizePdfText };
 
-const CRIT_RANK: Readonly<Record<string, number>> = { High: 0, Medium: 1, Low: 2, "": 3 };
-
 function sortOpenByUrgency(rows: readonly SiteIssueRow[]): SiteIssueRow[] {
-  return [...rows].sort((a, b) => {
-    const ra = CRIT_RANK[a.criticality] ?? 3;
-    const rb = CRIT_RANK[b.criticality] ?? 3;
-    if (ra !== rb) return ra - rb;
-    return b.aging_days - a.aging_days;
-  });
+  return sortSiteIssues(rows);
 }
 
 function mergeClosedRows(primary: readonly SiteIssueRow[], extra?: readonly SiteIssueRow[]): SiteIssueRow[] {

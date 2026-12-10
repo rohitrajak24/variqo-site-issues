@@ -7,7 +7,7 @@ import { btn, el } from "./dom";
 import { errorText } from "./forms-common";
 import { svgIcon } from "./mobile-nav";
 import type { IssueCriticality, SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
-import { AGED_DAYS, ageLabel, ageTone, byUrgency } from "./triage";
+import { AGED_DAYS, ageLabel, ageTone, byUrgency, groupIssuesBySite } from "./triage";
 import { plural } from "./ui-format";
 
 export interface LedgerActions {
@@ -30,12 +30,13 @@ type TextField = "issue" | "responsibility" | "current_status" | "action_require
 interface Filters {
   site: string;
   high: boolean;
+  medium: boolean;
   aged: boolean;
   query: string;
 }
 
 // Filters survive the refresh that follows a save, so the admin stays where they were.
-const memory: Filters & { refocusAdd: string } = { site: "", high: false, aged: false, query: "", refocusAdd: "" };
+const memory: Filters & { refocusAdd: string } = { site: "", high: false, medium: false, aged: false, query: "" , refocusAdd: "" };
 
 interface Ctx {
   readonly asOn: string;
@@ -264,26 +265,16 @@ function siteBand(site: string, rows: readonly SiteIssueRow[], ctx: Ctx): HTMLEl
 
 function filterRows(rows: readonly SiteIssueRow[], f: Filters): SiteIssueRow[] {
   const q = f.query.trim().toLowerCase();
+  const siteKey = f.site.trim().toLowerCase();
   return rows.filter((r) => {
     if (r.resolved !== 0) return false;
-    if (f.site !== "" && r.site_name !== f.site) return false;
+    if (siteKey !== "" && r.site_name.trim().toLowerCase() !== siteKey) return false;
     if (f.high && r.criticality !== "High") return false;
+    if (f.medium && r.criticality !== "Medium") return false;
     if (f.aged && r.aging_days < AGED_DAYS) return false;
     if (q === "") return true;
     return `${r.site_name} ${r.issue} ${r.responsibility} ${r.current_status} ${r.action_required} ${r.impact}`.toLowerCase().includes(q);
   });
-}
-
-function groupBySite(rows: readonly SiteIssueRow[], forceSite: string): Array<readonly [string, SiteIssueRow[]]> {
-  const by = new Map<string, SiteIssueRow[]>();
-  if (forceSite !== "") by.set(forceSite, []);
-  for (const r of rows) {
-    const list = by.get(r.site_name) ?? [];
-    list.push(r);
-    by.set(r.site_name, list);
-  }
-  const high = (rs: readonly SiteIssueRow[]): number => rs.filter((r) => r.criticality === "High").length;
-  return [...by.entries()].sort((a, b) => high(b[1]) - high(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
 
 function chip(label: string, count: number | null, active: boolean, onClick: () => void, attrs: Record<string, string>): HTMLButtonElement {
@@ -320,7 +311,8 @@ function buildToolbar(open: readonly SiteIssueRow[], sites: readonly string[], f
       }),
     );
     toggles.replaceChildren(
-      chip("High priority", open.filter((r) => r.criticality === "High").length, f.high, () => { f.high = !f.high; onChange(); }, { "data-ledger-toggle": "high", "data-tone": "high" }),
+      chip("High priority", open.filter((r) => r.criticality === "High").length, f.high, () => { f.high = !f.high; if (f.high) f.medium = false; onChange(); }, { "data-ledger-toggle": "high", "data-tone": "high" }),
+      chip("Medium", open.filter((r) => r.criticality === "Medium").length, f.medium, () => { f.medium = !f.medium; if (f.medium) f.high = false; onChange(); }, { "data-ledger-toggle": "medium", "data-tone": "medium" }),
       chip(`Aging ${AGED_DAYS}+ days`, open.filter((r) => r.aging_days >= AGED_DAYS).length, f.aged, () => { f.aged = !f.aged; onChange(); }, { "data-ledger-toggle": "aged", "data-tone": "aged" }),
     );
   };
@@ -377,9 +369,9 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
   const render = (): void => {
     toolbar.redraw();
     const visible = filterRows(list.rows, f);
-    const groups = groupBySite(visible, f.site);
-    const filtered = f.site !== "" || f.high || f.aged || f.query.trim() !== "";
-    summary.replaceChildren(`${plural(visible.length, "open issue")} at ${plural(groups.filter(([, rs]) => rs.length > 0).length, "site")}`, ...(filtered ? [btn("lclear", ["Clear filters"], () => { Object.assign(f, { site: "", high: false, aged: false, query: "" }); search().value = ""; render(); }, { "data-action": "ledger-clear" })] : []));
+    const groups = groupIssuesBySite(visible, f.site);
+    const filtered = f.site !== "" || f.high || f.medium || f.aged || f.query.trim() !== "";
+    summary.replaceChildren(`${plural(visible.length, "open issue")} at ${plural(groups.filter(([, rs]) => rs.length > 0).length, "site")}`, ...(filtered ? [btn("lclear", ["Clear filters"], () => { Object.assign(f, { site: "", high: false, medium: false, aged: false, query: "" }); search().value = ""; render(); }, { "data-action": "ledger-clear" })] : []));
     body.replaceChildren(...(groups.length > 0 ? [ledgerHead(), ...groups.map(([s, rs]) => siteBand(s, rs, ctx))] : [el("p", { class: "lempty" }, ["No open issues match. Clear the filters to see everything."])]));
   };
   const toolbar = buildToolbar(open, sites, f, () => render());
@@ -411,7 +403,7 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
   return {
     node,
     showSite: (site) => {
-      Object.assign(f, { site, high: false, aged: false, query: "" });
+      Object.assign(f, { site, high: false, medium: false, aged: false, query: "" });
       search().value = "";
       render();
       node.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -421,5 +413,5 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
 
 /** Tests and sign-out start from a clean slate. */
 export function resetLedgerFilters(): void {
-  Object.assign(memory, { site: "", high: false, aged: false, query: "", refocusAdd: "" });
+  Object.assign(memory, { site: "", high: false, medium: false, aged: false, query: "", refocusAdd: "" });
 }

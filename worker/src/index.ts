@@ -205,7 +205,12 @@ async function routeSiteIssuesForm(
     const rawSite = url.searchParams.get("site");
     const siteFilter = rawSite !== null && rawSite.trim() !== "" ? rawSite.trim() : null;
     const includeResolved = url.searchParams.get("include_resolved") === "1";
-    return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now), requestId);
+    const criticality = (url.searchParams.get("criticality") ?? "").trim();
+    const minAgingRaw = Number.parseInt(url.searchParams.get("min_aging") ?? "0", 10);
+    const minAging = Number.isFinite(minAgingRaw) && minAgingRaw > 0 ? minAgingRaw : 0;
+    const search = (url.searchParams.get("q") ?? "").trim();
+    const query = criticality !== "" || minAging > 0 || search !== "" ? { criticality, minAging, search } : undefined;
+    return jsonResponse(200, await listSiteIssuesForMember(env.DB_ISSUES, member, siteFilter, includeResolved, now, query), requestId);
   }
   if (request.method === "POST") {
     // Zero instant CEO/GM WhatsApp alerts on save: issues queue cleanly for 09:30 AM Leadership preview & 10:00 AM Client brief.

@@ -6,12 +6,13 @@ import type { IssueAudience, IssuePdfSendResult, PhotoUploadResult, SiteExecEntr
 import { btn, el, sel } from "./dom";
 import { haptic } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, showMessage } from "./forms-common";
-import { renderGroups, buildCheckinHeader, type CardOpts } from "./issue-cards";
+import { buildAgedChip, buildCheckinHeader, buildCritFilterGroup, buildIssuesSectionHeader, buildIssuesSiteChips, renderGroups, type CardOpts } from "./issue-cards";
 import { issueComposerBlock } from "./issue-composer";
 import { buildIssuePdfDispatchBar, buildSiteSubmitApprovalBar } from "./issue-dispatch-bar";
 import { ICONS, svgIcon } from "./mobile-nav";
 import { buildVariqoIssuesPdfBytes, downloadVariqoIssuesPdf } from "./pdf-export";
 import type { SiteIssueInput, SiteIssueList, SiteIssueRow } from "./site-issues-schema";
+import { AGED_DAYS } from "./triage";
 import { plural } from "./ui-format";
 import { exportWorkbookXlsx, variqoSheet, xc, type XlsxRowInput, type XlsxSheet } from "./xlsx-export";
 
@@ -169,15 +170,19 @@ function filterRows(
   rows: readonly SiteIssueRow[],
   selectedSite: string,
   selectedCrit: string,
+  agedOnly: boolean,
   searchQuery: string,
   ceoFilterSites: readonly string[] | null,
 ): readonly SiteIssueRow[] {
   const q = searchQuery.trim().toLowerCase();
-  const ceoSet = ceoFilterSites !== null ? new Set(ceoFilterSites.map((s) => s.toLowerCase())) : null;
+  const siteKey = selectedSite.trim().toLowerCase();
+  const critKey = selectedCrit.trim().toLowerCase();
+  const ceoSet = ceoFilterSites !== null ? new Set(ceoFilterSites.map((s) => s.trim().toLowerCase())) : null;
   return rows.filter((r) => {
     if (ceoSet !== null && !ceoSet.has(r.site_name.trim().toLowerCase())) return false;
-    if (selectedSite !== "" && r.site_name !== selectedSite) return false;
-    if (selectedCrit !== "" && r.criticality !== selectedCrit) return false;
+    if (siteKey !== "" && r.site_name.trim().toLowerCase() !== siteKey) return false;
+    if (critKey !== "" && r.criticality.trim().toLowerCase() !== critKey) return false;
+    if (agedOnly && (r.resolved !== 0 || r.aging_days < AGED_DAYS)) return false;
     if (q !== "") {
       const hay = `${r.site_name} ${r.issue} ${r.current_status} ${r.action_required} ${r.responsibility} ${r.impact} ${r.ceo_name}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -188,10 +193,10 @@ function filterRows(
 
 type KpiKind = "open" | "high" | "aged" | "sites";
 
-function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[], activeCrit: string, onTapKpi: (kind: KpiKind) => void): void {
+function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[], activeCrit: string, agedOnly: boolean, onTapKpi: (kind: KpiKind) => void): void {
   const open = visible.filter((r) => r.resolved === 0);
   const highCount = open.filter((r) => r.criticality === "High").length;
-  const agedCount = open.filter((r) => r.aging_days >= 14).length;
+  const agedCount = open.filter((r) => r.aging_days >= AGED_DAYS).length;
   const siteCount = new Set(open.map((r) => r.site_name)).size;
   const cards: Array<readonly [KpiKind, string, number, string, string]> = [
     ["open", "Open issues", open.length, "info", ICONS.list],
@@ -202,7 +207,7 @@ function renderKpiStrip(host: HTMLElement, visible: readonly SiteIssueRow[], act
   host.replaceChildren(
     ...cards.map(([kind, label, val, tone, icon]) =>
       btn(
-        `kpi-card${kind === "high" && activeCrit === "High" ? " is-active" : ""}`,
+        `kpi-card${(kind === "high" && activeCrit === "High") || (kind === "aged" && agedOnly) ? " is-active" : ""}`,
         [
           el("span", { class: "kpi-icon", "aria-hidden": "true" }, [svgIcon(icon, 18)]),
           el("span", { class: "kpi-text" }, [el("strong", { class: "kpi-value" }, [String(val)]), el("span", { class: "kpi-label" }, [label])]),
@@ -246,37 +251,6 @@ function buildCeoQueueStrip(
         el("p", {}, ["Tap a recipient to see exactly which issues they will get."]),
       ]),
       el("div", { class: "ceo-queue-chips" }, buttons.map((b) => b.button)),
-    ]),
-    syncActive,
-  };
-}
-
-function buildCritFilterGroup(onSelect: (crit: string) => void): { readonly node: HTMLElement; readonly syncActive: (crit: string) => void } {
-  const buttons = (
-    [
-      ["", "All"],
-      ["High", "High"],
-      ["Medium", "Medium"],
-    ] as const
-  ).map(([val, label]) => {
-    const node = btn(
-      val === "" ? "filter-chip is-active" : "filter-chip",
-      [label],
-      () => {
-        syncActive(val);
-        onSelect(val);
-      },
-      { "data-crit-filter": val || "all" },
-    );
-    return { value: val, node };
-  });
-  const syncActive = (crit: string): void => {
-    for (const b of buttons) b.node.classList.toggle("is-active", b.value === crit);
-  };
-  return {
-    node: el("div", { class: "form-field" }, [
-      el("span", {}, ["Priority"]),
-      el("div", { class: "filter-chips", role: "group", "aria-label": "Filter by priority" }, buttons.map((b) => b.node)),
     ]),
     syncActive,
   };
@@ -382,42 +356,6 @@ function buildExportControls(
   return { controls, scopeSel, dispatchBar };
 }
 
-function buildSectionHeader(parts: {
-  readonly isAdmin: boolean;
-  readonly filterSelect: HTMLSelectElement;
-  readonly showSiteFilter: boolean;
-  readonly searchInput: HTMLInputElement;
-  readonly critNode: HTMLElement;
-  readonly countPill: HTMLElement;
-  readonly exportControls: readonly HTMLElement[];
-  readonly dispatchNode: HTMLElement | null;
-  readonly onNewIssue: (() => void) | null;
-}): HTMLElement {
-  const siteField = field("Site", parts.filterSelect);
-  if (!parts.showSiteFilter) siteField.hidden = true;
-  const filterBar = el("div", { class: "filter-bar" }, [
-    el("label", { class: "search-field" }, [el("span", { class: "sr-only" }, ["Search issues"]), parts.searchInput]),
-    siteField,
-    parts.critNode,
-  ]);
-  const exportBar = el("div", { class: "export-bar" }, parts.exportControls);
-  const titleMetaKids: HTMLElement[] = [el("h2", {}, [parts.isAdmin ? "All issues" : "Your site issues"]), parts.countPill];
-  if (parts.isAdmin) titleMetaKids.push(el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"]));
-  const titleKids: HTMLElement[] = [el("div", { class: "issues-title-meta" }, titleMetaKids)];
-  if (parts.isAdmin && parts.onNewIssue !== null) {
-    titleKids.push(btn("btn btn-main btn-new", ["+ Log issue"], parts.onNewIssue, { "data-action": "new-issue" }));
-  }
-  const tools = el("details", { class: "list-tools" }, [
-    el("summary", {}, ["Filter, search & download"]),
-    filterBar,
-    exportBar,
-  ]);
-  const headKids: HTMLElement[] = [el("div", { class: "issues-title-row" }, titleKids)];
-  if (parts.dispatchNode !== null) headKids.push(parts.dispatchNode);
-  headKids.push(tools);
-  return el("div", { class: "issues-section-head" }, headKids);
-}
-
 function createIssuesEditor(
   list: SiteIssueList,
   canEnter: boolean,
@@ -476,6 +414,7 @@ function buildCardOpts(
   actionMsg: HTMLElement,
   onUpdate: (row: SiteIssueRow) => void,
   onEdit?: (row: SiteIssueRow) => void,
+  onAddForSite?: (site: string) => void,
 ): CardOpts {
   const onDelete = makeDeleteHandler(actions, actionMsg);
   return {
@@ -485,6 +424,7 @@ function buildCardOpts(
     canHold: isAdmin && actions.toggleHold !== undefined,
     onUpdate,
     ...(onEdit === undefined ? {} : { onEdit }),
+    ...(onAddForSite === undefined ? {} : { onAddForSite }),
     onNoChange: makeNoChangeHandler(actions, actionMsg),
     onResolve: makeResolveHandler(actions, actionMsg),
     onToggleHold: makeHoldHandler(actions, actionMsg),
@@ -521,9 +461,11 @@ function createFilterBarState(
   redraw: () => void,
 ) {
   let critFilter = "";
+  let agedOnly = false;
   let ceoFilterSites: readonly string[] | null = null;
   let ceoScopeLabel = "";
   const critGroup = buildCritFilterGroup((c) => { critFilter = c; redraw(); });
+  const agedChip = buildAgedChip(list.rows, () => agedOnly, () => { agedOnly = !agedOnly; agedChip.sync(); redraw(); });
   const queueStrip = isAdmin
     ? buildCeoQueueStrip(list.rows, (key, scopeSites) => {
         [ceoFilterSites, ceoScopeLabel] = [scopeSites, scopeSites === null ? "" : (CEO_PDF_SCOPES[key]?.label.replace("CEO: ", "") ?? "")];
@@ -533,11 +475,13 @@ function createFilterBarState(
     : null;
   const resetNonSite = (): void => {
     critFilter = "";
+    agedOnly = false;
     searchInput.value = "";
     ceoFilterSites = null;
     ceoScopeLabel = "";
     queueStrip?.syncActive("all");
     critGroup.syncActive("");
+    agedChip.sync();
   };
   const clearAll = (): void => {
     resetNonSite();
@@ -546,17 +490,84 @@ function createFilterBarState(
   };
   return {
     critGroup,
+    agedChip,
     queueStrip,
     resetNonSite,
     clearAll,
     crit: () => critFilter,
+    aged: () => agedOnly,
     ceoSites: () => ceoFilterSites,
     ceoLabel: () => ceoScopeLabel,
     toggleHigh: () => {
       critFilter = critFilter === "High" ? "" : "High";
       critGroup.syncActive(critFilter);
     },
+    toggleAged: () => {
+      agedOnly = !agedOnly;
+      agedChip.sync();
+    },
   };
+}
+
+function activeFilterLabels(
+  ceoLabel: string,
+  site: string,
+  crit: string,
+  aged: boolean,
+  query: string,
+): string[] {
+  return [
+    ceoLabel !== "" ? `${ceoLabel}'s brief` : "",
+    site,
+    crit !== "" ? `${crit} priority` : "",
+    aged ? `Aging ${AGED_DAYS}+ days` : "",
+    query.trim() !== "" ? `"${query.trim()}"` : "",
+  ];
+}
+
+function handleKpiTap(
+  kind: KpiKind,
+  f: ReturnType<typeof createFilterBarState>,
+  redraw: () => void,
+  listHost: HTMLElement,
+): void {
+  if (kind === "high") { f.toggleHigh(); redraw(); return; }
+  if (kind === "aged") { f.toggleAged(); redraw(); return; }
+  if (kind === "open") { f.clearAll(); return; }
+  listHost.scrollIntoView?.({ behavior: "smooth", block: "start" });
+}
+
+function editorCallbacks(editor: ReturnType<typeof createIssuesEditor>) {
+  if (editor === null) {
+    return {
+      onUpdate: (): void => {},
+      onEdit: undefined,
+      onAddForSite: undefined,
+      onNewIssue: (): (() => void) | null => null,
+    };
+  }
+  return {
+    onUpdate: (r: SiteIssueRow): void => editor.prefillUpdate(r),
+    onEdit: (r: SiteIssueRow): void => editor.prefillEdit(r),
+    onAddForSite: (site: string): void => editor.startNew(site),
+    onNewIssue: (getSite: () => string): (() => void) => () => editor.startNew(getSite()),
+  };
+}
+
+function bindPickSiteEvent(
+  root: HTMLElement,
+  filterSelect: HTMLSelectElement,
+  resetNonSite: () => void,
+  syncSiteScope: () => void,
+  redraw: () => void,
+): void {
+  root.addEventListener("variqo:pick-site", (ev) => {
+    resetNonSite();
+    const detail = ev instanceof CustomEvent && typeof ev.detail === "string" ? ev.detail : "";
+    selectSiteOption(filterSelect, detail);
+    syncSiteScope();
+    redraw();
+  });
 }
 
 export function siteIssuesCard(
@@ -569,37 +580,27 @@ export function siteIssuesCard(
   const isAdmin = allowedSites === null;
   const sites = allowedSites !== null ? [...allowedSites] : collectAdminSites(list.rows, actions.trackedSites);
   const filterOpts = siteFilterOptions(sites, isAdmin);
+  const showSiteFilter = filterOpts.length > 1;
   const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
-  const searchInput = el("input", { name: "issue_search", type: "search", placeholder: "Search issue, responsibility, status", "aria-label": "Search issues", enterkeyhint: "search" });
+  const searchInput = el("input", { class: "lsearch", name: "issue_search", type: "search", placeholder: "Search issue, action, owner or status", "aria-label": "Search issues", enterkeyhint: "search" });
   const kpiHost = el("div", { class: "kpi-strip", "data-kpi-strip": "true" });
   const listHost = el("div", { class: "issues-list-wrap" });
   const editor = createIssuesEditor(list, canEnter, isAdmin, actions, defaultSites, sites);
+  const cb = editorCallbacks(editor);
 
-  let currentVisible: readonly SiteIssueRow[] = list.rows;
   const countPill = el("span", { class: "section-count-pill", "data-issue-count": "true" }, [`${list.rows.length}`]);
   const actionMsg = messageLine();
   const filterNote = el("div", { class: "filter-note", role: "status", hidden: "" });
-  const cardOpts = buildCardOpts(
-    list.as_on,
-    canEnter,
-    isAdmin,
-    actions,
-    actionMsg,
-    (r) => editor?.prefillUpdate(r),
-    editor !== null ? (r) => editor.prefillEdit(r) : undefined,
-  );
+  const cardOpts = buildCardOpts(list.as_on, canEnter, isAdmin, actions, actionMsg, cb.onUpdate, cb.onEdit, cb.onAddForSite);
   const f = createFilterBarState(list, isAdmin, filterSelect, searchInput, () => redraw());
+  let syncSiteChips = (): void => {};
   const redraw = (): void => {
-    currentVisible = filterRows(list.rows, filterSelect.value, f.crit(), searchInput.value, f.ceoSites());
-    countPill.textContent = currentVisible.length === list.rows.length ? `${list.rows.length}` : `${currentVisible.length} of ${list.rows.length}`;
-    renderKpiStrip(kpiHost, currentVisible, f.crit(), (kind) => {
-      if (kind === "high") { f.toggleHigh(); redraw(); }
-      else if (kind === "open") f.clearAll();
-      else listHost.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    });
-    renderGroups(listHost, currentVisible, isAdmin, cardOpts);
-    const site = filterOpts.length > 1 ? filterSelect.value : "";
-    renderFilterNote(filterNote, [f.ceoLabel() !== "" ? `${f.ceoLabel()}'s brief` : "", site, f.crit() !== "" ? `${f.crit()} priority` : "", searchInput.value.trim() !== "" ? `"${searchInput.value.trim()}"` : ""], f.clearAll);
+    syncSiteChips();
+    const visible = filterRows(list.rows, filterSelect.value, f.crit(), f.aged(), searchInput.value, f.ceoSites());
+    countPill.textContent = visible.length === list.rows.length ? `${list.rows.length}` : `${visible.length} of ${list.rows.length}`;
+    renderKpiStrip(kpiHost, visible, f.crit(), f.aged(), (kind) => handleKpiTap(kind, f, redraw, listHost));
+    renderGroups(listHost, visible, isAdmin, cardOpts);
+    renderFilterNote(filterNote, activeFilterLabels(f.ceoLabel(), showSiteFilter ? filterSelect.value : "", f.crit(), f.aged(), searchInput.value), f.clearAll);
   };
 
   const exp = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
@@ -607,23 +608,19 @@ export function siteIssuesCard(
     if (exp.scopeSel !== null && filterSelect.value !== "") selectSiteOption(exp.scopeSel, filterSelect.value);
     exp.dispatchBar?.sync();
   };
+  const siteChips = showSiteFilter
+    ? buildIssuesSiteChips(list.rows, sites, () => filterSelect.value, (site) => { selectSiteOption(filterSelect, site); syncSiteScope(); redraw(); })
+    : null;
+  if (siteChips !== null) syncSiteChips = siteChips.sync;
   filterSelect.addEventListener("change", () => { syncSiteScope(); redraw(); });
   searchInput.addEventListener("input", redraw);
-  const onNewIssue = editor !== null ? (): void => editor.startNew(filterSelect.value) : null;
-  const sectionHead = buildSectionHeader({ isAdmin, filterSelect, showSiteFilter: filterOpts.length > 1, searchInput, critNode: f.critGroup.node, countPill, exportControls: exp.controls, dispatchNode: exp.dispatchBar?.node ?? null, onNewIssue });
+  const onNewIssue = cb.onNewIssue(() => filterSelect.value);
+  const sectionHead = buildIssuesSectionHeader({ isAdmin, filterSelect, showSiteFilter, searchInput, critNode: f.critGroup.node, agedNode: f.agedChip.node, siteChipsNode: siteChips?.node ?? null, countPill, exportControls: exp.controls, dispatchNode: exp.dispatchBar?.node ?? null, onNewIssue });
   redraw();
 
-  const children: HTMLElement[] = [isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on, onNewIssue ?? undefined)];
-  if (f.queueStrip !== null) children.push(f.queueStrip.node);
-  if (editor !== null) children.push(editor.node);
-  children.push(sectionHead, filterNote, actionMsg, listHost);
-  const root = el("section", { class: "issues-workspace", "data-card": "site-issues" }, children);
-  root.addEventListener("variqo:pick-site", (ev) => {
-    const site = ev instanceof CustomEvent && typeof ev.detail === "string" ? ev.detail : "";
-    f.resetNonSite();
-    selectSiteOption(filterSelect, site);
-    syncSiteScope();
-    redraw();
-  });
+  const lead = isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on, onNewIssue ?? undefined);
+  const extras = [f.queueStrip?.node, editor?.node].filter((n): n is HTMLElement => n !== undefined);
+  const root = el("section", { class: "issues-workspace", "data-card": "site-issues" }, [lead, ...extras, sectionHead, filterNote, actionMsg, listHost]);
+  bindPickSiteEvent(root, filterSelect, f.resetNonSite, syncSiteScope, redraw);
   return root;
 }

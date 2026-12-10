@@ -316,4 +316,36 @@ describe("redesigned issues workspace", () => {
     (ledger.node.querySelector('[data-entry-row="E_NEW"] button[data-action="ledger-open"]') as HTMLButtonElement).click();
     expect(opened).toEqual(["E_NEW"]);
   });
+
+  it("separates admin issues site-wise with High+oldest first then Medium, and filters work across site, priority, aging, and search", () => {
+    const rows: SiteIssueRow[] = [
+      { ...BASE, entry_id: "M_1", site_name: "Alpha Site", criticality: "Medium", aging_days: 40, issue: "Alpha medium old" },
+      { ...BASE, entry_id: "H_2", site_name: "Alpha Site", criticality: "High", aging_days: 5, issue: "Alpha high recent" },
+      { ...BASE, entry_id: "H_1", site_name: "Alpha Site", criticality: "High", aging_days: 22, issue: "Alpha high oldest" },
+      { ...BASE, entry_id: "B_1", site_name: "Beta Site", criticality: "High", aging_days: 35, issue: "Beta high single" },
+      { ...BASE, entry_id: "B_2", site_name: "Beta Site", criticality: "Medium", aging_days: 12, issue: "Beta medium" },
+    ];
+    const card = siteIssuesCard({ as_on: "2026-12-08", site_filter: null, rows }, true, { save: async () => BASE, reload: () => {} }, null);
+    const siteSections = [...card.querySelectorAll<HTMLElement>(".issue-site-section")];
+    // Alpha Site has 2 High issues so it ranks above Beta Site (1 High)
+    expect(siteSections.map((s) => s.dataset["issueSite"])).toEqual(["Alpha Site", "Beta Site"]);
+    // Within Alpha Site: High oldest (22d) -> High recent (5d) -> Medium (40d)
+    const alphaIds = [...siteSections[0]!.querySelectorAll<HTMLElement>("[data-entry]")].map((n) => n.dataset["entry"]);
+    expect(alphaIds).toEqual(["H_1", "H_2", "M_1"]);
+
+    // Aging 14+ filter chip works directly in Issues tab
+    (card.querySelector('button[data-aged-filter="true"]') as HTMLButtonElement).click();
+    const agedIds = [...card.querySelectorAll<HTMLElement>("[data-entry]")].map((n) => n.dataset["entry"]);
+    expect(agedIds).toEqual(["H_1", "M_1", "B_1"]);
+
+    // Combine with High priority filter: both sites have 1 High aged issue, so Beta (35d) ranks above Alpha (22d)
+    (card.querySelector('button[data-crit-filter="High"]') as HTMLButtonElement).click();
+    const highAgedIds = [...card.querySelectorAll<HTMLElement>("[data-entry]")].map((n) => n.dataset["entry"]);
+    expect(highAgedIds).toEqual(["B_1", "H_1"]);
+
+    // Combine with Site chip filter
+    (card.querySelector('button[data-issue-site-chip="Beta Site"]') as HTMLButtonElement).click();
+    const betaHighAged = [...card.querySelectorAll<HTMLElement>("[data-entry]")].map((n) => n.dataset["entry"]);
+    expect(betaHighAged).toEqual(["B_1"]);
+  });
 });

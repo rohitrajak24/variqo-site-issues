@@ -990,6 +990,32 @@ describe("standalone variqo-site-issues worker", () => {
     expect(pdfWithActionRaw).toContain("(Issue revised BBS by Friday)");
   });
 
+  it("sorts issues site-wise (High+oldest -> Medium) and supports backend site, priority, min_aging, and search filters", async () => {
+    const create = (body: Record<string, unknown>) =>
+      apiCall("POST", "/api/v2/forms/site_issues", { email: "admin@example.com", body });
+    await create({ site_name: "SortSiteA", issue: "A medium old", criticality: "Medium", opened_on: "2026-11-01", timeline: "2026-11-01" });
+    await create({ site_name: "SortSiteA", issue: "A high recent", criticality: "High", opened_on: "2026-12-01", timeline: "2026-12-01" });
+    await create({ site_name: "SortSiteA", issue: "A high oldest", criticality: "High", opened_on: "2026-11-10", timeline: "2026-11-10" });
+    await create({ site_name: "SortSiteB", issue: "B high single", criticality: "High", opened_on: "2026-11-05", timeline: "2026-11-05" });
+
+    const allRes = await apiCall("GET", "/api/v2/forms/site_issues", { email: "admin@example.com" });
+    expect(allRes.status).toBe(200);
+    const allRows = (allRes.body["rows"] as Array<Record<string, unknown>>).filter(
+      (r) => r["site_name"] === "SortSiteA" || r["site_name"] === "SortSiteB",
+    );
+    expect(allRows.map((r) => r["issue"])).toEqual(["A high oldest", "A high recent", "A medium old", "B high single"]);
+
+    // Case-insensitive site filter + criticality + min_aging + search query
+    const filtered = await apiCall(
+      "GET",
+      "/api/v2/forms/site_issues?site=sortsitea&criticality=High&min_aging=14&q=oldest",
+      { email: "admin@example.com" },
+    );
+    expect(filtered.status).toBe(200);
+    const filteredRows = filtered.body["rows"] as Array<Record<string, unknown>>;
+    expect(filteredRows.map((r) => r["issue"])).toEqual(["A high oldest"]);
+  });
+
   it("uses indexed query plans with zero full table scans across all SQL queries", async () => {
     for (const [name, sql] of Object.entries(TEST_ENV.TEST_SQL_FILES)) {
       if (sql.trimStart().toUpperCase().startsWith("INSERT")) {
