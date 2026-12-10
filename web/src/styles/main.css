@@ -7316,14 +7316,66 @@ select {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: -2px 0;
+  margin: 0;
   font-size: 0.75rem;
   font-weight: 700;
   color: var(--muted);
 }
 
+/* Merged Single Table Frame: Main Column Header seamlessly joined with Site Bands */
+.overview-unified-board .lbody {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 2px solid var(--brutal);
+  border-radius: var(--r-md);
+  box-shadow: 3px 3px 0 var(--brutal);
+  background: #ffffff;
+  overflow: visible;
+}
+
 .overview-unified-board .lhead {
-  padding: 7px 10px;
+  position: sticky;
+  top: 66px;
+  z-index: 6;
+  padding: 10px 12px;
+  margin: 0;
+  border: 0;
+  border-top: 4px solid var(--brand);
+  border-bottom: 2.5px solid var(--brutal);
+  border-radius: calc(var(--r-md) - 2px) calc(var(--r-md) - 2px) 0 0;
+  box-shadow: none;
+  background: #dbeafe;
+  color: var(--brutal);
+}
+
+.overview-unified-board .lhead-col {
+  font-family: "Consolas", "SFMono-Regular", "Courier New", monospace;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+  color: #0f172a;
+}
+
+.overview-unified-board .lhead-col[data-col="actions"] {
+  color: #1e40af;
+}
+
+.overview-unified-board .lsite {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #ffffff;
+  border-top: 2px solid var(--brutal);
+}
+
+.overview-unified-board .lhead + .lsite,
+.overview-unified-board .lbody > .lsite:first-child {
+  border-top: 0;
+}
+
+.overview-unified-board .lbody > .lsite:last-child {
+  border-radius: 0 0 calc(var(--r-md) - 2px) calc(var(--r-md) - 2px);
 }
 
 .overview-unified-board .lband {
@@ -7332,10 +7384,23 @@ select {
   align-items: center;
   gap: 6px 10px;
   padding: 7px 12px;
+  border-bottom: 1.5px solid var(--brutal);
+  background: #f8f7f3;
+  border-left: 5px solid #2563eb;
+}
+
+.overview-unified-board .lsite[data-tone="high"] .lband {
+  background: #fff7f3;
+  border-left: 5px solid var(--brand);
+}
+
+.overview-unified-board .lsite[data-tone="clear"] .lband {
+  background: #f0fdf4;
+  border-left: 5px solid #1baf7a;
 }
 
 .overview-unified-board .lband-name {
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .overview-unified-board .lband-add {
@@ -7346,7 +7411,7 @@ select {
 }
 
 .overview-unified-board .ledger .lrow {
-  padding: 7px 10px;
+  padding: 8px 12px;
 }
 
 @media (max-width: 759px) {
