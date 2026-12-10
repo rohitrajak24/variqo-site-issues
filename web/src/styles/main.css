@@ -7130,3 +7130,73 @@ select {
     box-shadow: 0 -4px 0 var(--brutal);
   }
 }
+
+/* ==========================================================================
+   Unified Overview Board (Merged Hero + Route + Filter + Site Ledger)
+   ========================================================================== */
+
+.overview-unified-board {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 2px solid var(--brutal);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  overflow: visible;
+}
+
+.overview-unified-board > .route-card {
+  border: 0;
+  border-radius: calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px) 0 0;
+  border-bottom: 2px solid var(--brutal);
+  box-shadow: none;
+  padding: 16px 20px 14px;
+  gap: 12px;
+  background: #fffdf9;
+}
+
+.overview-unified-board > .ledger {
+  border: 0;
+  border-radius: 0 0 calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px);
+  box-shadow: none;
+  padding: 14px 20px 20px;
+  gap: 12px;
+  background: #ffffff;
+}
+
+.overview-unified-board .ledger-head {
+  padding-bottom: 2px;
+}
+
+.overview-unified-board .ledger-head h3 {
+  font-size: 1rem;
+  font-weight: 900;
+}
+
+.overview-unified-board .ledger .ltoolbar {
+  border: 1.5px solid var(--brutal);
+  background: #f8f7f3;
+  box-shadow: none;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.overview-unified-board .ltoolbar-sites {
+  padding-top: 6px;
+}
+
+@media (max-width: 759px) {
+  .overview-unified-board {
+    box-shadow: 3px 3px 0 var(--brutal);
+  }
+
+  .overview-unified-board > .route-card {
+    padding: 12px 14px 10px;
+    gap: 10px;
+  }
+
+  .overview-unified-board > .ledger {
+    padding: 12px 14px 16px;
+    gap: 10px;
+  }
+}

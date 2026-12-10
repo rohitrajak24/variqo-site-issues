@@ -288,11 +288,11 @@ function buildOverviewPanel(parts: {
   const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
   const replies = clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies);
   const secondary = el("div", { class: "overview-secondary-grid" }, [...(queue instanceof HTMLElement ? [queue] : []), replies]);
-  const kids: HTMLElement[] = [
+  const unifiedBoard = el("div", { class: "overview-unified-board", "data-card": "overview-board" }, [
     routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite),
     ledger.node,
-    secondary,
-  ];
+  ]);
+  const kids: HTMLElement[] = [unifiedBoard, secondary];
   const panel = el("div", { class: "overview-home" }, kids);
   panel.addEventListener("click", (ev) => {
     const target = ev.target instanceof Element ? ev.target.closest("[data-kpi], [data-ceo-queue]") : null;
