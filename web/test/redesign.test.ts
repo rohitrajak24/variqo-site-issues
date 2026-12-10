@@ -120,6 +120,9 @@ describe("redesigned issues workspace", () => {
     (note.querySelector('button[data-action="clear-filters"]') as HTMLButtonElement).click();
     expect(issues.querySelectorAll("[data-entry]").length).toBe(2);
     expect(note.hidden).toBe(true);
+    expect(issues.querySelector('.issues-title-row button[data-action="new-issue"]')?.textContent).toBe("+ Log issue");
+    expect(issues.querySelector('[data-entry="E_OLD"] .issue-actions-primary')).not.toBeNull();
+    expect(issues.querySelector('[data-entry="E_OLD"] .issue-actions-secondary')).not.toBeNull();
     (root.querySelector('button[data-mode-tab="overview"]') as HTMLButtonElement).click();
     (ledger.querySelector('button[data-action="ledger-log-issue"]') as HTMLButtonElement).click();
     expect(issues.hidden).toBe(false);

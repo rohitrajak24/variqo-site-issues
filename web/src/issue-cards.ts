@@ -93,66 +93,64 @@ function cardFacts(row: SiteIssueRow, opts: CardOpts): HTMLElement {
 }
 
 function cardActions(row: SiteIssueRow, opts: CardOpts): HTMLElement {
-  const kids: HTMLElement[] = [];
+  const primary: HTMLElement[] = [];
+  const secondary: HTMLElement[] = [];
   if (row.resolved === 0) {
-    kids.push(btn("btn btn-no-change", ["No change"], () => opts.onNoChange(row), { "data-action": "confirm-no-change", "aria-label": `No change on ${row.site_name}: ${row.issue}` }));
-    kids.push(btn("btn btn-update", ["Update"], () => opts.onUpdate(row), { "data-action": "update-issue" }));
+    primary.push(btn("btn btn-no-change", ["No change"], () => opts.onNoChange(row), { "data-action": "confirm-no-change", "aria-label": `No change on ${row.site_name}: ${row.issue}` }));
+    primary.push(btn("btn btn-update", ["Update"], () => opts.onUpdate(row), { "data-action": "update-issue" }));
+    secondary.push(btn("btn btn-resolve", ["Resolve"], () => opts.onResolve(row), { "data-action": "resolve-issue" }));
     if (opts.onEdit !== undefined) {
-      kids.push(btn("btn btn-ghost", ["Edit"], () => opts.onEdit!(row), { "data-action": "edit-issue" }));
+      secondary.push(btn("btn btn-ghost", ["Edit"], () => opts.onEdit!(row), { "data-action": "edit-issue" }));
     }
-  } else {
-    kids.push(btn("btn btn-update", ["Reopen / edit"], () => (opts.onEdit ?? opts.onUpdate)(row), { "data-action": "update-issue" }));
-  }
-  if (row.resolved === 0) {
-    kids.push(btn("btn btn-resolve", ["Resolve"], () => opts.onResolve(row), { "data-action": "resolve-issue" }));
     if (opts.canHold) {
       const held = row.client_hold === 1;
-      kids.push(
+      secondary.push(
         btn(held ? "btn btn-release" : "btn btn-hold", [held ? "Include in brief" : "Hold from brief"], () => opts.onToggleHold(row), {
           "data-action": "toggle-hold",
           "data-held": held ? "1" : "0",
         }),
       );
     }
+  } else {
+    primary.push(btn("btn btn-update", ["Reopen / edit"], () => (opts.onEdit ?? opts.onUpdate)(row), { "data-action": "update-issue" }));
   }
   if (opts.onDelete !== undefined) {
-    kids.push(btn("btn btn-danger-soft", ["Delete"], () => opts.onDelete!(row), { "data-action": "delete-issue" }));
+    secondary.push(btn("btn btn-danger-soft", ["Delete"], () => opts.onDelete!(row), { "data-action": "delete-issue" }));
   }
-  return el("div", { class: "issue-actions" }, kids);
+  const rows = [el("div", { class: "issue-actions-primary" }, primary)];
+  if (secondary.length > 0) rows.push(el("div", { class: "issue-actions-secondary" }, secondary));
+  return el("div", { class: "issue-actions" }, rows);
 }
 
-function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
+function cardBodyBlocks(row: SiteIssueRow, opts: CardOpts): HTMLElement[] {
   const isResolved = row.resolved === 1;
-  const checked = isCheckedToday(row, opts.asOn);
-  const body: HTMLElement[] = [
-    cardTags(row, opts, checked),
-    el("h3", { class: "issue-title", "data-label": "Issue" }, [row.issue]),
-  ];
-  if (row.impact !== "") body.push(el("p", { class: "issue-impact" }, [el("span", { class: "k" }, ["Impact"]), row.impact]));
+  const blocks: HTMLElement[] = [el("h3", { class: "issue-title", "data-label": "Issue" }, [row.issue])];
+  if (row.impact !== "") blocks.push(el("p", { class: "issue-impact" }, [el("span", { class: "k" }, ["Impact"]), row.impact]));
   if (row.action_required !== "") {
-    body.push(
-      el("div", { class: "issue-action-required" }, [
-        el("span", { class: "k" }, ["Action required"]),
-        el("p", {}, [row.action_required]),
-      ]),
-    );
+    blocks.push(el("div", { class: "issue-action-required" }, [el("span", { class: "k" }, ["Action required"]), el("p", {}, [row.action_required])]));
   }
   const statusText = row.current_status || "Pending status update";
-  body.push(
+  blocks.push(
     el("div", { class: row.current_status ? "issue-status" : "issue-status is-empty" }, [
       el("span", { class: "k" }, [isResolved ? "Closing note" : "Latest status"]),
       el("p", {}, [statusText]),
     ]),
   );
-  body.push(cardFacts(row, opts));
+  blocks.push(cardFacts(row, opts));
   if (row.photo_key) {
-    body.push(
+    blocks.push(
       el("a", { class: "photo-link-badge", href: attachmentHref(row.photo_key), target: "_blank", rel: "noopener" }, [
         row.attachment_name ? `Attachment: ${row.attachment_name}` : "View attachment",
       ]),
     );
   }
-  if (opts.canEnter) body.push(cardActions(row, opts));
+  if (opts.canEnter) blocks.push(cardActions(row, opts));
+  return blocks;
+}
+
+function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
+  const isResolved = row.resolved === 1;
+  const checked = isCheckedToday(row, opts.asOn);
   const attrs: Record<string, string> = {
     class: `issue-card${isResolved ? " is-resolved" : ""}${checked ? " is-checked" : ""}`,
     "data-entry": row.entry_id,
@@ -161,7 +159,10 @@ function issueCard(row: SiteIssueRow, opts: CardOpts): HTMLElement {
     "data-criticality": row.criticality || "Open",
     "data-held": row.client_hold === 1 ? "1" : "0",
   };
-  return el("article", attrs, body);
+  return el("article", attrs, [
+    cardTags(row, opts, checked),
+    el("div", { class: "issue-card-body" }, cardBodyBlocks(row, opts)),
+  ]);
 }
 
 export function buildCheckinHeader(rows: readonly SiteIssueRow[], asOn: string, onLogIssue?: () => void): HTMLElement {
