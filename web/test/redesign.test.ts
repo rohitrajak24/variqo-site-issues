@@ -6,7 +6,8 @@ import { isCheckedToday, siteIssuesCard } from "../src/forms-site-issues";
 import { mountSiteIssuesApp } from "../src/main";
 import type { SiteIssueList, SiteIssueRow } from "../src/site-issues-schema";
 import { istDayOf, longDay, shortDay } from "../src/ui-format";
-import { resetLedgerFilters, siteLedger } from "../src/site-ledger";
+import { attachSheetDrag } from "../src/sheet-gesture";
+import { siteLedger, resetLedgerFilters } from "../src/site-ledger";
 import { byUrgency } from "../src/triage";
 
 const BASE: SiteIssueRow = {
@@ -351,5 +352,64 @@ describe("redesigned issues workspace", () => {
     // Direct 1-tap per-site PDF download button exists right inside each site section header (no accordion needed)
     expect(card.querySelector("details.list-tools")).toBeNull();
     expect(card.querySelector('.issue-site-section[data-issue-site="Beta Site"] button[data-action="site-export-pdf"]')).not.toBeNull();
+  });
+
+  it("resizes issue form textareas cleanly without scroll jumps, syncs on full edit, and keeps sheet scroll unobstructed", () => {
+    const longText = "Line 1: Structural drawings pending review.\nLine 2: Crew standing by at pier P14.\nLine 3: Urgent escalation needed.";
+    const longRow: SiteIssueRow = {
+      ...BASE,
+      issue: longText,
+      action_required: longText,
+      current_status: longText,
+    };
+    const card = siteIssuesCard({ as_on: "2026-12-08", site_filter: null, rows: [longRow] }, true, { save: async () => longRow, reload: () => {} }, ["SLB"]);
+    (card.querySelector('button[data-action="open-composer"]') as HTMLButtonElement).click();
+
+    const form = card.querySelector('form[data-form="site-issues"]') as HTMLFormElement;
+    const composerBody = form.querySelector(".composer-body") as HTMLElement;
+    const scrolledTo: Element[] = [];
+
+    for (const name of ["issue", "action_required", "current_status"] as const) {
+      const ta = form.querySelector(`textarea[name="${name}"]`) as HTMLTextAreaElement;
+      Object.defineProperty(ta, "scrollHeight", { value: 140, configurable: true });
+      Object.defineProperty(ta, "offsetHeight", { value: 52, configurable: true });
+      Object.defineProperty(ta, "clientHeight", { value: 50, configurable: true });
+      ta.scrollIntoView = () => { scrolledTo.push(ta); };
+      composerBody.scrollTop = 120;
+      ta.value = "Multi-line entry that must stay visible while typing";
+      ta.dispatchEvent(new Event("input"));
+      // 140 + 2 (border) + 2 = 144px; scrollTop preserved on composer-body
+      expect(ta.style.height).toBe("144px");
+      expect(composerBody.scrollTop).toBe(120);
+
+      // Over 320px caps cleanly at 320px
+      Object.defineProperty(ta, "scrollHeight", { value: 500, configurable: true });
+      ta.dispatchEvent(new Event("input"));
+      expect(ta.style.height).toBe("320px");
+    }
+
+    // Focusin brings control into view
+    const statusTa = form.querySelector('textarea[name="current_status"]') as HTMLTextAreaElement;
+    statusTa.scrollIntoView = () => { scrolledTo.push(statusTa); };
+    statusTa.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(scrolledTo).toContain(statusTa);
+
+    // Edit existing long issue syncs heights when switching to full edit mode
+    (card.querySelector('[data-entry="E_OLD"] button[data-action="edit-issue"]') as HTMLButtonElement).click();
+    const issueTa = form.querySelector('textarea[name="issue"]') as HTMLTextAreaElement;
+    expect(issueTa.style.height).toBe("320px");
+
+    // Sheet drag respects scrolled .composer-body so scrolling up doesn't drag the sheet down
+    const sheet = card.querySelector(".composer-sheet") as HTMLElement;
+    const backdrop = card.querySelector(".composer-backdrop") as HTMLElement;
+    let dismissed = false;
+    attachSheetDrag(sheet, backdrop, () => { dismissed = true; });
+    composerBody.scrollTop = 80;
+    const touchMove = new Event("touchmove", { cancelable: true }) as unknown as TouchEvent;
+    Object.defineProperty(touchMove, "touches", { value: [{ clientY: 200 }] });
+    Object.defineProperty(touchMove, "target", { value: composerBody });
+    sheet.dispatchEvent(touchMove);
+    expect(touchMove.defaultPrevented).toBe(false);
+    expect(dismissed).toBe(false);
   });
 });

@@ -7511,3 +7511,70 @@ select:focus {
     justify-content: flex-end;
   }
 }
+
+/* ==========================================================================
+   Typed Text Visibility Fix: Non-Crushing Flex Form & Keyboard-Safe Scroll
+   ========================================================================== */
+
+[data-composer-shell="true"] .composer-body {
+  padding-bottom: 48px;
+}
+
+[data-composer-shell="true"] .composer-body > *,
+[data-composer-shell="true"] .composer-flat-group > *,
+[data-composer-shell="true"] .composer-details-block > *,
+[data-composer-shell="true"] .composer-body .form-field {
+  flex-shrink: 0;
+}
+
+[data-composer-shell="true"] .composer-body textarea,
+[data-composer-shell="true"] .composer-body textarea.auto-textarea {
+  flex: 0 0 auto;
+  min-height: 84px;
+  max-height: 320px;
+  padding: 10px 12px;
+  line-height: 1.45;
+  color: #0f172a;
+  caret-color: #f15a22;
+  background: #ffffff;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  scroll-margin-top: 24px;
+  scroll-margin-bottom: 110px;
+}
+
+.composer-box-action,
+.composer-box-status {
+  height: auto;
+}
+
+.composer-box-action textarea,
+.composer-box-status textarea {
+  flex: 1 0 auto;
+  min-height: 84px;
+}
+
+[data-composer-shell="true"] .composer-body input[type="text"],
+[data-composer-shell="true"] .composer-body input[type="date"],
+[data-composer-shell="true"] .composer-body select {
+  color: #0f172a;
+  caret-color: #f15a22;
+  background: #ffffff;
+  min-height: 46px;
+  scroll-margin-top: 24px;
+  scroll-margin-bottom: 110px;
+}
+
+.ledger .lcell {
+  overflow-y: auto;
+  color: var(--ink);
+  caret-color: var(--brand);
+}
+
+@media (max-width: 759px) {
+  [data-composer-shell="true"] .composer-body {
+    padding-bottom: 64px;
+  }
+}

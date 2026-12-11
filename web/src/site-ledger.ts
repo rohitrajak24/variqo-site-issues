@@ -2,7 +2,7 @@
 // Cells save on Enter or when you leave them; the dashboard refreshes once you leave the ledger,
 // so tabbing from cell to cell never loses your place.
 import type { SiteExecEntry } from "./client";
-import { DEFAULT_GM_PLANNING, lookupSiteExecs } from "./composer-helpers";
+import { DEFAULT_GM_PLANNING, lookupSiteExecs, resizeAutoTextarea } from "./composer-helpers";
 import { btn, el } from "./dom";
 import { errorText } from "./forms-common";
 import { svgIcon } from "./mobile-nav";
@@ -95,6 +95,12 @@ function cellBox(field: TextField, value: string, label: string, multi: boolean,
   box.value = value;
   box.dataset["field"] = field;
   box.dataset["original"] = value;
+  if (multi) {
+    const syncSize = (): void => resizeAutoTextarea(box as HTMLTextAreaElement);
+    box.addEventListener("input", syncSize);
+    box.addEventListener("focus", syncSize);
+    queueMicrotask(syncSize);
+  }
   box.addEventListener("keydown", (raw) => {
     const ev = raw as KeyboardEvent;
     if (ev.key === "Enter" && !ev.shiftKey) {

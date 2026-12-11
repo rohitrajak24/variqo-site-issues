@@ -93,6 +93,16 @@ function settle(offset: number, v: number, height: number, paint: (y: number) =>
   });
 }
 
+function currentScrollTop(sheet: HTMLElement): number {
+  const body = sheet.querySelector(".composer-body");
+  return Math.max(sheet.scrollTop, body ? body.scrollTop : 0);
+}
+
+function hasFocusedInput(sheet: HTMLElement): boolean {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  return active !== null && sheet.contains(active) && Boolean(active.closest("input, textarea, select"));
+}
+
 // A downward pull at the top of the sheet is ours, not a scroll: stop the browser claiming it
 // (it would otherwise send pointercancel and the sheet would stop following the finger).
 function guardTouchScroll(sheet: HTMLElement, isEngaged: () => boolean): void {
@@ -106,7 +116,7 @@ function guardTouchScroll(sheet: HTMLElement, isEngaged: () => boolean): void {
     const target = ev.target as Element | null;
     if (target?.closest(NO_DRAG) && !engaged) return;
     const pullingDown = (ev.touches[0]?.clientY ?? 0) > touchY;
-    if (engaged || (sheet.scrollTop <= 0 && pullingDown)) ev.preventDefault();
+    if (engaged || (currentScrollTop(sheet) <= 0 && pullingDown)) ev.preventDefault();
   }, { passive: false });
 }
 
@@ -137,7 +147,7 @@ export function attachSheetDrag(sheet: HTMLElement, backdrop: HTMLElement, onDis
     if (!isPhoneLayout() || ev.button > 0) return;
     const target = ev.target as Element | null;
     const onHandle = Boolean(target?.closest(".sheet-handle, .sheet-grab"));
-    if (!onHandle && (sheet.scrollTop > 0 || target?.closest(NO_DRAG))) return;
+    if (!onHandle && (currentScrollTop(sheet) > 0 || target?.closest(NO_DRAG) || hasFocusedInput(sheet))) return;
     spring?.stop(); // grab mid-flight: continue from the live position
     spring = null;
     drag = { id: ev.pointerId, startY: ev.clientY, startX: ev.clientX, base: offset, engaged: onHandle || offset !== 0, history: [{ y: ev.clientY, t: ev.timeStamp }] };
@@ -154,7 +164,7 @@ export function attachSheetDrag(sheet: HTMLElement, backdrop: HTMLElement, onDis
     if (!drag.engaged) {
       const dx = ev.clientX - drag.startX;
       if (Math.abs(dy) < HYSTERESIS_PX && Math.abs(dx) < HYSTERESIS_PX) return;
-      if (dy <= 0 || Math.abs(dx) > dy || sheet.scrollTop > 0) {
+      if (dy <= 0 || Math.abs(dx) > dy || currentScrollTop(sheet) > 0) {
         drag = null; // a scroll or sideways swipe: let the browser have it
         return;
       }
@@ -188,4 +198,49 @@ export function attachSheetDrag(sheet: HTMLElement, backdrop: HTMLElement, onDis
   sheet.addEventListener("pointercancel", finish);
 
   guardTouchScroll(sheet, () => drag?.engaged === true);
+}
+
+function keepFocusedControlVisible(target: EventTarget | null): void {
+  const el = target instanceof Element ? target : null;
+  if (el !== null && el.matches("input, textarea, select")) {
+    (el as HTMLElement).scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }
+}
+
+export function attachComposerViewport(
+  shell: HTMLElement,
+  sheet: HTMLElement,
+  formRef: HTMLFormElement,
+): { readonly sync: () => void; readonly reset: () => void } {
+  const reset = (): void => {
+    sheet.style.height = "";
+    sheet.style.maxHeight = "";
+    sheet.style.bottom = "";
+  };
+  const sync = (): void => {
+    if (typeof window === "undefined" || !shell.classList.contains("is-open")) return;
+    if (window.innerWidth >= 760) {
+      reset();
+      return;
+    }
+    const vv = window.visualViewport;
+    if (vv !== null && vv !== undefined) {
+      sheet.style.height = `${Math.round(vv.height * 0.96)}px`;
+      sheet.style.maxHeight = `${Math.round(vv.height)}px`;
+      sheet.style.bottom = `${Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))}px`;
+    }
+    const active = typeof document === "undefined" ? null : document.activeElement;
+    if (active !== null && formRef.contains(active)) keepFocusedControlVisible(active);
+  };
+  if (typeof window !== "undefined") {
+    window.visualViewport?.addEventListener("resize", sync);
+    window.visualViewport?.addEventListener("scroll", sync);
+  }
+  formRef.addEventListener("focusin", (ev) => {
+    keepFocusedControlVisible(ev.target);
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => keepFocusedControlVisible(ev.target), 180);
+    }
+  });
+  return { sync, reset };
 }

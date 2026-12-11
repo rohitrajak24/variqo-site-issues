@@ -48,13 +48,34 @@ export function agingDaysFrom(startIso: string, asOnIso: string): number {
   return a === null || b === null || b < a ? 0 : b - a;
 }
 
+const MAX_TEXTAREA_HEIGHT = 320;
+
+export function resizeAutoTextarea(ta: HTMLTextAreaElement): void {
+  const scroller = ta.closest(".composer-body") as HTMLElement | null;
+  const savedTop = scroller?.scrollTop ?? 0;
+  ta.style.height = "auto";
+  const borderV = ta.offsetHeight > 0 ? Math.max(0, ta.offsetHeight - ta.clientHeight) : 2;
+  if (ta.scrollHeight > 0) {
+    ta.style.height = `${Math.min(ta.scrollHeight + borderV + 2, MAX_TEXTAREA_HEIGHT)}px`;
+  }
+  if (scroller !== null) scroller.scrollTop = savedTop;
+}
+
+export function syncAutoTextareas(root: ParentNode): void {
+  for (const ta of root.querySelectorAll<HTMLTextAreaElement>("textarea.auto-textarea")) {
+    if (ta.value === "") {
+      ta.style.height = "";
+    } else {
+      resizeAutoTextarea(ta);
+    }
+  }
+}
+
 export function autoTextarea(attrs: Record<string, string>): HTMLTextAreaElement {
-  const ta = el("textarea", { rows: "2", class: "auto-textarea", ...attrs }) as HTMLTextAreaElement;
-  const resize = (): void => {
-    ta.style.height = "auto";
-    if (ta.scrollHeight > 0) ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
-  };
-  ta.addEventListener("input", resize);
+  const ta = el("textarea", { rows: "3", class: "auto-textarea", ...attrs }) as HTMLTextAreaElement;
+  const onUpdate = (): void => resizeAutoTextarea(ta);
+  ta.addEventListener("input", onUpdate);
+  ta.addEventListener("focus", onUpdate);
   return ta;
 }
 

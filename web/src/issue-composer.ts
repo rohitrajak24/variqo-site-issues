@@ -12,6 +12,7 @@ import {
   lookupSiteExecs,
   populateFormValues,
   siteControlFor,
+  syncAutoTextareas,
 } from "./composer-helpers";
 import {
   buildSplitMediaControl,
@@ -22,7 +23,7 @@ import { btn, el } from "./dom";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
 import type { IssueCriticality, SiteIssueInput, SiteIssueRow } from "./site-issues-schema";
 import { shortDay } from "./ui-format";
-import { attachSheetDrag } from "./sheet-gesture";
+import { attachComposerViewport, attachSheetDrag } from "./sheet-gesture";
 
 export { agingDaysFrom, lookupSiteExecs };
 
@@ -285,6 +286,7 @@ function activateFullEditMode(formRef: HTMLFormElement, row: SiteIssueRow, eleme
   elements.noChangeBtn.hidden = true;
   elements.title.textContent = row.resolved === 1 ? "Reopen & edit issue" : "Edit issue";
   elements.save.textContent = row.resolved === 1 ? "Reopen & save" : "Save changes";
+  syncAutoTextareas(formRef);
   (formRef.querySelector('textarea[name="issue"], input[name="issue"]') as HTMLElement | null)?.focus?.();
 }
 
@@ -402,13 +404,23 @@ function wrapComposerShell(formRef: HTMLFormElement, onLaunch: () => void): {
   const backdrop = el("div", { class: "composer-backdrop" });
   const sheet = el("div", { class: "composer-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Issue form" }, [el("div", { class: "sheet-handle", "aria-hidden": "true" }), formRef]);
   const shell = el("div", { class: "composer-shell", "data-composer-shell": "true" });
+  const viewport = attachComposerViewport(shell, sheet, formRef);
   const openSheet = (): void => {
     shell.classList.add("is-open");
     if (typeof document !== "undefined") document.documentElement.classList.add("sheet-open");
+    viewport.sync();
+    syncAutoTextareas(formRef);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        viewport.sync();
+        syncAutoTextareas(formRef);
+      });
+    }
   };
   const closeSheet = (): void => {
     shell.classList.remove("is-open");
     if (typeof document !== "undefined") document.documentElement.classList.remove("sheet-open");
+    viewport.reset();
   };
   shell.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") closeSheet();
@@ -545,6 +557,7 @@ export function issueComposerBlock(
     syncAllChips();
     refreshStrip();
     resetComposerMode(editEls);
+    syncAutoTextareas(formRef);
   };
   const startNew = (preferredSite = ""): void => {
     resetToNew(preferredSite);
