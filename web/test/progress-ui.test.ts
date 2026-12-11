@@ -345,4 +345,84 @@ describe("Daily Site Progress parser, composer & scorecard gallery", () => {
     }
     expect(sent).toEqual([{ id: "PR_APP", aud: "ceo" }, { id: "PR_APP", aud: "gm_only" }]);
   });
+
+  it("renders inline progress form (no modal popup), parses DBK multi-line WhatsApp format, and hides/restores parameters from PDF & WhatsApp", async () => {
+    const rawDbk = `DBK Patna Site Progress 08.12.2026
+
+Plan FTM/Plan till date/Ach FTM/Ach FTD/%
+68.74/17.7/8.37/1.13/12%
+
+Plan FTM / Ach FTM / Ach FTD / Ach %
+
+Earthwork (Cum):
+32912/7971/1394/24%
+
+Pond Ash (Cum):
+34068/0/0/0%
+
+RCC Drain (KM):
+1.4/0.04/0/3%
+*FTD Segment launching DPR is pending.`;
+
+    const parsed = parseRawProgressText(rawDbk, "2026-12-09");
+    expect(parsed.input.site_name).toBe("DBK Patna");
+    expect(parsed.input.report_date).toBe("2026-12-08");
+    expect(parsed.input.plan_month_cr).toBe(68.74);
+    expect(parsed.input.plan_till_date_cr).toBe(17.7);
+    expect(parsed.input.achieved_till_date_cr).toBe(8.37);
+    expect(parsed.input.achieved_day_cr).toBe(1.13);
+    expect(parsed.input.remarks).toBe("FTD Segment launching DPR is pending.");
+    expect(parsed.parsedCount).toBe(3);
+
+    const savedPayloads: Array<ReturnType<typeof parseRawProgressText>["input"]> = [];
+    const sec = dailyProgressSection({ as_on: "2026-12-09", rows: [] }, true, true, ["DBK Patna"], {
+      save: async (input) => {
+        savedPayloads.push(input);
+        return {
+          ...input,
+          report_id: "PR_DBK_08",
+          financial_pct: calcPct(input.achieved_till_date_cr, input.plan_month_cr),
+          whatsapp_text: formatProgressWhatsappText(input),
+          card_url: "/api/issues/progress/card?id=PR_DBK_08",
+          entered_by: "rohit@variqo.in",
+          entered_utc: "2026-12-09T05:00:00Z",
+        };
+      },
+      reload: () => {},
+    });
+    root.replaceChildren(sec);
+
+    // Inline form: no .composer-sheet or .composer-backdrop popup
+    expect(root.querySelector("[data-progress-inline]")).not.toBeNull();
+    expect(root.querySelector(".composer-sheet")).toBeNull();
+    expect(root.querySelector(".composer-backdrop")).toBeNull();
+
+    // Defaults to all 11 standard parameters
+    const form = root.querySelector('form[data-form="site-progress"]') as HTMLFormElement;
+    expect(form.querySelectorAll("[data-prog-activity]").length).toBe(11);
+
+    // Hide Pond Ash via the eye icon -> moves to hidden tray, excluded from WhatsApp & submitted as hidden: true
+    const pondRow = [...form.querySelectorAll<HTMLElement>("[data-prog-activity]")].find((r) => r.textContent?.includes("Pond Ash"))!;
+    expect(pondRow.hidden).toBe(false);
+    (pondRow.querySelector('button[data-action="toggle-hide-activity"]') as HTMLButtonElement).click();
+    expect(pondRow.hidden).toBe(true);
+    const tray = form.querySelector('[data-hidden-tray="true"]') as HTMLElement;
+    expect(tray.hidden).toBe(false);
+    expect(tray.textContent).toContain("Pond Ash");
+
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(savedPayloads.length).toBe(1);
+    const pondSaved = savedPayloads[0]!.activities.find((a) => a.name === "Pond Ash");
+    expect(pondSaved?.hidden).toBe(true);
+
+    const waText = formatProgressWhatsappText(savedPayloads[0]!);
+    expect(waText).not.toContain("Pond Ash");
+    expect(waText).toContain("Earthwork");
+
+    // Restore via chip unhides it immediately
+    (tray.querySelector('button[data-action="restore-hidden-activity"]') as HTMLButtonElement).click();
+    expect(pondRow.hidden).toBe(false);
+    expect(tray.hidden).toBe(true);
+  });
 });

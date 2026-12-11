@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProgressReportData } from "../src/progress-card-svg";
 import { buildProgressPdfBytes, expectedShare, financialPace } from "../src/progress-pdf-generator";
+import { parseRawProgressText } from "../src/progress-parser";
 
 const BASE: ProgressReportData = {
   report_id: "PRG-T-1",
@@ -47,5 +48,26 @@ describe("Daily Progress PDF", () => {
 
   it("shows an empty state when no site has reported", () => {
     expect(text([])).toContain("(No progress reports yet)");
+  });
+
+  it("excludes hidden activities from generated PDF and parses multi-line DBK Patna text", () => {
+    const withHidden: ProgressReportData = {
+      ...BASE,
+      activities: [
+        { name: "Earthwork", unit: "Cum", plan_ftm: 32912, ach_ftm: 7971, ach_day: 1394 },
+        { name: "Pond Ash", unit: "Cum", plan_ftm: 34068, ach_ftm: 0, ach_day: 0, hidden: true },
+      ],
+    };
+    const pdf = text([withHidden]);
+    expect(pdf).toContain("(Earthwork)");
+    expect(pdf).not.toContain("(Pond Ash)");
+
+    const rawDbk = `DBK Patna Site Progress 08.12.2026\nPlan FTM/Plan till date/Ach FTM/Ach FTD/%\n68.74/17.7/8.37/1.13/12%\nEarthwork (Cum):\n32912/7971/1394/24%\n*FTD Segment launching DPR is pending.`;
+    const parsed = parseRawProgressText(rawDbk, "DBK Patna", "2026-12-09");
+    expect(parsed.input.site_name).toBe("DBK Patna");
+    expect(parsed.input.report_date).toBe("2026-12-08");
+    expect(parsed.input.plan_month_cr).toBe(68.74);
+    expect(parsed.input.remarks).toBe("FTD Segment launching DPR is pending.");
+    expect(parsed.input.activities[0]).toEqual({ name: "Earthwork", unit: "Cum", plan_ftm: 32912, ach_ftm: 7971, ach_day: 1394 });
   });
 });

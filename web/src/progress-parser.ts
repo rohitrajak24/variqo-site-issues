@@ -6,6 +6,7 @@ export interface ProgressActivity {
   readonly plan_ftm: number;
   readonly ach_ftm: number;
   readonly ach_day: number;
+  readonly hidden?: boolean;
 }
 
 export interface ProgressReportInput {
@@ -44,13 +45,17 @@ export interface ParsedRawProgress {
 }
 
 export const DEFAULT_HIGHWAY_ACTIVITIES: readonly ProgressActivity[] = [
-  { name: "EW", unit: "Cum Lacs", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
-  { name: "CTSB", unit: "MT", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
-  { name: "WMM", unit: "MT", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
-  { name: "DBM", unit: "MT", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
-  { name: "Segment casting", unit: "Nos", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
-  { name: "Segment erection", unit: "Span", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
-  { name: "Re-wall erection", unit: "Sqm", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "Earthwork", unit: "Cum", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "Pond Ash", unit: "Cum", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "CTSB", unit: "Cum", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "WMM", unit: "Cum", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "DBM", unit: "Cum", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "BC", unit: "Cum", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "Segment Casting", unit: "Nos", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "Segment Erection", unit: "Nos", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "Continuity Slab & Slab", unit: "Nos", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "Re-wall Erection", unit: "Sqm", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
+  { name: "RCC Drain", unit: "KM", plan_ftm: 0, ach_ftm: 0, ach_day: 0 },
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -121,13 +126,7 @@ function splitNameUnit(left: string): { readonly name: string; readonly unit: st
   return { name: clean, unit: "" };
 }
 
-function checkCrLine(
-  left: string,
-  nums: readonly string[],
-  corrections: string[],
-): { siteHint: string; planMonth: number; planDate: number; achDate: number; achDay: number } | null {
-  if (!/\(cr\)/i.test(left)) return null;
-  const { name } = splitNameUnit(left);
+function parseCrNums(siteHint: string, nums: readonly string[], corrections: string[]) {
   const planMonth = parseNumToken(nums[0]);
   const planDate = parseNumToken(nums[1]);
   const achDate = parseNumToken(nums[2]);
@@ -135,13 +134,21 @@ function checkCrLine(
   const typedPct = parsePctToken(nums[4]);
   const exactPct = calcPct(achDate, planMonth);
   if (typedPct !== null && typedPct !== exactPct) {
-    corrections.push(`Financial ${name}: ${typedPct}% -> ${exactPct}% (${fmtCompact(achDate)} / ${fmtCompact(planMonth)})`);
+    corrections.push(`Financial ${siteHint}: ${typedPct}% -> ${exactPct}% (${fmtCompact(achDate)} / ${fmtCompact(planMonth)})`);
   }
-  return { siteHint: name, planMonth, planDate, achDate, achDay };
+  return { siteHint, planMonth, planDate, achDate, achDay };
 }
 
-function parseActivityLine(left: string, parts: readonly string[], corrections: string[]): ProgressActivity {
-  const { name, unit } = splitNameUnit(left);
+function checkCrLine(
+  left: string,
+  nums: readonly string[],
+  corrections: string[],
+): { siteHint: string; planMonth: number; planDate: number; achDate: number; achDay: number } | null {
+  if (!/\(cr\)/i.test(left)) return null;
+  return parseCrNums(splitNameUnit(left).name, nums, corrections);
+}
+
+function parseActivityNums(name: string, unit: string, parts: readonly string[], corrections: string[]): ProgressActivity {
   const planFtm = parseNumToken(parts[0]);
   const achFtm = parseNumToken(parts[1]);
   const dayVal = parseNumToken(parts[2]);
@@ -153,59 +160,91 @@ function parseActivityLine(left: string, parts: readonly string[], corrections: 
   return { name, unit, plan_ftm: planFtm, ach_ftm: achFtm, ach_day: dayVal };
 }
 
+function parseActivityLine(left: string, parts: readonly string[], corrections: string[]): ProgressActivity {
+  const { name, unit } = splitNameUnit(left);
+  return parseActivityNums(name, unit, parts, corrections);
+}
+
 function isGreetingCandidate(line: string, actCount: number, planMonth: number): boolean {
   if (/^jai\s+/i.test(line)) return true;
-  return !line.includes(":") && !line.includes("/") && actCount === 0 && planMonth === 0;
+  return !line.includes(":") && !line.includes("/") && !line.startsWith("*") && actCount === 0 && planMonth === 0;
+}
+
+interface ParseState {
+  site: string;
+  reportDate: string;
+  planMonth: number;
+  planDate: number;
+  achDate: number;
+  achDay: number;
+  pending: "cr" | { readonly name: string; readonly unit: string } | null;
+  readonly activities: ProgressActivity[];
+  readonly corrections: string[];
+  readonly notes: string[];
+}
+
+function consumePendingSlashLine(line: string, st: ParseState): boolean {
+  if (st.pending === null || line.includes(":") || !line.includes("/")) return false;
+  const parts = line.split("/");
+  if (st.pending === "cr") {
+    ({ planMonth: st.planMonth, planDate: st.planDate, achDate: st.achDate, achDay: st.achDay } = parseCrNums(st.site || "Financial", parts, st.corrections));
+  } else if (parts.length >= 2) {
+    st.activities.push(parseActivityNums(st.pending.name, st.pending.unit, parts, st.corrections));
+  }
+  st.pending = null;
+  return true;
+}
+
+function stepProgressLine(line: string, st: ParseState): void {
+  const hdr = parseHeaderLine(line);
+  if (hdr !== null) { st.site = hdr.site; st.reportDate = hdr.date ?? st.reportDate; st.pending = null; return; }
+  if (line.startsWith("*")) { const note = line.replace(/^\*+\s*/, "").trim(); if (note !== "") st.notes.push(note); st.pending = null; return; }
+  if (/^plan\s*(?:ftm|for\s+the\s+month)\s*\/\s*plan\s+till\s+date/i.test(line) && !line.includes(":")) { st.pending = "cr"; return; }
+  if (/^(?:activity|plan\s+ftm)\s*\//i.test(line)) { st.pending = null; return; }
+  if (consumePendingSlashLine(line, st)) return;
+  if (isGreetingCandidate(line, st.activities.length, st.planMonth)) return;
+  const colon = line.indexOf(":");
+  if (colon <= 0) return;
+  const left = line.slice(0, colon).trim();
+  const right = line.slice(colon + 1).trim();
+  if (right === "") { st.pending = splitNameUnit(left); return; }
+  st.pending = null;
+  const parts = right.split("/");
+  const cr = checkCrLine(left, parts, st.corrections);
+  if (cr !== null) { st.site = st.site || cr.siteHint; ({ planMonth: st.planMonth, planDate: st.planDate, achDate: st.achDate, achDay: st.achDay } = cr); return; }
+  if (parts.length >= 2) st.activities.push(parseActivityLine(left, parts, st.corrections));
 }
 
 export function parseRawProgressText(raw: string, fallbackDate: string): ParsedRawProgress {
-  let site = "";
-  let reportDate = fallbackDate;
-  let planMonth = 0;
-  let planDate = 0;
-  let achDate = 0;
-  let achDay = 0;
-  const activities: ProgressActivity[] = [];
-  const corrections: string[] = [];
-
+  const st: ParseState = {
+    site: "",
+    reportDate: fallbackDate,
+    planMonth: 0,
+    planDate: 0,
+    achDate: 0,
+    achDay: 0,
+    pending: null,
+    activities: [],
+    corrections: [],
+    notes: [],
+  };
   for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "")) {
-    const hdr = parseHeaderLine(line);
-    if (hdr !== null) {
-      site = hdr.site;
-      reportDate = hdr.date ?? reportDate;
-      continue;
-    }
-    if (/^(plan for the month|activity\s*\/)/i.test(line)) continue;
-    if (isGreetingCandidate(line, activities.length, planMonth)) {
-      continue;
-    }
-    const colon = line.indexOf(":");
-    if (colon <= 0) continue;
-    const left = line.slice(0, colon).trim();
-    const parts = line.slice(colon + 1).split("/");
-    const cr = checkCrLine(left, parts, corrections);
-    if (cr !== null) {
-      site = site || cr.siteHint;
-      ({ planMonth, planDate, achDate, achDay } = cr);
-      continue;
-    }
-    if (parts.length >= 2) activities.push(parseActivityLine(left, parts, corrections));
+    stepProgressLine(line, st);
   }
-
   return {
     input: {
-      site_name: site,
-      report_date: reportDate,
+      site_name: st.site,
+      report_date: st.reportDate,
       greeting: "",
-      plan_month_cr: planMonth,
-      plan_till_date_cr: planDate,
-      achieved_till_date_cr: achDate,
-      achieved_day_cr: achDay,
-      activities: activities.length > 0 ? activities : [...DEFAULT_HIGHWAY_ACTIVITIES],
-      remarks: "",
+      plan_month_cr: st.planMonth,
+      plan_till_date_cr: st.planDate,
+      achieved_till_date_cr: st.achDate,
+      achieved_day_cr: st.achDay,
+      activities: st.activities.length > 0 ? st.activities : [...DEFAULT_HIGHWAY_ACTIVITIES],
+      remarks: st.notes.join(" "),
     },
-    corrections,
-    parsedCount: activities.length,
+    corrections: st.corrections,
+    parsedCount: st.activities.length,
   };
 }
 
@@ -218,12 +257,14 @@ function pctDot(pct: number): string {
 
 export function formatProgressWhatsappText(input: ProgressReportInput): string {
   const finPct = calcPct(input.achieved_till_date_cr, input.plan_month_cr);
-  const actLines = input.activities.map((a) => {
-    const pct = calcPct(a.ach_ftm, a.plan_ftm);
-    const unit = a.unit ? ` (${a.unit})` : "";
-    const today = a.ach_day > 0 ? `+${fmtCompact(a.ach_day)}` : "0";
-    return `${pctDot(pct)} *${a.name}${unit}:* ${fmtCompact(a.ach_ftm)} / ${fmtCompact(a.plan_ftm)} · Today: ${today} · *${pct}%*`;
-  });
+  const actLines = input.activities
+    .filter((a) => a.hidden !== true)
+    .map((a) => {
+      const pct = calcPct(a.ach_ftm, a.plan_ftm);
+      const unit = a.unit ? ` (${a.unit})` : "";
+      const today = a.ach_day > 0 ? `+${fmtCompact(a.ach_day)}` : "0";
+      return `${pctDot(pct)} *${a.name}${unit}:* ${fmtCompact(a.ach_ftm)} / ${fmtCompact(a.plan_ftm)} · Today: ${today} · *${pct}%*`;
+    });
   return [
     `*${input.site_name || "Site"} — Daily Site Progress (${fmtDateBadge(input.report_date)})*`,
     "",

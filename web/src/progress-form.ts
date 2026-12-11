@@ -10,7 +10,6 @@ import {
 } from "./composer-helpers";
 import type { SiteExecEntry } from "./client";
 import { btn, el } from "./dom";
-import { attachSheetDrag } from "./sheet-gesture";
 import { errorText, field, hideMessage, messageLine, setValue, showMessage, valueOf } from "./forms-common";
 import {
   buildCompactActivityRow,
@@ -151,7 +150,6 @@ function collectProgressInput(form: HTMLFormElement, getActivities: () => Progre
 }
 
 function assembleProgressForm(parts: {
-  readonly closeBtn: HTMLButtonElement;
   readonly routingStrip: HTMLElement;
   readonly feedbackBanner: HTMLElement;
   readonly planToggleBtn: HTMLButtonElement;
@@ -162,13 +160,14 @@ function assembleProgressForm(parts: {
   readonly actHeadLabel: HTMLElement;
   readonly addActBtn: HTMLButtonElement;
   readonly actListHost: HTMLElement;
+  readonly hiddenTray: HTMLElement;
   readonly errMsg: HTMLElement;
   readonly saveBtn: HTMLButtonElement;
 }): HTMLFormElement {
-  return el("form", { class: "entry-form composer-card", "data-form": "site-progress" }, [
-    el("div", { class: "composer-head" }, [
-      el("div", { class: "composer-head-left" }, [el("h3", {}, ["Daily Site Progress"]), parts.planToggleBtn]),
-      parts.closeBtn,
+  return el("form", { class: "entry-form prog-inline-form", "data-form": "site-progress" }, [
+    el("div", { class: "prog-inline-head" }, [
+      el("div", { class: "composer-head-left" }, [el("h3", {}, ["Daily Site Progress"]), el("span", { class: "wa-sync-pill" }, ["Web · Phone · WhatsApp synced"])]),
+      parts.planToggleBtn,
     ]),
     parts.routingStrip,
     parts.feedbackBanner,
@@ -183,46 +182,32 @@ function assembleProgressForm(parts: {
     el("div", { class: "composer-flat-group" }, [
       el("div", { class: "prog-cr-head" }, [parts.actHeadLabel, parts.addActBtn]),
       parts.actListHost,
+      parts.hiddenTray,
       field("Highlight or note", el("input", { name: "remarks", type: "text", placeholder: "Key highlight or note for the day" })),
     ]),
     parts.errMsg,
-    el("div", { class: "composer-actions" }, [parts.saveBtn]),
+    el("div", { class: "prog-inline-actions" }, [parts.saveBtn]),
   ]);
 }
 
-function wrapProgressShell(
+function wrapInlineProgress(
   form: HTMLFormElement,
-  closeBtn: HTMLButtonElement,
   asOn: string,
   defaultDate: string,
 ): {
-  readonly shell: HTMLElement;
+  readonly card: HTMLElement;
   readonly setOpen: (open: boolean) => void;
 } {
-  const shell = el("div", { class: "composer-shell", "data-progress-shell": "true" });
-  const backdrop = el("div", { class: "composer-backdrop" });
-  const sheet = el("div", { class: "composer-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Progress form" }, [el("div", { class: "sheet-handle", "aria-hidden": "true" }), form]);
-  const setOpen = (open: boolean): void => {
-    shell.classList.toggle("is-open", open);
-    if (typeof document !== "undefined") document.documentElement.classList.toggle("sheet-open", open);
-  };
   const yLbl = shortDay(defaultDate, asOn);
   const d2Lbl = shortDay(addDaysIso(asOn, -2), asOn);
-  shell.append(
-    el("div", { class: "composer-launcher" }, [
-      el("div", { class: "composer-launcher-copy" }, [
-        el("strong", {}, [`Daily site progress (${yLbl})`]),
-        el("span", {}, [`Defaults to yesterday (${yLbl}); tap ${d2Lbl} for 2 days back. Review 09:30 AM · CEO send 10:00 AM.`]),
-      ]),
-      btn("btn btn-main composer-open-btn", ["Enter progress"], () => setOpen(true), { "data-action": "open-progress-form" }),
-    ]),
-    backdrop,
-    sheet,
-  );
-  closeBtn.addEventListener("click", () => setOpen(false));
-  backdrop.addEventListener("click", () => setOpen(false));
-  attachSheetDrag(sheet, backdrop, () => setOpen(false));
-  return { shell, setOpen };
+  const sub = el("p", { class: "muted prog-inline-sub" }, [
+    `Defaults to yesterday (${yLbl}); tap ${d2Lbl} for 2 days back. Tap the eye icon on any parameter to hide it from form & PDF.`,
+  ]);
+  const card = el("section", { class: "card prog-inline-card", "data-progress-inline": "true" }, [sub, form]);
+  const setOpen = (open: boolean): void => {
+    if (open) card.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+  return { card, setOpen };
 }
 
 export interface ProgressFormOptions {
@@ -234,13 +219,35 @@ export interface ProgressFormOptions {
 
 function createActivityManager() {
   const host = el("div", { class: "prog-acts-list" });
+  const hiddenTray = el("div", { class: "prog-hidden-tray", "data-hidden-tray": "true", hidden: "" });
   const refs: ActivityRowControl[] = [];
+  const syncHiddenTray = (): void => {
+    const hiddenItems = refs.filter((r) => r.isHidden());
+    if (hiddenItems.length === 0) {
+      hiddenTray.replaceChildren();
+      hiddenTray.hidden = true;
+      return;
+    }
+    hiddenTray.hidden = false;
+    hiddenTray.replaceChildren(
+      el("span", { class: "prog-hidden-label" }, [`Hidden from PDF (${hiddenItems.length}):`]),
+      ...hiddenItems.map((item) =>
+        btn("prog-restore-chip", [`+ ${item.label()}`], () => item.setHidden(false), { "data-action": "restore-hidden-activity" }),
+      ),
+    );
+  };
   const addRow = (act: ProgressActivity, baseFtm: number): ActivityRowControl => {
-    const ctrl = buildCompactActivityRow(act, baseFtm, (node) => {
-      const idx = refs.findIndex((r) => r.node === node);
-      if (idx >= 0) refs.splice(idx, 1);
-      node.remove();
-    });
+    const ctrl = buildCompactActivityRow(
+      act,
+      baseFtm,
+      (node) => {
+        const idx = refs.findIndex((r) => r.node === node);
+        if (idx >= 0) refs.splice(idx, 1);
+        node.remove();
+        syncHiddenTray();
+      },
+      syncHiddenTray,
+    );
     refs.push(ctrl);
     return ctrl;
   };
@@ -248,8 +255,9 @@ function createActivityManager() {
     refs.length = 0;
     for (const item of bases) addRow(item.activity, item.baseFtm);
     host.replaceChildren(...refs.map((r) => r.node));
+    syncHiddenTray();
   };
-  return { host, refs, addRow, render };
+  return { host, hiddenTray, refs, addRow, render, syncHiddenTray };
 }
 
 function attachProgressSubmit(
@@ -330,8 +338,7 @@ function createProgressChrome(
   const actHeadLabel = el("span", { class: "composer-section-label" }, [`Activities (Enter ${shortDay(defaultDate, asOn)} Qty Only)`]);
   const addActBtn = btn("btn btn-ghost btn-compact", ["Add activity"], onAddActivity);
   const saveBtn = el("button", { type: "submit", class: "btn btn-main btn-save" }, ["Save and send for approval"]) as HTMLButtonElement;
-  const closeBtn = el("button", { type: "button", class: "btn-icon-close", "data-action": "close-progress-form", "aria-label": "Close progress form" }, ["✕"]);
-  return { errMsg, routingStrip, feedbackBanner, planToggleBtn, actHeadLabel, addActBtn, saveBtn, closeBtn };
+  return { errMsg, routingStrip, feedbackBanner, planToggleBtn, actHeadLabel, addActBtn, saveBtn };
 }
 
 function updateFeedbackBanner(elBanner: HTMLElement, statusLabel: string, feedbackNote: string): void {
@@ -409,13 +416,13 @@ export function progressFormBlock(
     if (Number.isFinite(pm) && pm > 0) { setValue(getForm(), "plan_till_date_cr", String(calcProRataPlanTillDate(pm, newDate))); crSec.syncCrPct(); }
   };
   const form = assembleProgressForm({
-    closeBtn: ui.closeBtn, routingStrip: ui.routingStrip, feedbackBanner: ui.feedbackBanner, planToggleBtn: ui.planToggleBtn, pasteBox: buildPasteImportBox(defaultDate, (d) => applyInput(d)), siteNode: siteUi.node, dateNode: dateUi.node, crNode: crSec.node, actHeadLabel: ui.actHeadLabel, addActBtn: ui.addActBtn, actListHost: acts.host, errMsg: ui.errMsg, saveBtn: ui.saveBtn,
+    routingStrip: ui.routingStrip, feedbackBanner: ui.feedbackBanner, planToggleBtn: ui.planToggleBtn, pasteBox: buildPasteImportBox(defaultDate, (d) => applyInput(d)), siteNode: siteUi.node, dateNode: dateUi.node, crNode: crSec.node, actHeadLabel: ui.actHeadLabel, addActBtn: ui.addActBtn, actListHost: acts.host, hiddenTray: acts.hiddenTray, errMsg: ui.errMsg, saveBtn: ui.saveBtn,
   });
   ref.form = form;
   bindDirtyTracking(form, () => { isDirty = true; });
   bindSiteEvents(form, (site) => applyBaseline(site));
-  const { shell, setOpen } = wrapProgressShell(form, ui.closeBtn, asOn, defaultDate);
+  const { card, setOpen } = wrapInlineProgress(form, asOn, defaultDate);
   applyBaseline(defaultSites[0] || knownSites[0] || "", defaultDate);
-  attachProgressSubmit(form, ui.errMsg, ui.saveBtn, () => acts.refs.map((r) => r.read()), onSave, (saved) => { setOpen(false); onSaved(saved); });
-  return { node: shell, setOpen, prefill: (data) => { applyInput(data); setOpen(true); } };
+  attachProgressSubmit(form, ui.errMsg, ui.saveBtn, () => acts.refs.map((r) => r.read()), onSave, (saved) => onSaved(saved));
+  return { node: card, setOpen, prefill: (data) => { applyInput(data); setOpen(true); } };
 }

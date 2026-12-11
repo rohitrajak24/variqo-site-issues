@@ -149,10 +149,11 @@ function renderReport(pages: Page[], r: ProgressReportData): void {
   let y = drawCover(p, r);
   y = drawMoneyPanel(p, y + 168 > BOTTOM ? cont() : y, r);
   const expected = expectedShare(r);
-  if (r.activities.length === 0) return;
+  const visibleActs = r.activities.filter((a) => a.hidden !== true);
+  if (visibleActs.length === 0) return;
   if (y + 110 > BOTTOM) y = cont();
   y = drawActivityHead(p, y, r);
-  for (const act of r.activities) {
+  for (const act of visibleActs) {
     if (y + 36 > BOTTOM) y = drawActivityHead(p, cont(), r);
     y = drawActivityRow(p, y, act, expected);
   }

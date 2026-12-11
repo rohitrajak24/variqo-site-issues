@@ -8,6 +8,7 @@ export interface ProgressActivity {
   readonly plan_ftm: number;
   readonly ach_ftm: number;
   readonly ach_day: number;
+  readonly hidden?: boolean;
 }
 
 export interface ProgressReportData {
@@ -146,7 +147,7 @@ function renderActivityRow(act: ProgressActivity, y: number): string {
 }
 
 export function buildProgressCardSvg(report: ProgressReportData): string {
-  const rows = report.activities.slice(0, 20);
+  const rows = report.activities.filter((a) => a.hidden !== true).slice(0, 20);
   const tableHeadY = 352;
   const rowsStartY = 408;
   const rowCount = Math.max(rows.length, 1);
@@ -201,7 +202,8 @@ export function formatProgressWhatsappMessage(report: ProgressReportData): {
 } {
   const dateLabel = formatDisplayDate(report.report_date);
   const finPct = calcProgressPct(report.achieved_till_date_cr, report.plan_month_cr);
-  const actLines = report.activities.map((a) => {
+  const visibleActs = report.activities.filter((a) => a.hidden !== true);
+  const actLines = visibleActs.map((a) => {
     const pct = calcProgressPct(a.ach_ftm, a.plan_ftm);
     const unit = a.unit ? ` (${a.unit})` : "";
     const today = a.ach_day > 0 ? `+${formatCompactNum(a.ach_day)}` : "0";
@@ -219,7 +221,7 @@ export function formatProgressWhatsappMessage(report: ProgressReportData): {
   const templateParams = [
     sanitizeParam(`${report.site_name} — Daily Site Progress (${dateLabel})`, 140),
     sanitizeParam(`Financial: Rs.${formatCompactNum(report.achieved_till_date_cr)} / ${formatCompactNum(report.plan_month_cr)} Cr (${finPct}%) | Plan Till Date: ${formatCompactNum(report.plan_till_date_cr)} Cr | Today: +${formatCompactNum(report.achieved_day_cr)} Cr`, 220),
-    sanitizeParam(buildHighlightsParam(report.activities), 220),
+    sanitizeParam(buildHighlightsParam(visibleActs), 220),
     sanitizeParam("Full colour-coded Visual Scorecard attached above. Auto-calculated by Variqo.", 220),
   ];
   return { messageText: lines.join("\n"), templateParams };

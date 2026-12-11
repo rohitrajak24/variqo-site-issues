@@ -252,7 +252,9 @@ function renderProgressCardTile(
   const finTone = pctToneClass(finPct);
   const appBadge = approvalBadgeFor(row);
   const statusEl = el("div", { class: "prog-card-feedback", hidden: "" });
-  const actNodes = row.activities.map((a) => {
+  const visibleActs = row.activities.filter((a) => a.hidden !== true);
+  const hiddenCount = row.activities.length - visibleActs.length;
+  const actNodes = visibleActs.map((a) => {
     const pct = calcPct(a.ach_ftm, a.plan_ftm);
     const tone = pctToneClass(pct);
     const fill = el("div", { class: `progress-bar-fill ${tone}` });
@@ -291,6 +293,7 @@ function renderProgressCardTile(
       el("div", { class: "prog-hero-sub" }, [el("span", {}, [`Plan Till Date: ₹${fmtCompact(row.plan_till_date_cr)} Cr`]), el("span", {}, [`On ${shortDay(row.report_date, opts.asOn)}: +₹${fmtCompact(row.achieved_day_cr)} Cr`])]),
     ]),
     el("div", { class: "prog-acts-summary-grid" }, actNodes),
+    ...(hiddenCount > 0 ? [el("p", { class: "muted prog-hidden-note" }, [`${hiddenCount} parameter${hiddenCount === 1 ? "" : "s"} hidden from PDF`])] : []),
     el("p", { class: "muted", "data-progress-actor": "true" }, [`Last saved by ${row.entered_by.split("@")[0] || row.entered_by}`]),
     statusEl,
     el("div", { class: "prog-card-actions" }, buildProgressCardActions(row, statusEl, opts)),

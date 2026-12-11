@@ -79,7 +79,7 @@ export function solveBaselineForSite(
   if (exact !== undefined) return sameDayBaseline(exact);
   const prior = siteRows.find((r) => r.report_date < targetDate) ?? siteRows[0]!;
   if (prior.report_date.slice(0, 7) !== targetDate.slice(0, 7)) {
-    const resetActs = prior.activities.map((a) => ({ name: a.name, unit: a.unit, plan_ftm: 0, ach_ftm: 0, ach_day: 0 }));
+    const resetActs = prior.activities.map((a) => ({ name: a.name, unit: a.unit, plan_ftm: 0, ach_ftm: 0, ach_day: 0, ...(a.hidden === true ? { hidden: true } : {}) }));
     return freshBaseline(prior.site_name, targetDate, resetActs, true);
   }
   const carried = prior.activities.map((a) => ({ ...a, ach_day: 0 }));
@@ -150,15 +150,65 @@ export function buildProgressDateControl(
 
 export interface ActivityRowControl {
   readonly node: HTMLElement;
+  readonly label: () => string;
+  readonly isHidden: () => boolean;
+  readonly setHidden: (next: boolean) => void;
   readonly read: () => ProgressActivity;
   readonly addTodayToFtm: () => void;
+}
+
+function eyeOffIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ["M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94", "M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19", "M1 1l22 22"]) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
+function bindActivityDisplay(
+  inputs: { readonly nameIn: HTMLInputElement; readonly unitIn: HTMLInputElement; readonly planIn: HTMLInputElement; readonly achIn: HTMLInputElement; readonly dayIn: HTMLInputElement },
+  ui: { readonly titleEl: HTMLElement; readonly metaEl: HTMLElement; readonly pctBadge: HTMLElement; readonly barFill: HTMLElement },
+  baseFtm: number,
+): void {
+  const syncDisplay = (): void => {
+    ui.titleEl.textContent = `${inputs.nameIn.value.trim() || "Activity"}${inputs.unitIn.value.trim() ? ` (${inputs.unitIn.value.trim()})` : ""}`;
+    const p = numVal(inputs.planIn);
+    const a = numVal(inputs.achIn);
+    const pct = calcPct(a, p);
+    const tone = pctToneClass(pct);
+    ui.pctBadge.textContent = `${pct}%`;
+    ui.pctBadge.className = `prog-pct-pill ${tone}`;
+    ui.barFill.className = `progress-bar-fill ${tone}`;
+    ui.barFill.style.width = `${Math.min(pct, 100)}%`;
+    ui.metaEl.textContent = `Plan ${fmtCompact(p)} · FTM ${fmtCompact(baseFtm)} → ${fmtCompact(a)}`;
+  };
+  inputs.dayIn.addEventListener("input", () => {
+    inputs.achIn.value = String(round4(baseFtm + numVal(inputs.dayIn)));
+    syncDisplay();
+  });
+  for (const inp of [inputs.nameIn, inputs.unitIn, inputs.planIn, inputs.achIn]) inp.addEventListener("input", syncDisplay);
+  syncDisplay();
 }
 
 export function buildCompactActivityRow(
   act: ProgressActivity,
   baseFtm: number,
   onRemove: (row: HTMLElement) => void,
+  onToggleHide?: () => void,
 ): ActivityRowControl {
+  let hidden = act.hidden === true;
   const nameIn = el("input", { type: "text", class: "prog-act-name", value: act.name, placeholder: "Activity" }) as HTMLInputElement;
   const unitIn = el("input", { type: "text", class: "prog-act-unit", value: act.unit, placeholder: "Unit" }) as HTMLInputElement;
   const planIn = el("input", { type: "number", step: "any", min: "0", inputmode: "decimal", value: String(act.plan_ftm) }) as HTMLInputElement;
@@ -177,31 +227,25 @@ export function buildCompactActivityRow(
   const pctBadge = el("span", { class: "prog-pct-pill" }, ["0%"]);
   const barFill = el("div", { class: "progress-bar-fill" });
 
-  const syncDisplay = (): void => {
-    titleEl.textContent = `${nameIn.value.trim() || "Activity"}${unitIn.value.trim() ? ` (${unitIn.value.trim()})` : ""}`;
-    const p = numVal(planIn);
-    const a = numVal(achIn);
-    const pct = calcPct(a, p);
-    const tone = pctToneClass(pct);
-    pctBadge.textContent = `${pct}%`;
-    pctBadge.className = `prog-pct-pill ${tone}`;
-    barFill.className = `progress-bar-fill ${tone}`;
-    barFill.style.width = `${Math.min(pct, 100)}%`;
-    metaEl.textContent = `Plan ${fmtCompact(p)} · FTM ${fmtCompact(baseFtm)} → ${fmtCompact(a)}`;
-  };
-  dayIn.addEventListener("input", () => {
-    achIn.value = String(round4(baseFtm + numVal(dayIn)));
-    syncDisplay();
-  });
-  for (const inp of [nameIn, unitIn, planIn, achIn]) inp.addEventListener("input", syncDisplay);
-  syncDisplay();
+  bindActivityDisplay({ nameIn, unitIn, planIn, achIn, dayIn }, { titleEl, metaEl, pctBadge, barFill }, baseFtm);
 
   const row = el("div", { class: "prog-act-card", "data-prog-activity": "true" }, []);
+  row.hidden = hidden;
+  const setHidden = (next: boolean): void => {
+    hidden = next;
+    row.hidden = next;
+    onToggleHide?.();
+  };
+  const hideBtn = btn("prog-hide-btn", [eyeOffIcon()], () => setHidden(!hidden), {
+    "data-action": "toggle-hide-activity",
+    "aria-label": `Hide ${act.name || "parameter"} from form & PDF`,
+    title: "Hide from form & PDF",
+  });
   const rmBtn = btn("btn-icon-close", ["✕"], () => onRemove(row), { "aria-label": `Remove ${act.name || "activity"}` });
   row.append(
     el("div", { class: "prog-act-compact-row" }, [
       el("div", { class: "prog-act-info" }, [
-        el("div", { class: "prog-act-title-line" }, [titleEl, pctBadge]),
+        el("div", { class: "prog-act-title-line" }, [titleEl, pctBadge, hideBtn]),
         metaEl,
         el("div", { class: "progress-bar-track" }, [barFill]),
       ]),
@@ -215,18 +259,22 @@ export function buildCompactActivityRow(
 
   return {
     node: row,
+    label: () => `${nameIn.value.trim() || "Activity"}${unitIn.value.trim() ? ` (${unitIn.value.trim()})` : ""}`,
+    isHidden: () => hidden,
+    setHidden,
     read: () => ({
       name: nameIn.value.trim() || "Activity",
       unit: unitIn.value.trim(),
       plan_ftm: numVal(planIn),
       ach_ftm: numVal(achIn),
       ach_day: numVal(dayIn),
+      ...(hidden ? { hidden: true } : {}),
     }),
     addTodayToFtm: () => {
       const today = numVal(dayIn);
       if (today > 0) {
         achIn.value = String(round4(numVal(achIn) + today));
-        syncDisplay();
+        achIn.dispatchEvent(new Event("input"));
       }
     },
   };

@@ -20,6 +20,7 @@ function parseProgressActivities(raw: unknown): ProgressActivity[] {
       plan_ftm: optFloat(obj, "plan_ftm"),
       ach_ftm: optFloat(obj, "ach_ftm"),
       ach_day: optFloat(obj, "ach_day"),
+      ...(obj["hidden"] === true ? { hidden: true } : {}),
     });
   }
   return out;

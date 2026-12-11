@@ -98,6 +98,7 @@ function parseActivitiesArray(raw: unknown): ProgressActivity[] {
       plan_ftm: nonNegNum(obj["plan_ftm"], `${name} Plan FTM`),
       ach_ftm: nonNegNum(obj["ach_ftm"], `${name} Ach FTM`),
       ach_day: nonNegNum(obj["ach_day"], `${name} Today`),
+      ...(obj["hidden"] === true ? { hidden: true } : {}),
     });
   }
   return out;
