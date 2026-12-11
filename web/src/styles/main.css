@@ -7643,14 +7643,21 @@ select:focus {
   }
 }
 
-.prog-hide-btn {
+.prog-act-row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.prog-hide-btn,
+.prog-del-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
   padding: 0;
-  margin-left: auto;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -7663,6 +7670,12 @@ select:focus {
   background: #fff3ec;
   border-color: #fcd0bc;
   color: #c2410c;
+}
+
+.prog-del-btn:hover {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #be123c;
 }
 
 .prog-hidden-tray {

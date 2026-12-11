@@ -424,5 +424,14 @@ RCC Drain (KM):
     (tray.querySelector('button[data-action="restore-hidden-activity"]') as HTMLButtonElement).click();
     expect(pondRow.hidden).toBe(false);
     expect(tray.hidden).toBe(true);
+
+    // Add activity (11 -> 12) then delete it in 1 tap (12 -> 11)
+    const addBtn = [...form.querySelectorAll("button")].find((b) => b.textContent === "Add activity") as HTMLButtonElement;
+    addBtn.click();
+    const afterAdd = form.querySelectorAll<HTMLElement>("[data-prog-activity]");
+    expect(afterAdd.length).toBe(12);
+    const addedRow = afterAdd[afterAdd.length - 1]!;
+    (addedRow.querySelector('button[data-action="delete-activity"]') as HTMLButtonElement).click();
+    expect(form.querySelectorAll("[data-prog-activity]").length).toBe(11);
   });
 });

@@ -177,6 +177,26 @@ function eyeOffIcon(): SVGSVGElement {
   return svg;
 }
 
+function trashIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6"]) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
 function bindActivityDisplay(
   inputs: { readonly nameIn: HTMLInputElement; readonly unitIn: HTMLInputElement; readonly planIn: HTMLInputElement; readonly achIn: HTMLInputElement; readonly dayIn: HTMLInputElement },
   ui: { readonly titleEl: HTMLElement; readonly metaEl: HTMLElement; readonly pctBadge: HTMLElement; readonly barFill: HTMLElement },
@@ -202,6 +222,24 @@ function bindActivityDisplay(
   syncDisplay();
 }
 
+function createActivityInputs(act: ProgressActivity) {
+  return {
+    nameIn: el("input", { type: "text", class: "prog-act-name", value: act.name, placeholder: "Activity" }) as HTMLInputElement,
+    unitIn: el("input", { type: "text", class: "prog-act-unit", value: act.unit, placeholder: "Unit" }) as HTMLInputElement,
+    planIn: el("input", { type: "number", step: "any", min: "0", inputmode: "decimal", value: String(act.plan_ftm) }) as HTMLInputElement,
+    achIn: el("input", { type: "number", step: "any", min: "0", inputmode: "decimal", value: String(act.ach_ftm) }) as HTMLInputElement,
+    dayIn: el("input", {
+      type: "number",
+      step: "any",
+      min: "0",
+      inputmode: "decimal",
+      class: "prog-today-input",
+      placeholder: "0",
+      value: act.ach_day > 0 ? String(act.ach_day) : "",
+    }) as HTMLInputElement,
+  };
+}
+
 export function buildCompactActivityRow(
   act: ProgressActivity,
   baseFtm: number,
@@ -209,25 +247,14 @@ export function buildCompactActivityRow(
   onToggleHide?: () => void,
 ): ActivityRowControl {
   let hidden = act.hidden === true;
-  const nameIn = el("input", { type: "text", class: "prog-act-name", value: act.name, placeholder: "Activity" }) as HTMLInputElement;
-  const unitIn = el("input", { type: "text", class: "prog-act-unit", value: act.unit, placeholder: "Unit" }) as HTMLInputElement;
-  const planIn = el("input", { type: "number", step: "any", min: "0", inputmode: "decimal", value: String(act.plan_ftm) }) as HTMLInputElement;
-  const achIn = el("input", { type: "number", step: "any", min: "0", inputmode: "decimal", value: String(act.ach_ftm) }) as HTMLInputElement;
-  const dayIn = el("input", {
-    type: "number",
-    step: "any",
-    min: "0",
-    inputmode: "decimal",
-    class: "prog-today-input",
-    placeholder: "0",
-    value: act.ach_day > 0 ? String(act.ach_day) : "",
-  }) as HTMLInputElement;
+  const inputs = createActivityInputs(act);
+  const { nameIn, unitIn, planIn, achIn, dayIn } = inputs;
   const titleEl = el("strong", { class: "prog-act-label" }, [`${act.name}${act.unit ? ` (${act.unit})` : ""}`]);
   const metaEl = el("span", { class: "prog-act-meta" }, [""]);
   const pctBadge = el("span", { class: "prog-pct-pill" }, ["0%"]);
   const barFill = el("div", { class: "progress-bar-fill" });
 
-  bindActivityDisplay({ nameIn, unitIn, planIn, achIn, dayIn }, { titleEl, metaEl, pctBadge, barFill }, baseFtm);
+  bindActivityDisplay(inputs, { titleEl, metaEl, pctBadge, barFill }, baseFtm);
 
   const row = el("div", { class: "prog-act-card", "data-prog-activity": "true" }, []);
   row.hidden = hidden;
@@ -241,11 +268,17 @@ export function buildCompactActivityRow(
     "aria-label": `Hide ${act.name || "parameter"} from form & PDF`,
     title: "Hide from form & PDF",
   });
+  const delBtn = btn("prog-del-btn", [trashIcon()], () => onRemove(row), {
+    "data-action": "delete-activity",
+    "aria-label": `Delete ${act.name || "activity"}`,
+    title: "Delete activity",
+  });
+  const tools = el("span", { class: "prog-act-row-tools" }, [hideBtn, delBtn]);
   const rmBtn = btn("btn-icon-close", ["✕"], () => onRemove(row), { "aria-label": `Remove ${act.name || "activity"}` });
   row.append(
     el("div", { class: "prog-act-compact-row" }, [
       el("div", { class: "prog-act-info" }, [
-        el("div", { class: "prog-act-title-line" }, [titleEl, pctBadge, hideBtn]),
+        el("div", { class: "prog-act-title-line" }, [titleEl, pctBadge, tools]),
         metaEl,
         el("div", { class: "progress-bar-track" }, [barFill]),
       ]),
