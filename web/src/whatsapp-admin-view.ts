@@ -204,22 +204,29 @@ function buildGmBulkBar(
   ]);
 }
 
-export function whatsappAdminCard(
-  state: WhatsappAdminState,
+function buildChannelRow(
+  ch: WhatsappChannel,
+  form: HTMLFormElement,
+  msg: HTMLElement,
+  testStatus: HTMLElement,
   handlers: {
-    readonly saveChannel: (input: WhatsappChannelInput) => Promise<void>;
-    readonly sendTest: (channelKey: string) => Promise<WhatsappTestResult>;
+    readonly saveChannel?: (input: WhatsappChannelInput) => Promise<void>;
+    readonly sendTest?: (channelKey: string) => Promise<WhatsappTestResult>;
     readonly reload: () => Promise<void>;
   },
 ): HTMLElement {
-  const { form, msg } = buildChannelForm(async (input) => {
-    await handlers.saveChannel(input);
-    await handlers.reload();
-  });
-  const testStatus = el("p", { class: "state", hidden: "" });
-
-  const channelRows = state.channels.map((ch) => {
-    const editBtn = btn("btn", ["Edit"], () => loadChannelIntoForm(form, ch), { "data-action": "edit-wa-channel" });
+  const cells: HTMLElement[] = [
+    el("td", {}, [ch.ceo_name]),
+    el("td", {}, [ch.allowed_sites.join(", ") || "-"]),
+    el("td", {}, [ch.ceo_target || "Not set"]),
+    el("td", {}, [formatCcField(ch.cc_targets) || "-"]),
+    el("td", {}, [ch.active === 1 ? "Enabled" : "Paused"]),
+  ];
+  const actionBtns: HTMLElement[] = [];
+  if (handlers.saveChannel !== undefined) {
+    actionBtns.push(btn("btn", ["Edit"], () => loadChannelIntoForm(form, ch), { "data-action": "edit-wa-channel" }));
+  }
+  if (handlers.sendTest !== undefined) {
     const testBtn = btn(
       "btn",
       ["Send Test"],
@@ -227,7 +234,7 @@ export function whatsappAdminCard(
         hideMessage(msg);
         testBtn.disabled = true;
         handlers
-          .sendTest(ch.channel_key)
+          .sendTest!(ch.channel_key)
           .then(async (res) => {
             testStatus.textContent = `Test dispatched via ${res.transport}: ${res.results.map((r) => `${r.recipient_name}=${r.status}`).join(", ") || "no targets configured"}`;
             testStatus.hidden = false;
@@ -240,36 +247,51 @@ export function whatsappAdminCard(
       },
       { "data-action": "test-wa-channel", "data-channel": ch.channel_key },
     );
-    return el("tr", { "data-channel": ch.channel_key }, [
-      el("td", {}, [ch.ceo_name]),
-      el("td", {}, [ch.allowed_sites.join(", ") || "-"]),
-      el("td", {}, [ch.ceo_target || "Not set"]),
-      el("td", {}, [formatCcField(ch.cc_targets) || "-"]),
-      el("td", {}, [ch.active === 1 ? "Enabled" : "Paused"]),
-      el("td", { class: "issue-actions" }, [editBtn, testBtn]),
-    ]);
-  });
+    actionBtns.push(testBtn);
+  }
+  if (actionBtns.length > 0) cells.push(el("td", { class: "issue-actions" }, actionBtns));
+  return el("tr", { "data-channel": ch.channel_key }, cells);
+}
 
+export function whatsappAdminCard(
+  state: WhatsappAdminState,
+  handlers: {
+    readonly saveChannel?: (input: WhatsappChannelInput) => Promise<void>;
+    readonly sendTest?: (channelKey: string) => Promise<WhatsappTestResult>;
+    readonly reload: () => Promise<void>;
+  },
+): HTMLElement {
+  const canSave = handlers.saveChannel !== undefined;
+  const canAct = canSave || handlers.sendTest !== undefined;
+  const { form, msg } = buildChannelForm(async (input) => {
+    await handlers.saveChannel?.(input);
+    await handlers.reload();
+  });
+  const testStatus = el("p", { class: "state", hidden: "" });
+  const channelRows = state.channels.map((ch) => buildChannelRow(ch, form, msg, testStatus, handlers));
+  const channelHeaders = canAct
+    ? ["CEO", "Sites", "WhatsApp Target", "CC Targets", "State", "Actions"]
+    : ["CEO", "Sites", "WhatsApp Target", "CC Targets", "State"];
   const channelTable =
     channelRows.length > 0
       ? entryTable(
           "CEO WhatsApp Channels",
           "Strict cross-CEO isolated routing — sites cannot overlap across CEOs; GM Planning is included across all groups",
-          ["CEO", "Sites", "WhatsApp Target", "CC Targets", "State", "Actions"],
+          channelHeaders,
           channelRows,
         )
       : noData("No CEO WhatsApp channels configured yet.");
 
   const transportLabel = TRANSPORT_LABELS[state.transport] ?? state.transport;
-  return el("section", { class: "card form-card", "data-card": "admin-whatsapp" }, [
+  const kids: HTMLElement[] = [
     el("div", { class: "form-toolbar" }, [
       el("h3", {}, ["WhatsApp Instant CEO Routing"]),
       el("span", { class: "role-badge", "data-wa-transport": state.transport }, [transportLabel]),
     ]),
-    buildGmBulkBar(state, msg, handlers.saveChannel, handlers.reload),
-    testStatus,
-    channelTable,
-    form,
-    buildDeliveryEventsNode(state),
-  ]);
+  ];
+  if (canSave) kids.push(buildGmBulkBar(state, msg, handlers.saveChannel!, handlers.reload));
+  kids.push(testStatus, channelTable);
+  if (canSave) kids.push(form);
+  kids.push(buildDeliveryEventsNode(state));
+  return el("section", { class: "card form-card", "data-card": "admin-whatsapp" }, kids);
 }

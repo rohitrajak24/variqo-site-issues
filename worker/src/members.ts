@@ -1,5 +1,5 @@
 // Admin team-member & per-site assignment directory backed by D1 + audit_log.
-import type { MemberRole, TeamMember } from "./auth";
+import { hasAllSiteReadScope, type MemberRole, type TeamMember } from "./auth";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import auditLogRecentSql from "./sql/audit_log_recent.sql";
@@ -9,7 +9,7 @@ import memberSitesDeleteByEmailSql from "./sql/member_sites_delete_by_email.sql"
 import membersByActiveSql from "./sql/members_by_active.sql";
 import memberUpsertSql from "./sql/member_upsert.sql";
 
-const VALID_ROLES = new Set<string>(["admin", "editor", "viewer"]);
+const VALID_ROLES = new Set<string>(["admin", "manager", "editor", "viewer"]);
 const E164_PHONE_RE = /^\+[1-9]\d{7,14}$/;
 const MEMBERS_LIMIT = 200;
 const AUDIT_LIMIT = 200;
@@ -35,6 +35,12 @@ export interface MemberRow {
 function assertAdmin(actor: TeamMember): void {
   if (actor.role !== "admin") {
     throw new HttpError(403, "forbidden", "admin role required");
+  }
+}
+
+function assertAdminOrManager(actor: TeamMember): void {
+  if (!hasAllSiteReadScope(actor.role)) {
+    throw new HttpError(403, "forbidden", "admin or manager role required");
   }
 }
 
@@ -94,7 +100,7 @@ export async function listActiveMemberContacts(db: D1Database): Promise<MemberRo
 }
 
 export async function listActiveMembers(db: D1Database, actor: TeamMember): Promise<{ readonly rows: MemberRow[] }> {
-  assertAdmin(actor);
+  assertAdminOrManager(actor);
   return { rows: await listActiveMemberContacts(db) };
 }
 
@@ -125,7 +131,7 @@ export async function saveMember(
     throw new HttpError(400, "bad_entry", "Name is required");
   }
   if (typeof rawRole !== "string" || !VALID_ROLES.has(rawRole)) {
-    throw new HttpError(400, "bad_entry", "role must be admin, editor, or viewer");
+    throw new HttpError(400, "bad_entry", "role must be admin, manager, editor, or viewer");
   }
   const active = body["active"] === 0 || body["active"] === false ? 0 : 1;
   const email = rawEmail.trim().toLowerCase();
@@ -148,7 +154,7 @@ export async function saveMember(
 }
 
 export async function listAuditLogs(db: D1Database, actor: TeamMember): Promise<{ readonly rows: AuditLogRow[] }> {
-  assertAdmin(actor);
+  assertAdminOrManager(actor);
   const res = await db.prepare(auditLogRecentSql).bind(0, AUDIT_LIMIT).all<AuditLogRow>();
   return { rows: res.results };
 }

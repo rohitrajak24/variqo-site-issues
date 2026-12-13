@@ -33,6 +33,7 @@ function initialsFor(name: string): string {
 
 function scopeLabelFor(member: MemberInfo): string {
   if (member.role === "admin") return "Admin, all sites";
+  if (member.role === "manager") return "Manager (Read-Only), all sites";
   const sites = member.allowedSites ?? [];
   return sites.length > 0 ? sites.join(", ") : "No site assigned yet";
 }
@@ -53,7 +54,8 @@ function renderHeader(
   if (installTrigger !== null) {
     menuItems.push(btn("menu-item", ["Install app on this phone"], () => void installTrigger(), { "data-action": "pwa-install" }));
   }
-  if (member.role === "admin" && typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
+  const hasExecutiveView = member.role === "admin" || member.role === "manager";
+  if (hasExecutiveView && typeof window !== "undefined" && window.location.pathname.startsWith("/issues")) {
     menuItems.push(el("a", { class: "menu-item btn-back", href: "/" }, ["Back to Variqo tools"]));
   }
   menuItems.push(btn("menu-item menu-danger", ["Sign out"], onLogout, { "data-action": "logout" }));
@@ -61,7 +63,7 @@ function renderHeader(
     el("summary", { class: "avatar-btn", "aria-label": `Account: ${member.name}` }, [el("span", { class: "avatar-dot", "aria-hidden": "true" }, [initialsFor(member.name)])]),
     el("div", { class: "account-pop" }, menuItems),
   ]);
-  const sub = member.role === "admin" ? "Client brief 10:00 AM" : scopeLabelFor(member);
+  const sub = member.role === "admin" ? "Client brief 10:00 AM" : hasExecutiveView ? "Read-only · all sites" : scopeLabelFor(member);
   return el("header", { class: "app-header" }, [
     el("div", { class: "brand-wrap" }, [
       el("img", { class: "brand-logo", src: "./icons/variqo-logo.png", alt: "Variqo", width: "100", height: "40" }),
@@ -102,6 +104,7 @@ async function renderLoginScreen(root: HTMLElement, api: SiteIssuesApi, reload: 
 }
 
 function buildAdminDrawers(
+  isAdmin: boolean,
   members: readonly MemberInfo[],
   whatsappState: import("./client").WhatsappAdminState | null,
   automationState: AutomationState | null,
@@ -119,9 +122,7 @@ function buildAdminDrawers(
         "Daily schedule and PDF archive",
         plural(automationState.recent_dispatches.length, "dispatch", "dispatches"),
         automationAdminCard(automationState, {
-          runJob: async (job) => {
-            await api.runAutomationJob?.(job);
-          },
+          ...(isAdmin ? { runJob: async (job) => { await api.runAutomationJob?.(job); } } : {}),
           reload: () => render(),
         }),
       ),
@@ -132,10 +133,7 @@ function buildAdminDrawers(
       "team",
       "Team, WhatsApp numbers and sites",
       plural(members.length, "person", "people"),
-      adminMembersCard(members, async (input) => {
-        await api.saveMember(input);
-        await render();
-      }),
+      adminMembersCard(members, isAdmin ? async (input) => { await api.saveMember(input); await render(); } : null),
     ),
   );
   if (whatsappState !== null) {
@@ -145,8 +143,7 @@ function buildAdminDrawers(
         "WhatsApp routing and delivery log",
         `${plural(whatsappState.channels.length, "CEO")}, ${plural(whatsappState.recent_events.length, "event")}`,
         whatsappAdminCard(whatsappState, {
-          saveChannel: (input) => api.saveWhatsappChannel(input).then(() => undefined),
-          sendTest: (channelKey) => api.sendWhatsappTest(channelKey),
+          ...(isAdmin ? { saveChannel: (input) => api.saveWhatsappChannel(input).then(() => undefined), sendTest: (channelKey) => api.sendWhatsappTest(channelKey) } : {}),
           reload: () => render(),
         }),
       ),
@@ -389,19 +386,30 @@ function optionalIssueActions(
   api: SiteIssuesApi,
   member: MemberInfo,
   canEnter: boolean,
+  hasExecutiveView: boolean,
   trackedSites?: readonly string[],
 ): Partial<import("./forms-site-issues").SiteIssuesActions> {
   const isAdmin = member.role === "admin";
+  const adminOnly = isAdmin
+    ? {
+        ...(api.approveIssuePdf === undefined ? {} : { onApprovePdf: api.approveIssuePdf }),
+        ...(api.sendIssuePdf === undefined ? {} : { onSendIssuePdf: api.sendIssuePdf }),
+        ...(api.toggleIssueHold === undefined ? {} : { toggleHold: api.toggleIssueHold }),
+      }
+    : {};
+  const writeOnly = canEnter
+    ? {
+        ...(api.submitIssueForApproval === undefined ? {} : { onSubmitApproval: api.submitIssueForApproval }),
+        ...(api.uploadPhoto === undefined ? {} : { uploadPhoto: api.uploadPhoto }),
+        ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
+      }
+    : {};
   return {
-    ...(isAdmin && api.approveIssuePdf !== undefined ? { onApprovePdf: api.approveIssuePdf } : {}),
-    ...(isAdmin && api.sendIssuePdf !== undefined ? { onSendIssuePdf: api.sendIssuePdf } : {}),
-    ...(canEnter && api.submitIssueForApproval !== undefined ? { onSubmitApproval: api.submitIssueForApproval } : {}),
-    ...(api.uploadPhoto !== undefined ? { uploadPhoto: api.uploadPhoto } : {}),
-    ...(api.deleteIssue !== undefined ? { deleteIssue: api.deleteIssue } : {}),
-    ...(isAdmin && api.toggleIssueHold !== undefined ? { toggleHold: api.toggleIssueHold } : {}),
-    ...(member.siteExecMap !== undefined ? { siteExecMap: member.siteExecMap } : {}),
-    ...(member.defaultGmPlanning !== undefined ? { defaultGm: member.defaultGmPlanning } : {}),
-    ...(isAdmin && trackedSites !== undefined ? { trackedSites } : {}),
+    ...adminOnly,
+    ...writeOnly,
+    ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
+    ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
+    ...(hasExecutiveView && trackedSites !== undefined ? { trackedSites } : {}),
   };
 }
 
@@ -410,11 +418,11 @@ function buildIssuesCardFor(
   member: MemberInfo,
   list: SiteIssueList,
   canEnter: boolean,
+  hasExecutiveView: boolean,
   state: DashState,
   trackedSites?: readonly string[],
   issueApprovals?: readonly import("./client").SiteIssueApprovalRow[],
 ): HTMLElement {
-  const isAdmin = member.role === "admin";
   let offlineOverride: string | null = null;
   return siteIssuesCard(list, canEnter, {
     save: saveWithOfflineFallback(api, list.as_on, member, (m) => { offlineOverride = m; }),
@@ -423,8 +431,8 @@ function buildIssuesCardFor(
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
     isFinalApprover: member.isFinalApprover === true,
     ...(issueApprovals === undefined ? {} : { issueApprovals }),
-    ...optionalIssueActions(api, member, canEnter, trackedSites),
-  }, isAdmin ? null : member.allowedSites, defaultSitesFor(member));
+    ...optionalIssueActions(api, member, canEnter, hasExecutiveView, trackedSites),
+  }, hasExecutiveView ? null : member.allowedSites, defaultSitesFor(member));
 }
 
 function buildAdminPanels(
@@ -435,8 +443,9 @@ function buildAdminPanels(
   data: Awaited<ReturnType<typeof fetchDashboardData>>,
   state: DashState,
 ): HTMLElement[] {
+  const isAdmin = member.role === "admin";
   const [list, members, whatsappState, auditLogs, automationState, clientMessages] = data;
-  const drawers = buildAdminDrawers(members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
+  const drawers = buildAdminDrawers(isAdmin, members, whatsappState, automationState, clientMessages, auditLogs, api, state.rerender);
   const adminPanel = tabs.panelFor("admin", [el("div", { class: "admin-list" }, drawers)]);
   const openDrawer = (key: string): void => {
     tabs.showTab("admin");
@@ -452,17 +461,15 @@ function buildAdminPanels(
     issuesCard: card,
     clientMessages,
     ledgerActions: {
+      readOnly: !isAdmin,
       save: saveWithOfflineFallback(api, list.as_on, member, () => {}),
       reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
       onOpen: (row) => {
         tabs.showTab("issues");
         focusEntry(card, row);
       },
-      onLogIssue: () => {
-        tabs.showTab("issues");
-        (card.querySelector('button[data-action="new-issue"], button[data-action="open-composer"]') as HTMLButtonElement | null)?.click();
-      },
-      ...(api.deleteIssue === undefined ? {} : { deleteIssue: api.deleteIssue }),
+      ...(isAdmin ? { onLogIssue: () => { tabs.showTab("issues"); (card.querySelector('button[data-action="new-issue"], button[data-action="open-composer"]') as HTMLButtonElement | null)?.click(); } } : {}),
+      ...(isAdmin && api.deleteIssue !== undefined ? { deleteIssue: api.deleteIssue } : {}),
       ...(member.siteExecMap === undefined ? {} : { siteExecMap: member.siteExecMap }),
       ...(member.defaultGmPlanning === undefined ? {} : { defaultGm: member.defaultGmPlanning }),
     },
@@ -481,14 +488,15 @@ async function renderDashboardScreen(
   state: DashState,
 ): Promise<void> {
   const isAdmin = member.role === "admin";
+  const hasExecutiveView = isAdmin || member.role === "manager";
   const canEnter = isAdmin || (member.role === "editor" && (member.allowedSites?.length ?? 0) > 0);
-  const tabList = tabsFor(isAdmin);
+  const tabList = tabsFor(hasExecutiveView);
   const startTab: WorkspaceTab = tabList.includes(state.activeTab) ? state.activeTab : (tabList[0] ?? "issues");
-  const data = await fetchDashboardData(api, isAdmin, state.includeResolved);
+  const data = await fetchDashboardData(api, hasExecutiveView, state.includeResolved);
   const list = data[0];
-  const tabs = createTabController(startTab, isAdmin, state);
+  const tabs = createTabController(startTab, hasExecutiveView, state);
 
-  const modeTabs = buildModeTabs(tabList, startTab, isAdmin, tabs.showTab);
+  const modeTabs = buildModeTabs(tabList, startTab, hasExecutiveView, tabs.showTab);
   const nodes: HTMLElement[] = [renderHeader(member, list.as_on, onLogout, installTrigger), modeTabs.node];
   const offlineBanner = offlineBannerNode(api, (notice) => { state.setNotice(notice); void state.rerender(); });
   if (offlineBanner !== null) nodes.push(offlineBanner);
@@ -501,13 +509,13 @@ async function renderDashboardScreen(
     nodes.push(tabs.panelFor("progress", [await renderProgressNodes(api, member, canEnter, list.as_on, state)]));
   } else {
     const trackedSites = data[4]?.compliance.sites.map((s) => s.site_name);
-    const card = buildIssuesCardFor(api, member, list, canEnter, state, trackedSites, data[6]);
-    nodes.push(...(isAdmin ? buildAdminPanels(tabs, api, member, card, data, state) : [tabs.panelFor("issues", [card])]));
+    const card = buildIssuesCardFor(api, member, list, canEnter, hasExecutiveView, state, trackedSites, data[6]);
+    nodes.push(...(hasExecutiveView ? buildAdminPanels(tabs, api, member, card, data, state) : [tabs.panelFor("issues", [card])]));
   }
 
   const nav = mobileBottomNav({
     activeTab: startTab,
-    isAdmin,
+    isAdmin: hasExecutiveView,
     canEnter,
     onTab: tabs.showTab,
     onOpenComposer: () => {
@@ -563,9 +571,9 @@ export async function mountSiteIssuesApp(
         }
         void api.logout().then(() => render());
       };
-      const isAdmin = member.role === "admin";
+      const hasExecutiveView = member.role === "admin" || member.role === "manager";
       await renderDashboardScreen(root, api, member, installTrigger, doLogout, {
-        activeTab: activeTab ?? (isAdmin ? "overview" : "issues"),
+        activeTab: activeTab ?? (hasExecutiveView ? "overview" : "issues"),
         pendingNotice,
         includeResolved,
         setTab: (t) => { activeTab = t; },

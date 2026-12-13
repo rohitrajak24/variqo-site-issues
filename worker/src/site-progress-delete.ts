@@ -1,5 +1,5 @@
 // Soft-delete for Daily Site Progress (site-team pre-dispatch & admin anytime + audit log).
-import type { TeamMember } from "./auth";
+import { canWriteSiteData, type TeamMember } from "./auth";
 import { HttpError } from "./http";
 import type { RawProgressRow } from "./site-progress";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
@@ -54,7 +54,7 @@ export async function deleteSiteProgress(
   now: Date,
   queryReportId?: string,
 ): Promise<{ readonly status: "deleted"; readonly report_id: string; readonly site_name: string }> {
-  if (member.role === "viewer") {
+  if (!canWriteSiteData(member.role)) {
     throw new HttpError(403, "forbidden", "editor or admin role required to delete progress");
   }
   const { reportId, reason } = parseDeleteProgressInput(rawBody, queryReportId);

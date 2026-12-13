@@ -18,7 +18,7 @@ import { intReq, list, optText, record, text } from "./schema-kit";
 import { parseSiteIssueList, parseSiteIssueSaved, type SiteIssueInput, type SiteIssueList, type SiteIssueRow } from "./site-issues-schema";
 
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
-export type MemberRole = "admin" | "editor" | "viewer";
+export type MemberRole = "admin" | "manager" | "editor" | "viewer";
 export type AuthMode = "access" | "microsoft" | "passcode";
 
 export interface AuthConfig {
@@ -257,7 +257,7 @@ function parseSitesField(raw: unknown): readonly string[] | null {
 function parseMember(raw: unknown): MemberInfo {
   const row = record(raw, "member");
   const roleRaw = text(row, "role", "member");
-  const role: MemberRole = roleRaw === "admin" || roleRaw === "editor" || roleRaw === "viewer" ? roleRaw : "viewer";
+  const role: MemberRole = roleRaw === "admin" || roleRaw === "manager" || roleRaw === "editor" || roleRaw === "viewer" ? roleRaw : "viewer";
   const assigned = parseSitesField(row["assigned_sites"]);
   const waPhone = optText(row, "whatsapp_phone", "member") ?? "";
   return {

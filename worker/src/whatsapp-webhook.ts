@@ -1,6 +1,6 @@
 // Meta WhatsApp incoming webhook (GET challenge + HMAC-SHA256 POST) & urgent Leadership escalation.
 import { isFinalApprover } from "./approval-gate";
-import { constantTimeEqual, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
+import { constantTimeEqual, hasAllSiteReadScope, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { resolveLeadershipContacts } from "./automation";
 import {
   formatPartnerEdAvailability,
@@ -24,6 +24,7 @@ import { normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
 import { firstName, sendInteractiveButtons, sendNativeText } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 import { getWhatsappSession, recordInboundSession, sendSmartWhatsapp, setWhatsappSessionPending } from "./whatsapp-session";
+import { tryHandleManagerWhatsappCommand } from "./whatsapp-manager";
 import { sendSiteIssuesMenu, tryHandleSiteIssueAction } from "./whatsapp-site-issues-flow";
 import { tryHandleAdminIssueSubmitAndProgress, tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
 
@@ -250,7 +251,7 @@ function mergeReplyRecipients(
   if (matchedSites.length > 0) {
     const siteSet = new Set(matchedSites.map((s) => s.toLowerCase()));
     for (const member of members) {
-      if (member.role === "admin" || !member.allowed_sites.some((s) => siteSet.has(s.toLowerCase()))) continue;
+      if (hasAllSiteReadScope(member.role) || !member.allowed_sites.some((s) => siteSet.has(s.toLowerCase()))) continue;
       if (member.email.includes("@")) emailSet.add(member.email.toLowerCase());
       if (member.whatsapp_phone !== "" && !waMap.has(member.whatsapp_phone)) waMap.set(member.whatsapp_phone, member.name);
     }
@@ -519,11 +520,16 @@ async function tryHandleCeoSelfService(
   return false;
 }
 
+async function tryHandleInternalTeamWebhook(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
+  if (await tryHandleProgressReviewWebhook(m, ctx.members, ctx.env, ctx.now, ctx.fetcher)) return true;
+  if (await tryHandleAdminCommand(m, ctx)) return true;
+  if (await tryHandleManagerWhatsappCommand({ msg: m, members: ctx.members, allSites: collectAllKnownSites(ctx.channels, ctx.members), env: ctx.env, now: ctx.now, fetcher: ctx.fetcher })) return true;
+  return tryHandleSiteTeamWebhook(m, ctx.members, ctx.channels, ctx.env, ctx.now, ctx.fetcher);
+}
+
 async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
   await recordInboundSession(ctx.env.DB_ISSUES, m.senderPhone, ctx.now);
-  if (await tryHandleProgressReviewWebhook(m, ctx.members, ctx.env, ctx.now, ctx.fetcher)) return;
-  if (await tryHandleAdminCommand(m, ctx)) return;
-  if (await tryHandleSiteTeamWebhook(m, ctx.members, ctx.channels, ctx.env, ctx.now, ctx.fetcher)) return;
+  if (await tryHandleInternalTeamWebhook(m, ctx)) return;
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const urgentTpl = (env.META_WHATSAPP_URGENT_TEMPLATE_NAME ?? "variqo_client_reply_urgent_v1").trim() || "variqo_client_reply_urgent_v1";
@@ -582,7 +588,7 @@ export async function listClientMessages(
   actor: TeamMember,
   now: Date,
 ): Promise<{ readonly rows: ClientWhatsappMessageRow[] }> {
-  if (actor.role !== "admin") throw new HttpError(403, "forbidden", "admin role required");
+  if (!hasAllSiteReadScope(actor.role)) throw new HttpError(403, "forbidden", "admin or manager role required");
   const res = await db.prepare(clientMessagesRecentSql).bind("", 50).all<ClientWhatsappMessageRow>();
   const rows = await Promise.all(
     res.results.map(async (r) => (r.media_key !== "" ? { ...r, media_url: await createSignedPhotoUrl(env, r.media_key, now) } : r)),

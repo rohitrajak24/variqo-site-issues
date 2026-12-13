@@ -1,7 +1,7 @@
 // Validation, append-only versioning (`supersedes`), holdback toggle, aging math, and D1 queries for site issues.
 import { daysBetween, istToday } from "./dates";
 import { HttpError } from "./http";
-import type { TeamMember } from "./auth";
+import { hasAllSiteReadScope, type TeamMember } from "./auth";
 import {
   buildIssueAuditDetail,
   resolveIssueAuditAction,
@@ -249,7 +249,7 @@ export async function listSiteIssuesForMember(
   readonly rows: SiteIssueRow[];
 }> {
   const asOn = istToday(now);
-  if (member.role === "admin") {
+  if (hasAllSiteReadScope(member.role)) {
     const res = await listSiteIssues(db, siteFilter, includeResolved, now);
     return { ...res, allowed_sites: null, rows: sortSiteIssues(applyQueryFilters(res.rows, query)) };
   }

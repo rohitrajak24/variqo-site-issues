@@ -1,5 +1,5 @@
 // Append-only soft-delete for site issues (role & site-scope guarded + audit log).
-import type { TeamMember } from "./auth";
+import { canWriteSiteData, type TeamMember } from "./auth";
 import { istToday } from "./dates";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
@@ -72,7 +72,7 @@ export async function deleteSiteIssue(
   now: Date,
   queryEntryId?: string,
 ): Promise<{ readonly status: "deleted"; readonly entry_id: string; readonly site_name: string }> {
-  if (member.role === "viewer") {
+  if (!canWriteSiteData(member.role)) {
     throw new HttpError(403, "forbidden", "editor or admin role required to delete issues");
   }
   const { entryId, reason } = parseDeleteInput(rawBody, queryEntryId);

@@ -4,7 +4,15 @@ import { HttpError } from "./http";
 import memberByEmailSql from "./sql/member_by_email.sql";
 import memberSitesByEmailSql from "./sql/member_sites_by_email.sql";
 
-export type MemberRole = "admin" | "editor" | "viewer";
+export type MemberRole = "admin" | "manager" | "editor" | "viewer";
+
+export function hasAllSiteReadScope(role: MemberRole): boolean {
+  return role === "admin" || role === "manager";
+}
+
+export function canWriteSiteData(role: MemberRole): boolean {
+  return role === "admin" || role === "editor";
+}
 
 export interface TeamMember {
   readonly email: string;

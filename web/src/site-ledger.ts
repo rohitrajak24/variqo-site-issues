@@ -14,6 +14,7 @@ export interface LedgerActions {
   readonly save: (entry: SiteIssueInput) => Promise<SiteIssueRow>;
   readonly reload: (notice?: string) => void;
   readonly onOpen: (row: SiteIssueRow) => void;
+  readonly readOnly?: boolean;
   readonly onLogIssue?: () => void;
   readonly onSiteChange?: (site: string) => void;
   readonly deleteIssue?: (entryId: string) => Promise<unknown>;
@@ -147,12 +148,16 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
   const rowEl = el("div", { class: "lrow", role: "row", "data-entry-row": row.entry_id, "data-criticality": row.criticality || "Open" });
   const getRow = (): SiteIssueRow => row;
   const setRow = (r: SiteIssueRow): void => { row = r; };
+  const readOnly = ctx.actions.readOnly === true;
   const prio = priorityOptions(row.criticality);
-  prio.addEventListener("change", () => {
-    const before = row.criticality;
-    prio.dataset["prio"] = (prio.value || "unset").toLowerCase();
-    saveCell(rowEl, getRow, setRow, { criticality: prio.value as IssueCriticality }, ctx, () => { prio.value = before; prio.dataset["prio"] = (before || "unset").toLowerCase(); });
-  });
+  prio.disabled = readOnly;
+  if (!readOnly) {
+    prio.addEventListener("change", () => {
+      const before = row.criticality;
+      prio.dataset["prio"] = (prio.value || "unset").toLowerCase();
+      saveCell(rowEl, getRow, setRow, { criticality: prio.value as IssueCriticality }, ctx, () => { prio.value = before; prio.dataset["prio"] = (before || "unset").toLowerCase(); });
+    });
+  }
   const boxes = [
     cellBox("issue", row.issue, `Issue at ${row.site_name}`, true),
     cellBox("responsibility", row.responsibility, "Responsibility", true, "Who follows up"),
@@ -160,6 +165,8 @@ function ledgerRow(start: SiteIssueRow, ctx: Ctx): HTMLElement {
     cellBox("action_required", row.action_required, "Action required", true, "Next action"),
   ];
   for (const box of boxes) {
+    box.readOnly = readOnly;
+    if (readOnly) continue;
     box.addEventListener("change", () => {
       const field = box.dataset["field"] as TextField;
       const value = clean(box.value);
@@ -246,26 +253,31 @@ function bandBadges(rows: readonly SiteIssueRow[]): HTMLElement[] {
 }
 
 function siteBand(site: string, rows: readonly SiteIssueRow[], ctx: Ctx): HTMLElement {
+  const readOnly = ctx.actions.readOnly === true;
   const high = rows.filter((r) => r.criticality === "High").length;
   const tone = rows.length === 0 ? "clear" : high > 0 ? "high" : "open";
   const section = el("section", { class: "lsite", "data-ledger-site": site, "data-tone": tone });
-  const addRow = quickAdd(site, ctx);
-  addRow.hidden = rows.length > 0 && memory.refocusAdd !== site;
+  const addRow = readOnly ? null : quickAdd(site, ctx);
+  if (addRow !== null) {
+    addRow.hidden = rows.length > 0 && memory.refocusAdd !== site;
+    addRow.addEventListener("keydown", (ev) => {
+      const input = addRow.querySelector("input");
+      if (ev.key === "Escape" && rows.length > 0 && input !== null && input.value.trim() === "") addRow.hidden = true;
+    });
+  }
   const showAdd = (): void => {
+    if (addRow === null) return;
     addRow.hidden = false;
     addRow.querySelector("input")?.focus();
   };
-  addRow.addEventListener("keydown", (ev) => {
-    const input = addRow.querySelector("input");
-    if (ev.key === "Escape" && rows.length > 0 && input !== null && input.value.trim() === "") addRow.hidden = true;
-  });
+  const headerKids: HTMLElement[] = [
+    el("h4", { class: "lband-name" }, [site]),
+    el("div", { class: "lband-meta" }, bandBadges(rows)),
+  ];
+  if (!readOnly) headerKids.push(btn("lband-add", ["+ Add issue"], showAdd, { "data-action": "ledger-focus-add" }));
   section.append(
-    el("header", { class: "lband" }, [
-      el("h4", { class: "lband-name" }, [site]),
-      el("div", { class: "lband-meta" }, bandBadges(rows)),
-      btn("lband-add", ["+ Add issue"], showAdd, { "data-action": "ledger-focus-add" }),
-    ]),
-    el("div", { class: "lrows", role: "rowgroup" }, [...[...rows].sort(byUrgency).map((r) => ledgerRow(r, ctx)), addRow]),
+    el("header", { class: "lband" }, headerKids),
+    el("div", { class: "lrows", role: "rowgroup" }, [...[...rows].sort(byUrgency).map((r) => ledgerRow(r, ctx)), ...(addRow === null ? [] : [addRow])]),
   );
   return section;
 }
@@ -392,7 +404,7 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
     summary.replaceChildren(`${scopeLabel}${plural(visible.length, "open issue")} at ${plural(groups.filter(([, rs]) => rs.length > 0).length, "site")}`, ...(filtered ? [btn("lclear", ["Show all sites & clear"], () => { Object.assign(f, { site: "", high: false, medium: false, aged: false, query: "" }); search().value = ""; render(); actions.onSiteChange?.(""); }, { "data-action": "ledger-clear" })] : []));
     body.replaceChildren(...(groups.length > 0 ? [ledgerHead(), ...groups.map(([s, rs]) => siteBand(s, rs, ctx))] : [el("p", { class: "lempty" }, ["No open issues match. Clear the filters to see everything."])]));
   };
-  const toolbar = buildToolbar(open, sites, f, () => { render(); actions.onSiteChange?.(f.site); }, actions.onLogIssue);
+  const toolbar = buildToolbar(open, sites, f, () => { render(); actions.onSiteChange?.(f.site); }, actions.readOnly === true ? undefined : actions.onLogIssue);
   const search = (): HTMLInputElement => toolbar.node.querySelector("input.lsearch") as HTMLInputElement;
   const node = el("section", { class: "ledger", "data-card": "site-ledger" }, [
     toolbar.node,

@@ -1,7 +1,7 @@
 // Site-wise Site Issue Sheet PDF serving, Partner/ED final approval gate & instant/manual CEO+GM PDF dispatch.
 import { FINAL_APPROVER_LABEL, isFinalApprover } from "./approval-gate";
 import { notifyAllOtherAdmins, notifyApproversOfSiteIssueSubmission, sendApproverCopyPdf } from "./approver-notify";
-import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
+import { canWriteSiteData, hasAllSiteReadScope, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { collectGmWhatsappTargets, isRecentlyClosed, persistRunAndDispatches } from "./automation";
 import { buildDispatchRecord, loadSignedAttachmentMap, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { collectDistinctSites, dispatchSingleCeoSite, dispatchSingleGmSite, filterSingleSiteRows, mergeEmailAttachments, siteSlug, siteSlugLower } from "./automation-site-pdfs";
@@ -64,7 +64,7 @@ function strField(obj: Record<string, unknown>, key: string): string {
 }
 
 function canMemberReadSite(member: TeamMember, siteName: string): boolean {
-  if (member.role === "admin") return true;
+  if (hasAllSiteReadScope(member.role)) return true;
   const want = siteName.trim().toLowerCase();
   return member.allowedSites.some((s) => s.trim().toLowerCase() === want);
 }
@@ -107,7 +107,7 @@ export async function listSiteIssueApprovals(
   actor: TeamMember,
   now: Date,
 ): Promise<{ readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] }> {
-  if (actor.role !== "admin") throw new HttpError(403, "forbidden", "admin role required");
+  if (!hasAllSiteReadScope(actor.role)) throw new HttpError(403, "forbidden", "admin or manager role required");
   const asOn = istToday(now);
   const res = await db.prepare(siteIssueApprovalsByDateSql).bind(asOn).all<SiteIssueApprovalRow>();
   return { as_on: asOn, approvals: res.results };
@@ -525,7 +525,7 @@ export async function submitSiteIssueForApproval(
   readonly transport: string;
   readonly results: readonly IssueSendTargetResult[];
 }> {
-  if (actor.role === "viewer") throw new HttpError(403, "forbidden", "Read-only members cannot submit issues for approval");
+  if (!canWriteSiteData(actor.role)) throw new HttpError(403, "forbidden", "Read-only members cannot submit issues for approval");
   const body = parseJsonObj(rawBody);
   const siteName = strField(body, "site_name");
   if (siteName === "") throw new HttpError(400, "bad_entry", "site_name is required");

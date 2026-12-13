@@ -1,7 +1,7 @@
 // Batched 09:30 AM progress review for all admins, site feedback fan-out & 10:00 AM approved CEO/GM dispatch.
 import { resolveAllAdminContacts, resolvePartnerEdReviewers, type AdminWhatsappContact, type PartnerEdReviewer } from "./approval-gate";
 import { approvalTemplateName, notifyAllOtherAdmins, notifyApproversOfProgressSubmission, sendApproverCopyPdf } from "./approver-notify";
-import type { KeyFetcher, WorkerEnv } from "./auth";
+import { hasAllSiteReadScope, type KeyFetcher, type WorkerEnv } from "./auth";
 import { buildDispatchRecord, newAutoId, type PendingDispatchRecord } from "./automation-helpers";
 import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { HttpError } from "./http";
@@ -52,7 +52,7 @@ export async function notifySiteTeamOfProgressFeedback(
 
   let notified = 0;
   for (const m of members) {
-    if (m.role === "admin" || m.whatsapp_phone === "") continue;
+    if (hasAllSiteReadScope(m.role) || m.whatsapp_phone === "") continue;
     if (!m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) continue;
     const personalized = `${reviewerLabel} on ${report.site_name} progress: "${reasonText}"`;
     const res = await sendSmartInteractiveOrTemplate(

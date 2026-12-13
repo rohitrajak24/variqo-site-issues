@@ -1,6 +1,6 @@
 // Daily 09:00 AM / 09:30 AM / 10:00 AM IST automation engine, native PDF/attachment delivery & dashboard.
 import { isFinalApprover, resolvePartnerEdReviewers } from "./approval-gate";
-import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
+import { hasAllSiteReadScope, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import {
   buildDispatchRecord,
   loadSignedAttachmentMap,
@@ -291,7 +291,7 @@ async function nudgeSingleFlaggedSite(opts: {
   });
   for (const email of item.site.site_team_emails) {
     const m = memberByEmail.get(email.toLowerCase());
-    if (m === undefined || m.whatsapp_phone === "" || m.role === "admin") continue;
+    if (m === undefined || m.whatsapp_phone === "" || hasAllSiteReadScope(m.role)) continue;
     const waId = newAutoId("BD", now);
     const waRes = await sendSmartInteractiveOrTemplate(
       env,
@@ -513,7 +513,7 @@ export async function getAutomationDashboard(
   readonly recent_runs: readonly AutomationRunRow[];
   readonly recent_dispatches: readonly DailyBriefDispatchRow[];
 }> {
-  if (actor.role !== "admin") throw new HttpError(403, "forbidden", "admin role required");
+  if (!hasAllSiteReadScope(actor.role)) throw new HttpError(403, "forbidden", "admin or manager role required");
   const [compliance, runsRes, dispRes] = await Promise.all([
     computeSiteCompliance(db, now),
     db.prepare(automationRunsRecentSql).bind("", 20).all<AutomationRunRow>(),

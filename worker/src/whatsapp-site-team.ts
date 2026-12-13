@@ -286,7 +286,7 @@ async function relayVirtualSiteGroupMessage(opts: {
         btns.push({ id: `adm:approve:${pendingProg.report_id}`, title: `Approve ${defaultSite}`.slice(0, 20) });
       }
       await sendInteractiveButtons(env, fetcher, target, { body, buttons: btns });
-    } else if (m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) {
+    } else if (m.role === "manager" || m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) {
       if (media !== null) await sendNativeMedia(env, fetcher, target, media, body);
       await sendNativeText(env, fetcher, target, body);
     }

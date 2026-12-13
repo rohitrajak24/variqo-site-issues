@@ -1,5 +1,5 @@
 // CEO WhatsApp channel routing, strict cross-CEO isolation checks, and delivery log queries.
-import type { TeamMember } from "./auth";
+import { hasAllSiteReadScope, type TeamMember } from "./auth";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import whatsappChannelsAllSql from "./sql/whatsapp_channels_all.sql";
@@ -295,7 +295,9 @@ export async function listWhatsappRoutingState(
   readonly channels: readonly WhatsappChannel[];
   readonly recent_events: readonly WhatsappDeliveryEventRow[];
 }> {
-  assertAdmin(actor);
+  if (!hasAllSiteReadScope(actor.role)) {
+    throw new HttpError(403, "forbidden", "admin or manager role required");
+  }
   const [channels, evRes] = await Promise.all([
     fetchAllChannels(db),
     db.prepare(whatsappEventsRecentSql).bind(0, EVENTS_LIMIT).all<WhatsappDeliveryEventRow>(),

@@ -77,15 +77,13 @@ function parseSitesCsv(raw: string): string[] {
     .filter((s) => s !== "");
 }
 
-export function adminMembersCard(
-  members: readonly MemberInfo[],
-  onSaveMember: (input: MemberInput) => Promise<void>,
-): HTMLElement {
+function buildMemberForm(onSaveMember: (input: MemberInput) => Promise<void>): HTMLFormElement {
   const msg = messageLine();
   const save = el("button", { type: "submit", class: "btn btn-main" }, ["Add / Update Member"]);
   const roleSel = sel({ name: "role" }, [
     ["editor", "Site Team (Editor)"],
     ["viewer", "Read-Only (Viewer)"],
+    ["manager", "Manager (Read-Only All Sites)"],
     ["admin", "Admin"],
   ]);
   const form = el("form", { class: "entry-form", "data-form": "admin-members" }, [
@@ -124,32 +122,51 @@ export function adminMembersCard(
       },
     );
   });
+  return form;
+}
+
+function memberSitesLabel(m: MemberInfo): string {
+  if (m.role === "admin") return "All sites (Admin)";
+  if (m.role === "manager") return "All sites (Read-Only)";
+  return (m.allowedSites ?? []).join(", ") || "None";
+}
+
+export function adminMembersCard(
+  members: readonly MemberInfo[],
+  onSaveMember: ((input: MemberInput) => Promise<void>) | null,
+): HTMLElement {
+  const form = onSaveMember === null ? null : buildMemberForm(onSaveMember);
   const rows = members.map((m) => {
-    const sitesText = m.role === "admin" ? "All sites (Admin)" : (m.allowedSites ?? []).join(", ") || "None";
-    const editBtn = btn("btn", ["Edit"], () => {
-      setValue(form, "email", m.email);
-      setValue(form, "name", m.name);
-      setValue(form, "role", m.role);
-      setValue(form, "whatsapp_phone", m.whatsapp_phone ?? "");
-      setValue(form, "allowed_sites", (m.allowedSites ?? []).join(", "));
-      form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-    });
-    return el("tr", {}, [
+    const cells: HTMLElement[] = [
       el("td", {}, [m.email]),
       el("td", {}, [m.name]),
       el("td", {}, [m.role]),
       el("td", {}, [m.whatsapp_phone || "-"]),
-      el("td", {}, [sitesText]),
-      el("td", { class: "issue-actions" }, [editBtn]),
-    ]);
+      el("td", {}, [memberSitesLabel(m)]),
+    ];
+    if (form !== null) {
+      const editBtn = btn("btn", ["Edit"], () => {
+        setValue(form, "email", m.email);
+        setValue(form, "name", m.name);
+        setValue(form, "role", m.role);
+        setValue(form, "whatsapp_phone", m.whatsapp_phone ?? "");
+        setValue(form, "allowed_sites", (m.allowedSites ?? []).join(", "));
+        form.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      });
+      cells.push(el("td", { class: "issue-actions" }, [editBtn]));
+    }
+    return el("tr", {}, cells);
   });
+  const headers = form !== null
+    ? ["Email", "Name", "Role", "WhatsApp", "Assigned Sites", "Edit"]
+    : ["Email", "Name", "Role", "WhatsApp", "Assigned Sites"];
   const table = entryTable(
     "Authorized team members",
     "Site team members receive 09:00 AM nudges; Admins receive 09:00 AM compliance, 09:30 AM preview, and urgent client reply alerts",
-    ["Email", "Name", "Role", "WhatsApp", "Assigned Sites", "Edit"],
+    headers,
     rows,
   );
-  return el("section", { class: "card form-card", "data-card": "admin-members" }, [table, form]);
+  return el("section", { class: "card form-card", "data-card": "admin-members" }, form !== null ? [table, form] : [table]);
 }
 
 const AUDIT_LABELS: Readonly<Record<string, string>> = {

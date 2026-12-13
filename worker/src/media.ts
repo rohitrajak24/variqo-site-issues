@@ -1,5 +1,5 @@
 // Cloudflare R2 storage & HMAC-signed access for site issue attachments (photos, PDFs, Office files) & 10:00 AM PDFs.
-import { encodeBase64Url, type TeamMember, type WorkerEnv } from "./auth";
+import { encodeBase64Url, hasAllSiteReadScope, type TeamMember, type WorkerEnv } from "./auth";
 import { istToday } from "./dates";
 import { HttpError } from "./http";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
@@ -400,7 +400,7 @@ export async function serveArchivedBriefPdf(
     url.searchParams.get("sig"),
     now,
   );
-  if (!sigOk && authedMember?.role !== "admin") {
+  if (!sigOk && (authedMember === null || !hasAllSiteReadScope(authedMember.role))) {
     throw new HttpError(authedMember === null ? 401 : 403, authedMember === null ? "unauthorized" : "forbidden");
   }
   if (env.MEDIA_BUCKET === undefined) {

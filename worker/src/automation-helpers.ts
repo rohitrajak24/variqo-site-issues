@@ -1,5 +1,5 @@
 // Attachment loading, email bundle building, leadership contact resolution, and WA media fan-out.
-import type { KeyFetcher, WorkerEnv } from "./auth";
+import { hasAllSiteReadScope, type KeyFetcher, type WorkerEnv } from "./auth";
 import type { BriefAttachmentRef } from "./brief-formatter";
 import type { EmailAttachment } from "./email-dispatch";
 import { createSignedPhotoUrl, readAttachmentBytes } from "./media";
@@ -87,7 +87,7 @@ export function resolveLeadershipContacts(
     if (clean.includes("@")) emailSet.add(clean);
   }
   for (const m of members) {
-    if (m.role !== "admin") continue;
+    if (!hasAllSiteReadScope(m.role)) continue;
     emailSet.add(m.email.toLowerCase());
     if (m.whatsapp_phone !== "") waMap.set(m.whatsapp_phone, m.name);
   }

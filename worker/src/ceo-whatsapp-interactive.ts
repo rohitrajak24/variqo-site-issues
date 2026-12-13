@@ -12,7 +12,7 @@ const CRIT_RANK: Readonly<Record<string, number>> = { High: 0, Medium: 1, Low: 2
 
 export interface WhatsappScopeTarget {
   readonly scopeKey: string;
-  readonly role: "ceo" | "gm" | "admin";
+  readonly role: "ceo" | "gm" | "admin" | "manager";
   readonly recipientName: string;
   readonly allowedSites: readonly string[] | null;
 }

@@ -1,4 +1,5 @@
 // Strict final approval authority: only Vinay Sir (Partner) or Prasoon Sir (ED) can grant final PDF approval.
+import { hasAllSiteReadScope } from "./auth";
 import type { MemberRow } from "./members";
 import { normalizePhoneE164 } from "./whatsapp-session";
 
@@ -48,7 +49,7 @@ export function resolveAllAdminContacts(members: readonly MemberRow[]): AdminWha
   const seen = new Set<string>();
   const out: AdminWhatsappContact[] = [];
   for (const m of members) {
-    if (m.role !== "admin") continue;
+    if (!hasAllSiteReadScope(m.role)) continue;
     const phone = normalizePhoneE164(m.whatsapp_phone);
     if (phone === "" || seen.has(phone)) continue;
     seen.add(phone);

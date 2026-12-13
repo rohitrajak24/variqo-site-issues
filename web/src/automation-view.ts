@@ -157,7 +157,7 @@ export function clientMessagesCard(messages: readonly ClientWhatsappMessage[]): 
   ]);
 }
 
-function buildScheduleGrid(state: AutomationState, onRun: (job: AutomationJobType, button: HTMLButtonElement) => void): HTMLElement {
+function buildScheduleGrid(state: AutomationState, onRun?: (job: AutomationJobType, button: HTMLButtonElement) => void): HTMLElement {
   const jobs: ReadonlyArray<{ readonly job: AutomationJobType; readonly title: string; readonly time: string; readonly desc: string }> = [
     { job: "site_nudge", title: "1. Site & Leadership Nudge", time: state.schedule.site_nudge_ist, desc: "WhatsApp reminder at 09:00 AM to Site Team & Leadership when site issues or daily progress are pending or incomplete." },
     { job: "leadership_digest", title: "2. Leadership Pre-Send Review", time: state.schedule.leadership_digest_ist, desc: "Sends Partner, ED, Projects & Rohit the 09:30 AM preview PDFs (Issues + Progress) before 10:00 AM delivery." },
@@ -167,12 +167,15 @@ function buildScheduleGrid(state: AutomationState, onRun: (job: AutomationJobTyp
     "div",
     { class: "auto-schedule-grid" },
     jobs.map((item) => {
-      const runBtn = btn("btn btn-main", ["Run Now"], () => onRun(item.job, runBtn), { "data-run-job": item.job });
-      return el("div", { class: "auto-job-card" }, [
+      const kids: HTMLElement[] = [
         el("div", { class: "auto-job-top" }, [el("strong", {}, [item.title]), el("span", { class: "schedule-pill" }, [item.time])]),
         el("p", { class: "auto-job-desc" }, [item.desc]),
-        runBtn,
-      ]);
+      ];
+      if (onRun !== undefined) {
+        const runBtn = btn("btn btn-main", ["Run Now"], () => onRun(item.job, runBtn), { "data-run-job": item.job });
+        kids.push(runBtn);
+      }
+      return el("div", { class: "auto-job-card" }, kids);
     }),
   );
 }
@@ -200,27 +203,30 @@ function buildDispatchesTable(state: AutomationState): HTMLElement {
 
 export function automationAdminCard(
   state: AutomationState,
-  actions: { readonly runJob: (job: AutomationJobType) => Promise<void>; readonly reload: () => Promise<void> },
+  actions: { readonly runJob?: (job: AutomationJobType) => Promise<void>; readonly reload: () => Promise<void> },
 ): HTMLElement {
   const msg = messageLine();
   const statusLine = el("p", { class: "state", hidden: "" });
-  const handleRun = (job: AutomationJobType, button: HTMLButtonElement): void => {
-    hideMessage(msg);
-    button.disabled = true;
-    button.textContent = "Running...";
-    actions
-      .runJob(job)
-      .then(async () => {
-        statusLine.textContent = `Completed '${job}' run at ${new Date().toLocaleTimeString("en-IN")}.`;
-        statusLine.hidden = false;
-        await actions.reload();
-      })
-      .catch((err: unknown) => {
-        button.disabled = false;
-        button.textContent = "Run Now";
-        showMessage(msg, errorText(err));
-      });
-  };
+  const handleRun =
+    actions.runJob === undefined
+      ? undefined
+      : (job: AutomationJobType, button: HTMLButtonElement): void => {
+          hideMessage(msg);
+          button.disabled = true;
+          button.textContent = "Running...";
+          actions
+            .runJob!(job)
+            .then(async () => {
+              statusLine.textContent = `Completed '${job}' run at ${new Date().toLocaleTimeString("en-IN")}.`;
+              statusLine.hidden = false;
+              await actions.reload();
+            })
+            .catch((err: unknown) => {
+              button.disabled = false;
+              button.textContent = "Run Now";
+              showMessage(msg, errorText(err));
+            });
+        };
   return el("section", { class: "card form-card", "data-card": "admin-automation" }, [
     el("div", { class: "form-toolbar" }, [
       el("h3", {}, ["10:00 AM Daily Automation & Dispatch Console"]),

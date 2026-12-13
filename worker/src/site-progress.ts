@@ -1,6 +1,6 @@
 // Daily Site Progress persistence (append-only D1), PNG scorecard R2 cache & WhatsApp dispatch.
 import { sendApproverCopyPdf } from "./approver-notify";
-import { type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
+import { canWriteSiteData, hasAllSiteReadScope, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { formatDailyProgressClientBrief } from "./brief-formatter";
 import { istToday, istYesterday } from "./dates";
 import { HttpError } from "./http";
@@ -73,7 +73,7 @@ function nonNegNum(val: unknown, label: string): number {
 }
 
 function canAccessSite(member: TeamMember, siteName: string): boolean {
-  if (member.role === "admin") return true;
+  if (hasAllSiteReadScope(member.role)) return true;
   const clean = siteName.trim().toLowerCase();
   return member.allowedSites.some((s) => s.trim().toLowerCase() === clean);
 }
@@ -227,7 +227,7 @@ export async function saveSiteProgress(
   rawBody: string,
   now: Date,
 ): Promise<{ readonly status: "saved"; readonly report: ProgressReportOut; readonly resubmitted_from?: ProgressApprovalStatus }> {
-  if (member.role === "viewer") throw new HttpError(403, "forbidden", "Read-only members cannot submit progress");
+  if (!canWriteSiteData(member.role)) throw new HttpError(403, "forbidden", "Read-only members cannot submit progress");
   const parsed = parseProgressPayload(rawBody, now);
   if (!canAccessSite(member, parsed.siteName)) throw new HttpError(403, "forbidden", "Site outside your assigned scope");
 
@@ -334,7 +334,7 @@ async function resolveProgressTargets(
     return out;
   }
   if (audience === "leadership" || audience === "both") {
-    members.filter((m) => m.role === "admin").forEach((m) => add(m.name, m.whatsapp_phone, "admin"));
+    members.filter((m) => hasAllSiteReadScope(m.role)).forEach((m) => add(m.name, m.whatsapp_phone, "admin"));
   }
   const includeCeo = CEO_AUDIENCES.has(audience);
   const includeGm = GM_AUDIENCES.has(audience);

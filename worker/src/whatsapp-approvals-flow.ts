@@ -1,7 +1,7 @@
 // WhatsApp Pending Approvals menu, 1-tap Approve / Changes Required cards & Site Issue change requests.
 import { FINAL_APPROVER_LABEL, isFinalApprover, type PartnerEdReviewer } from "./approval-gate";
 import { notifyAllOtherAdmins } from "./approver-notify";
-import type { KeyFetcher, WorkerEnv } from "./auth";
+import { hasAllSiteReadScope, type KeyFetcher, type WorkerEnv } from "./auth";
 import { isRecentlyClosed } from "./automation";
 import { loadSignedAttachmentMap, newAutoId } from "./automation-helpers";
 import { filterSingleSiteRows, siteSlug } from "./automation-site-pdfs";
@@ -215,7 +215,7 @@ export async function dispatchIssueChangesFeedback(opts: {
   let notified = 0;
   for (const m of members) {
     const target = normalizePhoneE164(m.whatsapp_phone);
-    if (m.role === "admin" || target === "") continue;
+    if (hasAllSiteReadScope(m.role) || target === "") continue;
     if (!m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) continue;
     if (media !== null) await sendNativeMedia(env, fetcher, target, media, `${reviewer.label} on ${siteName}`);
     const bodyText = `${reviewer.label} on ${siteName} issues: "${feedback}"`;

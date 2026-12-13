@@ -1,5 +1,5 @@
 // Tap-only Admin/Partner/ED site pickers, quick feedback presets, PDF preview & Virtual Group site reply.
-import type { KeyFetcher, WorkerEnv } from "./auth";
+import { hasAllSiteReadScope, type KeyFetcher, type WorkerEnv } from "./auth";
 import type { MemberRow } from "./members";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
 import { notifySiteTeamOfProgressFeedback, type PartnerEdReviewer } from "./progress-workflow-dispatch";
@@ -119,7 +119,7 @@ export async function relayAdminReplyToSiteTeam(opts: {
   const senderNorm = normalizePhoneE164(adminPhone);
   const targets = members.filter(
     (m) =>
-      m.role !== "admin" &&
+      !hasAllSiteReadScope(m.role) &&
       normalizePhoneE164(m.whatsapp_phone) !== "" &&
       normalizePhoneE164(m.whatsapp_phone) !== senderNorm &&
       m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower),
@@ -165,7 +165,7 @@ export async function forwardReviewerMediaIfAny(
   const siteLower = report.site_name.trim().toLowerCase();
   const caption = `${reviewer.label} on ${report.site_name}`;
   for (const m of members) {
-    if (m.role === "admin" || m.whatsapp_phone === "") continue;
+    if (hasAllSiteReadScope(m.role) || m.whatsapp_phone === "") continue;
     if (!m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) continue;
     await sendNativeMedia(env, fetcher, m.whatsapp_phone, media, caption);
   }
