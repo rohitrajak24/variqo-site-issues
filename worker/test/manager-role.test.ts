@@ -1,6 +1,7 @@
 // Tests for `manager` role: all-sites read-only across Web API, WhatsApp `Hi` + PDFs, and read-only FYIs.
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import { resolvePartnerEdReviewers } from "../src/approval-gate";
 import { handleScheduledCron } from "../src/automation";
 import type { WorkerEnv } from "../src/auth";
 import { handleRequest } from "../src/index";
@@ -280,5 +281,58 @@ describe("manager role (read-only admin scope across Web & WhatsApp)", () => {
       body: { site_name: "SLB", decision: "approved" },
     });
     expect(approveRes.status).toBe(200);
+  });
+
+  it("grants projects@variqo.in admin + final approver + all-site update access across Web & WhatsApp", async () => {
+    const PROJECTS_PHONE = "+919900004444";
+    await env.DB_ISSUES.batch([
+      env.DB_ISSUES.prepare(
+        "INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)",
+      ).bind("projects@variqo.in", "Prince Sir", "admin", PROJECTS_PHONE, "2026-12-01T00:00:00Z"),
+      env.DB_ISSUES.prepare(
+        "INSERT OR IGNORE INTO member_sites (email, site_name, created_at) VALUES (?1, ?2, ?3)",
+      ).bind("projects@variqo.in", "NAB", "2026-12-01T00:00:00Z"),
+      env.DB_ISSUES.prepare(
+        "INSERT OR IGNORE INTO site_progress_reports (report_id, site_name, report_date, plan_month_cr, plan_till_date_cr, achieved_till_date_cr, achieved_day_cr, activities_json, remarks, card_r2_key, entered_by, entered_utc, is_current, approval_status) VALUES ('PR_PROJ_1', 'SLB', '2026-12-08', 50, 25, 22, 1, '[{\"name\":\"Piling\",\"unit\":\"Nos\",\"plan_ftm\":10,\"ach_ftm\":9,\"ach_day\":1}]', 'Good progress', '', 'site.slb@variqo.in', '2026-12-08T03:00:00Z', 1, 'pending')",
+      ),
+    ]);
+
+    const reviewers = resolvePartnerEdReviewers([
+      { email: "partner@variqo.in", name: "Vinay Sir", role: "admin", active: 1, whatsapp_phone: APPROVER_PHONE, allowed_sites: [] },
+      { email: "projects@variqo.in", name: "Prince Sir", role: "admin", active: 1, whatsapp_phone: PROJECTS_PHONE, allowed_sites: ["NAB"] },
+    ]);
+    expect(reviewers.some((r) => r.email === "projects@variqo.in" && r.phone === PROJECTS_PHONE)).toBe(true);
+
+    const meRes = await apiCall("GET", "/api/v2/auth/me", { email: "projects@variqo.in" });
+    expect(meRes.status).toBe(200);
+    const me = (meRes.body as { member: Record<string, unknown> }).member;
+    expect(me["role"]).toBe("admin");
+    expect(me["allowed_sites"]).toBeNull();
+    expect(me["is_final_approver"]).toBe(true);
+
+    const waHi = await sendWaWebhook(PROJECTS_PHONE, { text: "Hi" });
+    expect(waHi.status).toBe(200);
+    expect(waHi.calls).toHaveLength(1);
+    const hiInteractive = waHi.calls[0]!.payload["interactive"] as { action?: { buttons?: Array<{ reply: { id: string; title: string } }> } };
+    expect(hiInteractive.action?.buttons?.[0]?.reply.id).toBe("adm:pending_approvals");
+    expect(hiInteractive.action?.buttons?.[0]?.reply.title).toBe("Pending Approvals");
+
+    const createAnySite = await apiCall("POST", "/api/v2/forms/site_issues", {
+      email: "projects@variqo.in",
+      body: { site_name: "LBG", issue: "Sub-base aggregate supply check", criticality: "Medium" },
+    });
+    expect(createAnySite.status).toBe(200);
+
+    const approveIssue = await apiCall("POST", "/api/v2/admin/issues/approve", {
+      email: "projects@variqo.in",
+      body: { site_name: "SLB", decision: "approved" },
+    });
+    expect(approveIssue.status).toBe(200);
+
+    const approveProg = await apiCall("POST", "/api/v2/progress/review", {
+      email: "projects@variqo.in",
+      body: { report_id: "PR_PROJ_1", decision: "approved", feedback: "" },
+    });
+    expect(approveProg.status).toBe(200);
   });
 });

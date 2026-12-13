@@ -1,4 +1,4 @@
-// Strict final approval authority: only Vinay Sir (Partner) or Prasoon Sir (ED) can grant final PDF approval.
+// Strict final approval authority: Vinay Sir (Partner), Prasoon Sir (ED), and Prince Sir (Projects) can grant final PDF approval.
 import { hasAllSiteReadScope } from "./auth";
 import type { MemberRow } from "./members";
 import { normalizePhoneE164 } from "./whatsapp-session";
@@ -6,9 +6,10 @@ import { normalizePhoneE164 } from "./whatsapp-session";
 export const FINAL_APPROVER_EMAILS: ReadonlySet<string> = new Set([
   "partner@variqo.in",
   "ed@variqo.in",
+  "projects@variqo.in",
 ]);
 
-export const FINAL_APPROVER_LABEL = "Vinay Sir (Partner) or Prasoon Sir (ED)";
+export const FINAL_APPROVER_LABEL = "Vinay Sir (Partner), Prasoon Sir (ED), or Prince Sir (Projects)";
 
 export function isFinalApprover(member: { readonly email: string }): boolean {
   return FINAL_APPROVER_EMAILS.has(member.email.trim().toLowerCase());
@@ -32,6 +33,8 @@ export function resolvePartnerEdReviewers(members: readonly MemberRow[]): Partne
       out.push({ email: m.email, name: m.name, label: m.name.trim() || "Partner", phone });
     } else if (em === "ed@variqo.in" || nm === "ed" || nm === "ed sir") {
       out.push({ email: m.email, name: m.name, label: m.name.trim() || "ED", phone });
+    } else if (em === "projects@variqo.in") {
+      out.push({ email: m.email, name: m.name, label: m.name.trim() || "Projects", phone });
     }
   }
   return out;
