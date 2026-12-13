@@ -44,6 +44,10 @@ export interface SiteIssuesActions {
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
   readonly trackedSites?: readonly string[];
+  readonly selectedSite?: string;
+  readonly onSiteChange?: (site: string) => void;
+  readonly selectedDispatchSite?: string;
+  readonly onDispatchSiteChange?: (site: string) => void;
 }
 
 export { isCheckedToday } from "./issue-cards";
@@ -261,6 +265,19 @@ function maybeBuildDispatchBar(
   return dispatchBar;
 }
 
+function resolveInitialDispatchSite(
+  filterVal: string,
+  savedDispatch: string | undefined,
+  pdfSites: readonly string[],
+  fallbackSite: string,
+): string {
+  const cleanFilter = filterVal.trim();
+  if (cleanFilter !== "") return cleanFilter;
+  const saved = (savedDispatch ?? "").trim();
+  const matched = saved !== "" ? pdfSites.find((s) => s.trim().toLowerCase() === saved.toLowerCase()) : undefined;
+  return matched ?? pdfSites[0] ?? fallbackSite;
+}
+
 function buildExportControls(
   list: SiteIssueList,
   allowedSites: readonly string[] | null,
@@ -276,13 +293,20 @@ function buildExportControls(
   const exporterXlsx = actions.exportXlsx ?? exportWorkbookXlsx;
   const exporterPdf = actions.exportPdf ?? downloadVariqoIssuesPdf;
   const pdfSites = orderPdfSites(list.rows, sites);
-  let pickedPdfSite = pdfSites[0] ?? list.rows[0]?.site_name ?? "";
+  let pickedPdfSite = resolveInitialDispatchSite(getSiteFilter(), actions.selectedDispatchSite, pdfSites, list.rows[0]?.site_name ?? "");
   const targetSite = (): string => (pickedPdfSite || getSiteFilter() || pdfSites[0] || list.rows[0]?.site_name || "").trim();
   const downloadForSite = (site: string): void => {
     const payload = resolvePdfExport(list, site, pdfSites, getSiteFilter(), allowedSites === null);
     exporterPdf(payload.filename, payload.bytes);
   };
-  const dispatchBar = maybeBuildDispatchBar(allowedSites, pdfSites, actions, targetSite, (s) => { pickedPdfSite = s; }, downloadForSite);
+  const dispatchBar = maybeBuildDispatchBar(
+    allowedSites,
+    pdfSites,
+    actions,
+    targetSite,
+    (s) => { pickedPdfSite = s; actions.onDispatchSiteChange?.(s); },
+    downloadForSite,
+  );
   const controls: HTMLElement[] = [];
   if (dispatchBar === null) {
     controls.push(btn("btn btn-util btn-pdf-inline", ["Download PDF"], () => downloadForSite(targetSite()), { "data-action": "export-pdf" }));
@@ -302,7 +326,11 @@ function buildExportControls(
     );
   }
   const syncDispatchSite = (site: string): void => {
-    if (site.trim() !== "") pickedPdfSite = site.trim();
+    const clean = site.trim();
+    if (clean !== "") {
+      pickedPdfSite = clean;
+      actions.onDispatchSiteChange?.(clean);
+    }
     dispatchBar?.sync();
   };
   return { controls, syncDispatchSite, downloadForSite, dispatchBar };
@@ -384,9 +412,9 @@ function buildCardOpts(parts: {
   };
 }
 
-function collectAdminSites(rows: readonly SiteIssueRow[], trackedSites: readonly string[] | undefined): string[] {
+function collectAdminSites(rows: readonly SiteIssueRow[], trackedSites: readonly string[] | undefined, selectedSite = ""): string[] {
   const byLower = new Map<string, string>();
-  for (const name of [...(trackedSites ?? []), ...rows.map((r) => r.site_name)]) {
+  for (const name of [...(trackedSites ?? []), ...rows.map((r) => r.site_name), selectedSite]) {
     const clean = name.trim();
     const key = clean.toLowerCase();
     if (clean !== "" && !byLower.has(key)) byLower.set(key, clean);
@@ -397,7 +425,7 @@ function collectAdminSites(rows: readonly SiteIssueRow[], trackedSites: readonly
 function selectSiteOption(select: HTMLSelectElement, rawSite: string): void {
   const want = rawSite.trim().toLowerCase();
   const match = Array.from(select.options).find((o) => o.value.trim().toLowerCase() === want);
-  select.value = match !== undefined ? match.value : rawSite;
+  if (match !== undefined) select.value = match.value;
 }
 
 function siteFilterOptions(sites: readonly string[], isAdmin: boolean): readonly (readonly [string, string])[] {
@@ -411,6 +439,7 @@ function createFilterBarState(
   filterSelect: HTMLSelectElement,
   searchInput: HTMLInputElement,
   redraw: () => void,
+  onSiteCleared?: () => void,
 ) {
   let critFilter = "";
   let agedOnly = false;
@@ -438,6 +467,7 @@ function createFilterBarState(
   const clearAll = (): void => {
     resetNonSite();
     filterSelect.value = filterSelect.options[0]?.value ?? "";
+    onSiteCleared?.();
     redraw();
   };
   return {
@@ -510,16 +540,21 @@ function bindPickSiteEvent(
   root: HTMLElement,
   filterSelect: HTMLSelectElement,
   resetNonSite: () => void,
-  syncSiteScope: () => void,
+  onSiteChanged: () => void,
   redraw: () => void,
 ): void {
   root.addEventListener("variqo:pick-site", (ev) => {
     resetNonSite();
     const detail = ev instanceof CustomEvent && typeof ev.detail === "string" ? ev.detail : "";
     selectSiteOption(filterSelect, detail);
-    syncSiteScope();
+    onSiteChanged();
     redraw();
   });
+}
+
+function syncSiteFilterSelect(select: HTMLSelectElement, rawSite: string | undefined): void {
+  const initialSite = (rawSite ?? "").trim();
+  if (initialSite !== "") selectSiteOption(select, initialSite);
 }
 
 export function siteIssuesCard(
@@ -530,10 +565,12 @@ export function siteIssuesCard(
   defaultSites: readonly string[] = allowedSites ?? [],
 ): HTMLElement {
   const isAdmin = allowedSites === null;
-  const sites = isAdmin ? collectAdminSites(list.rows, actions.trackedSites) : [...allowedSites];
+  const initialSite = (actions.selectedSite ?? "").trim();
+  const sites = isAdmin ? collectAdminSites(list.rows, actions.trackedSites, initialSite) : [...allowedSites];
   const filterOpts = siteFilterOptions(sites, isAdmin);
   const showSiteFilter = filterOpts.length > 1;
   const filterSelect = sel({ name: "site_filter", "aria-label": "Filter issues by site" }, filterOpts);
+  syncSiteFilterSelect(filterSelect, initialSite);
   const searchInput = el("input", { class: "lsearch", name: "issue_search", type: "search", placeholder: "Search issue, action, owner or status", "aria-label": "Search issues", enterkeyhint: "search" });
   const kpiHost = el("div", { class: "kpi-strip", "data-kpi-strip": "true" });
   const listHost = el("div", { class: "issues-list-wrap" });
@@ -545,10 +582,10 @@ export function siteIssuesCard(
   const filterNote = el("div", { class: "filter-note", role: "status", hidden: "" });
   const exp = buildExportControls(list, allowedSites, sites, actions, () => filterSelect.value);
   const cardOpts = buildCardOpts({ asOn: list.as_on, canEnter, isAdmin, actions, actionMsg, cb, onDownloadSitePdf: exp.downloadForSite });
-  const f = createFilterBarState(list, isAdmin, filterSelect, searchInput, () => redraw());
-  const syncSiteScope = (): void => exp.syncDispatchSite(filterSelect.value);
+  const onSiteChanged = (): void => { actions.onSiteChange?.(filterSelect.value); exp.syncDispatchSite(filterSelect.value); };
+  const f = createFilterBarState(list, isAdmin, filterSelect, searchInput, () => redraw(), onSiteChanged);
   const siteChips = showSiteFilter
-    ? buildIssuesSiteChips(list.rows, sites, () => filterSelect.value, (site) => { selectSiteOption(filterSelect, site); syncSiteScope(); redraw(); })
+    ? buildIssuesSiteChips(list.rows, sites, () => filterSelect.value, (site) => { selectSiteOption(filterSelect, site); onSiteChanged(); redraw(); })
     : null;
   const redraw = (): void => {
     siteChips?.sync();
@@ -559,7 +596,7 @@ export function siteIssuesCard(
     renderFilterNote(filterNote, activeFilterLabels(f.ceoLabel(), showSiteFilter ? filterSelect.value : "", f.crit(), f.aged(), searchInput.value), f.clearAll);
   };
 
-  filterSelect.addEventListener("change", () => { syncSiteScope(); redraw(); });
+  filterSelect.addEventListener("change", () => { onSiteChanged(); redraw(); });
   searchInput.addEventListener("input", redraw);
   const onNewIssue = cb.onNewIssue(() => filterSelect.value);
   const sectionHead = buildIssuesSectionHeader({ isAdmin, filterSelect, showSiteFilter, searchInput, critNode: f.critGroup.node, agedNode: f.agedChip.node, siteChipsNode: siteChips?.node ?? null, countPill, exportControls: exp.controls, dispatchNode: exp.dispatchBar?.node ?? null, onNewIssue });
@@ -568,6 +605,6 @@ export function siteIssuesCard(
   const lead = isAdmin ? kpiHost : buildCheckinHeader(list.rows, list.as_on, onNewIssue ?? undefined);
   const extras = [f.queueStrip?.node, editor?.node].filter((n): n is HTMLElement => n !== undefined);
   const root = el("section", { class: "issues-workspace", "data-card": "site-issues" }, [lead, ...extras, sectionHead, filterNote, actionMsg, listHost]);
-  bindPickSiteEvent(root, filterSelect, f.resetNonSite, syncSiteScope, redraw);
+  bindPickSiteEvent(root, filterSelect, f.resetNonSite, onSiteChanged, redraw);
   return root;
 }

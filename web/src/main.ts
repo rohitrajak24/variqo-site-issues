@@ -3,7 +3,7 @@
 import { adminMembersCard, auditLogCard, loginCard } from "./auth-views";
 import { automationAdminCard, clientMessagesCard, clientRepliesPreview } from "./automation-view";
 import { routeCard } from "./overview-home";
-import { siteLedger, type LedgerActions } from "./site-ledger";
+import { resetLedgerFilters, siteLedger, type LedgerActions } from "./site-ledger";
 import {
   createSiteIssuesApi,
   type AuthConfig,
@@ -255,13 +255,15 @@ async function renderProgressNodes(
   member: MemberInfo,
   canEnter: boolean,
   asOn: string,
-  state: { readonly setNotice: (n: string | null) => void; readonly rerender: () => Promise<void> },
+  state: DashState,
 ): Promise<HTMLElement> {
   const progList: ProgressList = await (api.listProgress?.().catch(() => ({ as_on: asOn, rows: [] })) ?? Promise.resolve({ as_on: asOn, rows: [] }));
   return dailyProgressSection(progList, canEnter, member.role === "admin", defaultSitesFor(member), {
     save: (input) => api.saveProgress!(input),
     reload: (notice) => { state.setNotice(notice ?? null); void state.rerender(); },
     isFinalApprover: member.isFinalApprover === true,
+    selectedSite: state.selectedProgressSite || state.selectedSite,
+    onSiteChange: state.setSelectedProgressSite,
     ...(api.sendProgressWhatsapp === undefined ? {} : { sendWhatsapp: api.sendProgressWhatsapp }),
     ...(api.reviewProgress === undefined ? {} : { reviewProgress: api.reviewProgress }),
     ...(api.deleteProgress === undefined ? {} : { deleteProgress: api.deleteProgress }),
@@ -292,6 +294,7 @@ function buildOverviewPanel(parts: {
   };
   const ledger = siteLedger(parts.list, tracked, { ...parts.ledgerActions, onSiteChange: syncStationHighlight });
   heroNode = routeCard(parts.list, parts.automationState, totals instanceof HTMLElement ? totals : null, ledger.showSite);
+  syncStationHighlight(ledger.currentSite());
   const queue = parts.issuesCard.querySelector('[data-card="ceo-queue-preview"]');
   const replies = clientRepliesPreview(parts.clientMessages, 3, parts.onSeeAllReplies);
   const secondary = el("div", { class: "overview-secondary-grid" }, [...(queue instanceof HTMLElement ? [queue] : []), replies]);
@@ -322,9 +325,15 @@ interface DashState {
   readonly activeTab: WorkspaceTab;
   readonly pendingNotice: string | null;
   readonly includeResolved: boolean;
+  readonly selectedSite: string;
+  readonly selectedDispatchSite: string;
+  readonly selectedProgressSite: string;
   readonly setTab: (tab: WorkspaceTab) => void;
   readonly setNotice: (notice: string | null) => void;
   readonly setIncludeResolved: (include: boolean) => void;
+  readonly setSelectedSite: (site: string) => void;
+  readonly setSelectedDispatchSite: (site: string) => void;
+  readonly setSelectedProgressSite: (site: string) => void;
   readonly rerender: () => Promise<void>;
 }
 
@@ -428,6 +437,10 @@ function buildIssuesCardFor(
     save: saveWithOfflineFallback(api, list.as_on, member, (m) => { offlineOverride = m; }),
     reload: (notice) => { state.setNotice(offlineOverride ?? notice ?? null); offlineOverride = null; void state.rerender(); },
     includeResolved: state.includeResolved,
+    selectedSite: state.selectedSite,
+    onSiteChange: state.setSelectedSite,
+    selectedDispatchSite: state.selectedDispatchSite,
+    onDispatchSiteChange: state.setSelectedDispatchSite,
     onToggleResolved: (next) => { state.setIncludeResolved(next); void state.rerender(); },
     isFinalApprover: member.isFinalApprover === true,
     ...(issueApprovals === undefined ? {} : { issueApprovals }),
@@ -532,18 +545,34 @@ async function renderDashboardScreen(
   root.replaceChildren(...nodes);
 }
 
+function createAppStore(rerender: () => Promise<void>) {
+  let activeTab: WorkspaceTab | null = null;
+  let pendingNotice: string | null = null;
+  let includeResolved = false;
+  let selectedSite = "";
+  let selectedDispatchSite = "";
+  let selectedProgressSite = "";
+  return {
+    resetSites: () => { selectedSite = ""; selectedDispatchSite = ""; selectedProgressSite = ""; resetLedgerFilters(); },
+    setPendingNotice: (n: string | null) => { pendingNotice = n; },
+    dashState: (hasExecutiveView: boolean): DashState => ({
+      activeTab: activeTab ?? (hasExecutiveView ? "overview" : "issues"),
+      pendingNotice, includeResolved, selectedSite, selectedDispatchSite, selectedProgressSite,
+      setTab: (t) => { activeTab = t; }, setNotice: (n) => { pendingNotice = n; }, setIncludeResolved: (inc) => { includeResolved = inc; },
+      setSelectedSite: (s) => { selectedSite = s; }, setSelectedDispatchSite: (s) => { selectedDispatchSite = s; }, setSelectedProgressSite: (s) => { selectedProgressSite = s; },
+      rerender,
+    }),
+  };
+}
+
 export async function mountSiteIssuesApp(
   root: HTMLElement,
   api: SiteIssuesApi = createSiteIssuesApi(),
   onAccessLogout: () => void = () => window.location.assign("/cdn-cgi/access/logout"),
 ): Promise<void> {
-  let activeTab: WorkspaceTab | null = null;
-  let pendingNotice: string | null = null;
-  let includeResolved = false;
   let installTrigger: (() => Promise<boolean>) | null = null;
-  registerVariqoPwa((trigger) => {
-    installTrigger = trigger;
-  });
+  registerVariqoPwa((trigger) => { installTrigger = trigger; });
+  const store = createAppStore(() => render());
 
   const render = async (): Promise<void> => {
     if (root.childElementCount === 0 || root.querySelector(".app-header") === null) {
@@ -552,35 +581,19 @@ export async function mountSiteIssuesApp(
       root.classList.add("is-refreshing");
     }
     let member: MemberInfo;
-    try {
-      member = await api.me();
-    } catch (err) {
+    try { member = await api.me(); } catch (err) {
       root.classList.remove("is-refreshing");
-      if (err instanceof ApiError && err.status === 401) {
-        await renderLoginScreen(root, api, render);
-        return;
-      }
+      if (err instanceof ApiError && err.status === 401) { await renderLoginScreen(root, api, render); return; }
       root.replaceChildren(el("p", { class: "state-error", role: "alert" }, [errorText(err)]));
       return;
     }
     try {
       const doLogout = (): void => {
-        if (member.authMode === "access") {
-          onAccessLogout();
-          return;
-        }
+        store.resetSites();
+        if (member.authMode === "access") { onAccessLogout(); return; }
         void api.logout().then(() => render());
       };
-      const hasExecutiveView = member.role === "admin" || member.role === "manager";
-      await renderDashboardScreen(root, api, member, installTrigger, doLogout, {
-        activeTab: activeTab ?? (hasExecutiveView ? "overview" : "issues"),
-        pendingNotice,
-        includeResolved,
-        setTab: (t) => { activeTab = t; },
-        setNotice: (n) => { pendingNotice = n; },
-        setIncludeResolved: (inc) => { includeResolved = inc; },
-        rerender: render,
-      });
+      await renderDashboardScreen(root, api, member, installTrigger, doLogout, store.dashState(member.role === "admin" || member.role === "manager"));
     } catch (err) {
       root.replaceChildren(el("p", { class: "state-error", role: "alert" }, [errorText(err)]));
     } finally {
@@ -591,10 +604,7 @@ export async function mountSiteIssuesApp(
     window.addEventListener("online", () => {
       if (loadOfflineQueue().length > 0) {
         void flushOfflineQueue((entry) => api.save(entry)).then((res) => {
-          if (res.flushed > 0) {
-            pendingNotice = `Back online. Sent ${plural(res.flushed, "saved issue")}.`;
-            void render();
-          }
+          if (res.flushed > 0) { store.setPendingNotice(`Back online. Sent ${plural(res.flushed, "saved issue")}.`); void render(); }
         });
       }
     });

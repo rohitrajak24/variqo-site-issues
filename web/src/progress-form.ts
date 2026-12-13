@@ -215,6 +215,8 @@ export interface ProgressFormOptions {
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
   readonly defaultGm?: string;
   readonly isAdmin?: boolean;
+  readonly initialSite?: string;
+  readonly onSiteChange?: (site: string) => void;
 }
 
 function createActivityManager() {
@@ -352,6 +354,21 @@ function bindSiteEvents(form: HTMLFormElement, onSite: (site: string) => void): 
   siteInputEl?.addEventListener("input", () => onSite(siteInputEl.value));
 }
 
+function pickInitialProgressSite(
+  initialSite: string | undefined,
+  defaultSites: readonly string[],
+  knownSites: readonly string[],
+  isAdmin: boolean,
+): string {
+  const candidate = (initialSite ?? "").trim();
+  if (candidate !== "") {
+    if (isAdmin) return candidate;
+    const hit = defaultSites.find((s) => s.trim().toLowerCase() === candidate.toLowerCase());
+    if (hit !== undefined) return hit;
+  }
+  return defaultSites[0] || knownSites[0] || "";
+}
+
 export function progressFormBlock(
   asOn: string,
   defaultSites: readonly string[],
@@ -385,7 +402,8 @@ export function progressFormBlock(
     },
   );
   const crSec = buildCrSection(shortDay(defaultDate, asOn));
-  const siteUi = siteControlFor(defaultSites, [...KNOWN_SITES, ...knownSites], () => getForm().elements.namedItem("site_name") as HTMLInputElement, (s) => applyBaseline(s), opts.isAdmin ?? true);
+  const notifySite = (site: string): void => { opts.onSiteChange?.(site); applyBaseline(site); };
+  const siteUi = siteControlFor(defaultSites, [...KNOWN_SITES, ...knownSites], () => getForm().elements.namedItem("site_name") as HTMLInputElement, notifySite, opts.isAdmin ?? true);
   const dateUi = buildProgressDateControl(asOn, defaultDate, (newDate) => handleDateChange(newDate));
   const syncDateUi = (iso: string): void => {
     const lbl = shortDay(iso, asOn);
@@ -394,11 +412,7 @@ export function progressFormBlock(
     ui.actHeadLabel.textContent = `Activities (Enter ${lbl} Qty Only)`;
   };
   const applyInput = (data: ProgressReportInput, baseCr?: number, actBases?: ReadonlyArray<{ readonly activity: ProgressActivity; readonly baseFtm: number }>): void => {
-    writeProgressFields(getForm(), data, {
-      defaultSite: defaultSites[0] || "", defaultDate, defaultGm, opts, routingStrip: ui.routingStrip, syncSiteChips: siteUi.syncChips, syncDateUi, setBaseFtm: crSec.setBaseFtm, renderActs: acts.render,
-      ...(baseCr === undefined ? {} : { baseCr }),
-      ...(actBases === undefined ? {} : { actBases }),
-    });
+    writeProgressFields(getForm(), data, { defaultSite: defaultSites[0] || "", defaultDate, defaultGm, opts, routingStrip: ui.routingStrip, syncSiteChips: siteUi.syncChips, syncDateUi, setBaseFtm: crSec.setBaseFtm, renderActs: acts.render, ...(baseCr === undefined ? {} : { baseCr }), ...(actBases === undefined ? {} : { actBases }) });
     isDirty = false;
   };
   const applyBaseline = (site: string, targetDate?: string): void => {
@@ -420,9 +434,9 @@ export function progressFormBlock(
   });
   ref.form = form;
   bindDirtyTracking(form, () => { isDirty = true; });
-  bindSiteEvents(form, (site) => applyBaseline(site));
+  bindSiteEvents(form, notifySite);
   const { card, setOpen } = wrapInlineProgress(form, asOn, defaultDate);
-  applyBaseline(defaultSites[0] || knownSites[0] || "", defaultDate);
+  applyBaseline(pickInitialProgressSite(opts.initialSite, defaultSites, knownSites, opts.isAdmin ?? true), defaultDate);
   attachProgressSubmit(form, ui.errMsg, ui.saveBtn, () => acts.refs.map((r) => r.read()), onSave, (saved) => onSaved(saved));
-  return { node: card, setOpen, prefill: (data) => { applyInput(data); setOpen(true); } };
+  return { node: card, setOpen, prefill: (data) => { if (data.site_name) opts.onSiteChange?.(data.site_name); applyInput(data); setOpen(true); } };
 }

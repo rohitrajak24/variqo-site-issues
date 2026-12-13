@@ -301,6 +301,26 @@ function renderProgressCardTile(
   return el("article", { class: "card progress-card", "data-progress-card": row.report_id, "data-site": row.site_name }, cardKids);
 }
 
+function progressFormOptsFor(
+  existingRows: readonly ProgressReportRow[],
+  isAdmin: boolean,
+  actions: {
+    readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
+    readonly defaultGm?: string;
+    readonly selectedSite?: string;
+    readonly onSiteChange?: (site: string) => void;
+  },
+) {
+  return {
+    existingRows,
+    isAdmin,
+    ...(actions.siteExecMap === undefined ? {} : { siteExecMap: actions.siteExecMap }),
+    ...(actions.defaultGm === undefined ? {} : { defaultGm: actions.defaultGm }),
+    ...(actions.selectedSite === undefined ? {} : { initialSite: actions.selectedSite }),
+    ...(actions.onSiteChange === undefined ? {} : { onSiteChange: actions.onSiteChange }),
+  };
+}
+
 export function dailyProgressSection(
   list: ProgressList,
   canEnter: boolean,
@@ -315,6 +335,8 @@ export function dailyProgressSection(
     readonly deleteProgress?: (reportId: string) => Promise<unknown>;
     readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
     readonly defaultGm?: string;
+    readonly selectedSite?: string;
+    readonly onSiteChange?: (site: string) => void;
   },
 ): HTMLElement {
   const canApprove = actions.isFinalApprover ?? isAdmin;
@@ -323,12 +345,17 @@ export function dailyProgressSection(
   const toastEl = el("div", { class: "toast-ok", role: "status", hidden: "" });
   const showToast = (m: string): void => { toastEl.textContent = m; toastEl.hidden = false; };
   const formUi = canEnter
-    ? progressFormBlock(list.as_on, defaultSites, knownSites, actions.save, (saved) => actions.reload(`Saved ${saved.site_name} daily progress (${saved.financial_pct}%) — sent to admin team for Vinay Sir & Prasoon Sir approval`), {
-        existingRows: list.rows,
-        isAdmin,
-        ...(actions.siteExecMap === undefined ? {} : { siteExecMap: actions.siteExecMap }),
-        ...(actions.defaultGm === undefined ? {} : { defaultGm: actions.defaultGm }),
-      })
+    ? progressFormBlock(
+        list.as_on,
+        defaultSites,
+        knownSites,
+        actions.save,
+        (saved) => {
+          actions.onSiteChange?.(saved.site_name);
+          actions.reload(`Saved ${saved.site_name} daily progress (${saved.financial_pct}%) — sent to admin team for Vinay Sir & Prasoon Sir approval`);
+        },
+        progressFormOptsFor(list.rows, isAdmin, actions),
+      )
     : null;
   if (formUi !== null && list.rows.length === 0) formUi.setOpen(true);
 

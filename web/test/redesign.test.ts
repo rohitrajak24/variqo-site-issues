@@ -412,4 +412,151 @@ describe("redesigned issues workspace", () => {
     expect(touchMove.defaultPrevented).toBe(false);
     expect(dismissed).toBe(false);
   });
+
+  it("preserves the selected site across edits, updates, ledger saves, progress saves, and rerenders until the user changes it", async () => {
+    const sabIssue: SiteIssueRow = { ...BASE, entry_id: "E_SAB_1", issue_key: "IK_SAB_1", site_name: "SAB", issue: "SAB kerb work delayed" };
+    const nabIssue: SiteIssueRow = { ...BASE, entry_id: "E_NAB_1", issue_key: "IK_NAB_1", site_name: "NAB", issue: "NAB culvert approval" };
+    const slbIssue: SiteIssueRow = { ...BASE, entry_id: "E_SLB_1", issue_key: "IK_SLB_1", site_name: "SLB", issue: "SLB girder stressing" };
+    let issueRows: SiteIssueRow[] = [slbIssue, sabIssue, nabIssue];
+    let progressRows = [
+      {
+        report_id: "PR_NAB_1",
+        site_name: "NAB",
+        report_date: "2026-12-07",
+        greeting: "",
+        plan_month_cr: 10,
+        plan_till_date_cr: 3,
+        achieved_till_date_cr: 2,
+        achieved_day_cr: 0.2,
+        financial_pct: 20,
+        activities: [{ name: "GSB", unit: "MT", plan_ftm: 100, ach_ftm: 20, ach_day: 5 }],
+        remarks: "",
+        whatsapp_text: "",
+        card_url: "",
+        entered_by: "ed@variqo.in",
+        entered_utc: "2026-12-07T10:00:00Z",
+        approval_status: "pending",
+      },
+    ];
+
+    const api = createSiteIssuesApi(async (url, init) => {
+      if (url.endsWith("/auth/me")) return json({ authenticated: true, auth_mode: "access", member: { email: "ed@variqo.in", name: "Ed Admin", role: "admin", allowed_sites: null, is_final_approver: true } });
+      if (url.endsWith("/admin/members") || url.endsWith("/admin/audit")) return json({ rows: [] });
+      if (url.endsWith("/admin/whatsapp/routes")) return json({ transport: "queue", channels: [], recent_events: [] });
+      if (url.endsWith("/admin/automation")) {
+        return json({
+          schedule: { site_nudge_ist: "09:00", leadership_digest_ist: "09:30", daily_client_brief_ist: "10:00" },
+          compliance: {
+            as_on: "2026-12-08",
+            total_sites: 3,
+            updated_today_count: 1,
+            pending_today_count: 2,
+            total_open: issueRows.length,
+            total_high: issueRows.length,
+            total_aged_14: issueRows.length,
+            total_stale: 0,
+            sites: ["NAB", "SAB", "SLB"].map((s) => ({
+              site_name: s,
+              open_count: issueRows.filter((r) => r.site_name === s && r.resolved === 0).length,
+              high_count: 1,
+              aged_14_count: 1,
+              stale_count: 0,
+              updated_today: s === "SAB",
+              site_team_emails: [],
+            })),
+          },
+          recent_runs: [],
+          recent_dispatches: [],
+        });
+      }
+      if (url.endsWith("/forms/site_issues") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Partial<SiteIssueRow>;
+        const updated: SiteIssueRow = { ...sabIssue, ...body, entry_id: `E_UPD_${Date.now()}`, entered_utc: "2026-12-08T11:00:00Z" };
+        issueRows = [...issueRows.filter((r) => r.entry_id !== body.supersedes), updated];
+        return json({ status: "saved", entry: updated });
+      }
+      if (url.endsWith("/progress") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as {
+          site_name: string;
+          report_date: string;
+          plan_month_cr: number;
+          plan_till_date_cr: number;
+          achieved_till_date_cr: number;
+          achieved_day_cr: number;
+          activities: Array<{ name: string; unit: string; plan_ftm: number; ach_ftm: number; ach_day: number }>;
+          remarks: string;
+        };
+        const saved = { ...progressRows[0]!, ...body, report_id: "PR_SAB_SAVED", financial_pct: 40 };
+        progressRows = [saved];
+        return json({ status: "saved", report: saved });
+      }
+      if (url.endsWith("/progress")) return json({ as_on: "2026-12-08", rows: progressRows });
+      return json({ as_on: "2026-12-08", site_filter: null, rows: issueRows });
+    });
+
+    await mountSiteIssuesApp(root, api);
+    // 1. Overview ledger: select SAB, edit a cell, and verify SAB stays filtered + station pill stays highlighted after reload
+    (root.querySelector('[data-panel="overview"] button[data-compliance-site="SAB"]') as HTMLButtonElement).click();
+    const sabBox = root.querySelector('[data-panel="overview"] [data-entry-row="E_SAB_1"] textarea[data-field="current_status"]') as HTMLTextAreaElement;
+    sabBox.value = "Site work resumed";
+    sabBox.dispatchEvent(new Event("change"));
+    sabBox.blur();
+    (root.querySelector('[data-panel="overview"] .ledger') as HTMLElement).dispatchEvent(new FocusEvent("focusout", { relatedTarget: root }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect([...root.querySelectorAll('[data-panel="overview"] [data-ledger-site]')].map((n) => n.getAttribute("data-ledger-site"))).toEqual(["SAB"]);
+    expect(root.querySelector('[data-panel="overview"] button[data-compliance-site="SAB"]')?.classList.contains("is-selected")).toBe(true);
+
+    // 2. Issues tab: select SAB, update & toggle resolved filter, verify SAB remains selected across rerenders until user clears it
+    (root.querySelector('button[data-mode-tab="issues"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-panel="issues"] button[data-issue-site-chip="SAB"]') as HTMLButtonElement).click();
+    expect((root.querySelector('[data-panel="issues"] select[name="site_filter"]') as HTMLSelectElement).value).toBe("SAB");
+    (root.querySelector('[data-panel="issues"] button[data-action="confirm-no-change"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect((root.querySelector('[data-panel="issues"] select[name="site_filter"]') as HTMLSelectElement).value).toBe("SAB");
+    expect((root.querySelector('[data-panel="issues"] select[name="dispatch_site"]') as HTMLSelectElement).value).toBe("SAB");
+    expect([...root.querySelectorAll('[data-panel="issues"] .issue-site-section')].map((n) => n.getAttribute("data-issue-site"))).toEqual(["SAB"]);
+    expect(root.querySelector('[data-panel="issues"] button[data-issue-site-chip][aria-pressed="true"]')?.textContent).toContain("SAB");
+
+    (root.querySelector('[data-panel="issues"] button[data-action="toggle-resolved"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect((root.querySelector('[data-panel="issues"] select[name="site_filter"]') as HTMLSelectElement).value).toBe("SAB");
+
+    // User clears filter explicitly -> resets to All sites
+    (root.querySelector('[data-panel="issues"] button[data-issue-site-chip=""]') as HTMLButtonElement).click();
+    expect((root.querySelector('[data-panel="issues"] select[name="site_filter"]') as HTMLSelectElement).value).toBe("");
+
+    // 3. Progress tab: pick SAB, save progress, verify form remains on SAB after reload
+    (root.querySelector('button[data-mode-tab="progress"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    const progInput = root.querySelector('[data-panel="progress"] form[data-form="site-progress"] input[name="site_name"]') as HTMLInputElement;
+    progInput.value = "SAB";
+    progInput.dispatchEvent(new Event("change"));
+    (root.querySelector('[data-panel="progress"] form[data-form="site-progress"]') as HTMLFormElement).dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect((root.querySelector('[data-panel="progress"] form[data-form="site-progress"] input[name="site_name"]') as HTMLInputElement).value).toBe("SAB");
+  });
+
+  it("preserves a multi-site editor's selected site across edits and reloads", async () => {
+    const sabIssue: SiteIssueRow = { ...BASE, entry_id: "E_SAB_ED", issue_key: "IK_SAB_ED", site_name: "SAB" };
+    const nabIssue: SiteIssueRow = { ...BASE, entry_id: "E_NAB_ED", issue_key: "IK_NAB_ED", site_name: "NAB" };
+    let rows: SiteIssueRow[] = [nabIssue, sabIssue];
+    const api = createSiteIssuesApi(async (url, init) => {
+      if (url.endsWith("/auth/me")) return json({ authenticated: true, auth_mode: "access", member: { email: "editor@variqo.in", name: "Editor", role: "editor", allowed_sites: ["NAB", "SAB"] } });
+      if (url.endsWith("/forms/site_issues") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Partial<SiteIssueRow>;
+        const updated: SiteIssueRow = { ...sabIssue, ...body, entry_id: "E_SAB_ED_2", entered_utc: "2026-12-08T12:00:00Z" };
+        rows = [nabIssue, updated];
+        return json({ status: "saved", entry: updated });
+      }
+      return json({ as_on: "2026-12-08", site_filter: null, rows });
+    });
+
+    await mountSiteIssuesApp(root, api);
+    (root.querySelector('[data-panel="issues"] button[data-issue-site-chip="SAB"]') as HTMLButtonElement).click();
+    expect((root.querySelector('[data-panel="issues"] select[name="site_filter"]') as HTMLSelectElement).value).toBe("SAB");
+    (root.querySelector('[data-panel="issues"] button[data-action="confirm-no-change"]') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect((root.querySelector('[data-panel="issues"] select[name="site_filter"]') as HTMLSelectElement).value).toBe("SAB");
+    expect((root.querySelector('[data-panel="issues"] select[name="submit_site"]') as HTMLSelectElement).value).toBe("SAB");
+  });
 });

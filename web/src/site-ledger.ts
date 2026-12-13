@@ -25,6 +25,7 @@ export interface LedgerActions {
 export interface Ledger {
   readonly node: HTMLElement;
   readonly showSite: (site: string) => void;
+  readonly currentSite: () => string;
 }
 
 type TextField = "issue" | "responsibility" | "current_status" | "action_required";
@@ -372,8 +373,8 @@ function ledgerHead(): HTMLElement {
 /** The site ledger: filter chips, then one band per site with editable rows and a quick-add row. */
 export function siteLedger(list: SiteIssueList, trackedSites: readonly string[], actions: LedgerActions): Ledger {
   const open = list.rows.filter((r) => r.resolved === 0);
-  const sites = [...new Set([...open.map((r) => r.site_name), ...trackedSites])].sort((a, b) => open.filter((r) => r.site_name === b).length - open.filter((r) => r.site_name === a).length || a.localeCompare(b));
   const f: Filters = memory;
+  const sites = [...new Set([...open.map((r) => r.site_name), ...trackedSites, ...(f.site !== "" ? [f.site] : [])])].sort((a, b) => open.filter((r) => r.site_name === b).length - open.filter((r) => r.site_name === a).length || a.localeCompare(b));
   const message = el("p", { class: "lmsg", role: "status", hidden: "" });
   const summary = el("p", { class: "lsummary" });
   const body = el("div", { class: "lbody" });
@@ -434,6 +435,7 @@ export function siteLedger(list: SiteIssueList, trackedSites: readonly string[],
       render();
       actions.onSiteChange?.(next);
     },
+    currentSite: () => f.site,
   };
 }
 
