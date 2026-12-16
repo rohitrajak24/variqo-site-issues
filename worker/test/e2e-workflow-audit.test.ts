@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { KeyFetcher, WorkerEnv } from "../src/auth";
 import { handleRequest } from "../src/index";
 import { dispatchMetaTemplate } from "../src/whatsapp-meta";
+import { sendSmartWhatsapp } from "../src/whatsapp-session";
 
 const TEST_ENV = env as unknown as WorkerEnv;
 const NOW = new Date("2026-12-16T05:30:00Z");
@@ -342,7 +343,7 @@ describe("Complete Web <-> WhatsApp system workflow audit", () => {
               value: {
                 contacts: [{ profile: { name: "Test" } }],
                 messages: [
-                  { id: "w_fail_1", from: "919899999999", type: "image", image: { id: "media_boom_1", mime_type: "image/jpeg" } },
+                  { id: "w_fail_1", from: strip(PHONES.gm), type: "image", image: { id: "media_boom_1", mime_type: "image/jpeg" } },
                   { id: "w_ok_2", from: strip(PHONES.vinay), type: "text", text: { body: "Hi" } },
                 ],
               },
@@ -362,5 +363,78 @@ describe("Complete Web <-> WhatsApp system workflow audit", () => {
     ).first<{ action: string; entry_id: string; detail: string }>();
     expect(errRow?.entry_id).toBe("w_fail_1");
     expect(errRow?.detail).toContain("boom_meta_media");
+  });
+
+  it("ignores unsupported/reaction events, auto-expires 131047 session windows, and uses template fallback on relays", async () => {
+    await seedAuditFixture();
+    const { sent, fetcher } = makeWaCapture();
+    const waEnv = localEnv("partner@variqo.in");
+
+    // 1. Unsupported & reaction events are ignored without creating sessions or urgent client messages
+    const beforeIgn = sent.length;
+    const ignRes = await handleRequest(
+      new Request("https://issues.example/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entry: [{
+            changes: [{
+              value: {
+                contacts: [{ profile: { name: "Stranger" } }],
+                messages: [
+                  { id: "w_unsup_1", from: "919966022292", type: "unsupported" },
+                  { id: "w_react_1", from: strip(PHONES.prasoon), type: "reaction", reaction: { message_id: "w_x", emoji: "👍" } },
+                ],
+              },
+            }],
+          }],
+        }),
+      }),
+      waEnv,
+      { now: () => NOW, keyFetcher: fetcher },
+    );
+    expect(ignRes.status).toBe(200);
+    expect(sent.length).toBe(beforeIgn);
+    const unsupSess = await TEST_ENV.DB_ISSUES.prepare("SELECT phone FROM whatsapp_sessions WHERE phone IN ('+919966022292', ?1)").bind(PHONES.prasoon).first();
+    expect(unsupSess).toBeNull();
+    const reactAudit = await TEST_ENV.DB_ISSUES.prepare("SELECT action FROM audit_log WHERE entry_id = 'w_react_1'").first<{ action: string }>();
+    expect(reactAudit?.action).toBe("whatsapp_unsupported_ignored");
+
+    // 2. Meta status webhook with code 131047 clears open 24h window so next send uses template
+    await openWaSession(waEnv, fetcher, PHONES.prasoon);
+    const stRes = await handleRequest(
+      new Request("https://issues.example/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entry: [{
+            changes: [{
+              value: {
+                statuses: [{ id: "wamid_old", status: "failed", recipient_id: strip(PHONES.prasoon), errors: [{ code: 131047, title: "Re-engagement message" }] }],
+              },
+            }],
+          }],
+        }),
+      }),
+      waEnv,
+      { now: () => NOW, keyFetcher: fetcher },
+    );
+    expect(stRes.status).toBe(200);
+    const sessAfter = await TEST_ENV.DB_ISSUES.prepare("SELECT last_inbound_utc FROM whatsapp_sessions WHERE phone = ?1").bind(PHONES.prasoon).first<{ last_inbound_utc: string }>();
+    expect(sessAfter?.last_inbound_utc).toBe("");
+    const smartOut = await sendSmartWhatsapp(
+      waEnv,
+      { refId: "R_131047", siteName: "SAB", channelKey: "test", recipientName: "Prasoon Sir", recipientRole: "internal", target: PHONES.prasoon, messageText: "Check", templateParams: ["SAB", "Check", "Note", "https://tools.variqo.in/issues"], templateName: "variqo_daily_brief_pdf_v1" },
+      fetcher,
+      NOW,
+    );
+    expect(smartOut.usedFreeWindow).toBe(false);
+
+    // 3. Site-team relay to admin outside 24h window falls back to approved template instead of free-form buttons
+    const beforeRelay = sent.length;
+    await postWa(waEnv, fetcher, PHONES.siteSab, waTxt("Cement tanker arrived at gate"));
+    const prasoonRelay = sent.slice(beforeRelay).find((m) => m.to === strip(PHONES.prasoon));
+    expect(prasoonRelay?.type).toBe("template");
+    expect(prasoonRelay?.textBody).toContain("Cement tanker arrived at gate");
   });
 });

@@ -1,5 +1,6 @@
 // Free 24h WhatsApp customer-service window tracker & smart template/native sender.
 import type { KeyFetcher, WorkerEnv } from "./auth";
+import whatsappSessionExpireSql from "./sql/whatsapp_session_expire.sql";
 import whatsappSessionGetSql from "./sql/whatsapp_session_get.sql";
 import whatsappSessionSetPendingSql from "./sql/whatsapp_session_set_pending.sql";
 import whatsappSessionUpsertSql from "./sql/whatsapp_session_upsert.sql";
@@ -48,6 +49,12 @@ export async function setWhatsappSessionPending(
   const clean = normalizePhoneE164(phone);
   if (clean === "") return;
   await db.prepare(whatsappSessionSetPendingSql).bind(clean, action, refId, site, payloadJson, now.toISOString()).run();
+}
+
+export async function expireWhatsappSessionWindow(db: D1Database, phone: string, now: Date): Promise<void> {
+  const clean = normalizePhoneE164(phone);
+  if (clean === "") return;
+  await db.prepare(whatsappSessionExpireSql).bind(clean, now.toISOString()).run();
 }
 
 export async function isWithinFreeWindow(db: D1Database, phone: string, now: Date): Promise<boolean> {

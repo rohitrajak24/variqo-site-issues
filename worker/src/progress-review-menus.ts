@@ -11,8 +11,10 @@ import {
   sendInteractiveList,
   sendNativeMedia,
   sendNativeText,
+  sendSmartInteractiveOrTemplate,
 } from "./whatsapp-interactive-ui";
-import { normalizePhoneE164, setWhatsappSessionPending } from "./whatsapp-session";
+import { sanitizeParam } from "./whatsapp-dispatch";
+import { isWithinFreeWindow, normalizePhoneE164, setWhatsappSessionPending } from "./whatsapp-session";
 
 export interface AdminInboundMsg {
   readonly waMessageId: string;
@@ -134,18 +136,36 @@ export async function relayAdminReplyToSiteTeam(opts: {
   const cleanText = msg.messageText.trim();
   const headerLine = `${label} → ${siteName}: ${cleanText.startsWith("[") && media !== null ? "sent a file/voice note" : `"${cleanText}"`}`;
 
+  const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
+  const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
+  const tplParams = [sanitizeParam(`${siteName} — Message from ${label}`, 100), sanitizeParam(headerLine, 200), sanitizeParam(portalUrl, 200)];
+
   for (const t of targets) {
-    if (media !== null) {
+    const free = media === null ? false : await isWithinFreeWindow(env.DB_ISSUES, t.whatsapp_phone, now);
+    if (free && media !== null) {
       await sendNativeMedia(env, fetcher, t.whatsapp_phone, media, headerLine);
     }
-    await sendInteractiveButtons(env, fetcher, t.whatsapp_phone, {
-      body: headerLine,
-      buttons: [
-        { id: "site:reply_admin", title: "Reply" },
-        { id: "site:issues", title: "Update Issues" },
-        { id: "site:prog_menu", title: "Fix a Number" },
-      ],
-    });
+    await sendSmartInteractiveOrTemplate(
+      env,
+      {
+        refId: `ADM_${now.getTime()}`,
+        siteName,
+        channelKey: "admin_to_site_reply",
+        recipientName: t.name,
+        recipientRole: "internal",
+        target: t.whatsapp_phone,
+        messageText: headerLine,
+        templateParams: tplParams,
+        templateName: nudgeTpl,
+        buttons: [
+          { id: "site:reply_admin", title: "Reply" },
+          { id: "site:issues", title: "Update Issues" },
+          { id: "site:prog_menu", title: "Fix a Number" },
+        ],
+      },
+      fetcher,
+      now,
+    );
   }
   await sendNativeText(env, fetcher, adminPhone, `Sent to ${siteName} team (${targets.length}), sir.`);
   return true;

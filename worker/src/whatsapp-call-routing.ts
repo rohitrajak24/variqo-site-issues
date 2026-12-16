@@ -21,7 +21,7 @@ import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import siteIssueApprovalGetSql from "./sql/site_issue_approval_get.sql";
 import { sanitizeParam } from "./whatsapp-dispatch";
 import { firstName, sendInteractiveButtons, sendNativeText, type QuickReplyButton } from "./whatsapp-interactive-ui";
-import { normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
+import { expireWhatsappSessionWindow, normalizePhoneE164, sendSmartWhatsapp } from "./whatsapp-session";
 
 interface CallInboundMsg {
   readonly waMessageId: string;
@@ -182,6 +182,13 @@ function extractFailedStatuses(rawBody: string): Array<{ readonly wamid: string;
   return out;
 }
 
+function hasReengagementError(errors: readonly unknown[]): boolean {
+  return errors.some((e) => {
+    const code = objField(e)["code"];
+    return code === 131047 || code === "131047";
+  });
+}
+
 export async function recordMetaStatusFailures(db: D1Database, rawBody: string, now: Date): Promise<void> {
   const failed = extractFailedStatuses(rawBody);
   if (failed.length === 0) return;
@@ -191,6 +198,16 @@ export async function recordMetaStatusFailures(db: D1Database, rawBody: string, 
       db.prepare(auditLogInsertSql).bind(nowUtc, "meta:webhook", "whatsapp_delivery_failed", `${f.recipient}/${f.wamid}`, JSON.stringify(f)),
     ),
   );
+  const expiredPhones = new Set<string>();
+  for (const f of failed) {
+    if (hasReengagementError(f.errors)) {
+      const clean = normalizePhoneE164(f.recipient);
+      if (clean !== "") expiredPhones.add(clean);
+    }
+  }
+  for (const phone of expiredPhones) {
+    await expireWhatsappSessionWindow(db, phone, now);
+  }
 }
 
 export async function sendAdminSitePdfActions(

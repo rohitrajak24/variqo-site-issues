@@ -301,6 +301,7 @@ DBM (MT): 4000 / 1500 / 200`;
     expect(sent.at(-1)?.textBody).toBe("Deleted from SLB.");
 
     // 7. Virtual Site Group Relay + Voice Note + Zero DB Chat Bloat
+    await postWa(waEnv, fetcher, "919800002004", { type: "text", text: { body: "Hi" } });
     const beforeRelay = sent.length;
     await postWa(waEnv, fetcher, "919800002003", { type: "text", text: { body: "Belt spare arriving by 4 PM" } });
     const relayMsgs = sent.slice(beforeRelay);

@@ -17,9 +17,11 @@ import {
   sendInteractiveList,
   sendNativeMedia,
   sendNativeText,
+  sendSmartInteractiveOrTemplate,
 } from "./whatsapp-interactive-ui";
+import { sanitizeParam } from "./whatsapp-dispatch";
 import type { WhatsappChannel } from "./whatsapp-routes";
-import { getWhatsappSession, normalizePhoneE164, setWhatsappSessionPending, type WhatsappSessionRow } from "./whatsapp-session";
+import { getWhatsappSession, isWithinFreeWindow, normalizePhoneE164, setWhatsappSessionPending, type WhatsappSessionRow } from "./whatsapp-session";
 import { sendSiteIssuesMenu, sendSubmitApprovalSitePicker, tryHandleSiteIssueAction, type SiteInboundMsg } from "./whatsapp-site-issues-flow";
 
 function memberToTeamMember(m: MemberRow): TeamMember {
@@ -257,6 +259,44 @@ async function handleProgressButton(
   return false;
 }
 
+async function relaySingleMemberMessage(opts: {
+  readonly env: WorkerEnv;
+  readonly fetcher: KeyFetcher;
+  readonly m: MemberRow;
+  readonly senderNorm: string;
+  readonly siteLower: string;
+  readonly defaultSite: string;
+  readonly body: string;
+  readonly pendingProg: { readonly report_id: string } | undefined;
+  readonly media: { readonly bytes: Uint8Array; readonly mimeType: string; readonly filename: string } | null;
+  readonly tplParams: readonly string[];
+  readonly nudgeTpl: string;
+  readonly now: Date;
+}): Promise<void> {
+  const { env, fetcher, m, senderNorm, siteLower, defaultSite, body, pendingProg, media, tplParams, nudgeTpl, now } = opts;
+  const target = normalizePhoneE164(m.whatsapp_phone);
+  if (target === "" || target === senderNorm) return;
+  const isAdmin = m.role === "admin";
+  if (!isAdmin && m.role !== "manager" && !m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) return;
+  if (media !== null && (await isWithinFreeWindow(env.DB_ISSUES, target, now))) {
+    await sendNativeMedia(env, fetcher, target, media, body);
+  }
+  const buttons = !isAdmin
+    ? undefined
+    : [
+        { id: `adm:reply_site:${defaultSite}`, title: `Reply to ${defaultSite}`.slice(0, 20) },
+        ...(pendingProg !== undefined && isFinalApprover(m)
+          ? [{ id: `adm:approve:${pendingProg.report_id}`, title: `Approve ${defaultSite}`.slice(0, 20) }]
+          : []),
+      ];
+  await sendSmartInteractiveOrTemplate(
+    env,
+    { refId: `VGP_${now.getTime()}`, siteName: defaultSite, channelKey: "virtual_site_group", recipientName: m.name, recipientRole: "internal", target, messageText: body, templateParams: tplParams, templateName: nudgeTpl, ...(buttons === undefined ? {} : { buttons }) },
+    fetcher,
+    now,
+  );
+}
+
 async function relayVirtualSiteGroupMessage(opts: {
   readonly env: WorkerEnv;
   readonly fetcher: KeyFetcher;
@@ -272,24 +312,13 @@ async function relayVirtualSiteGroupMessage(opts: {
   const senderNorm = normalizePhoneE164(msg.senderPhone);
   const media = msg.mediaId !== "" ? await fetchMetaMediaBytes(env, fetcher, msg.mediaId, msg.mediaFilename, msg.mediaMime) : null;
   const body = `${firstName(actor.name)} (${defaultSite}): ${msg.messageText.startsWith("[") && media !== null ? "sent a file/voice note" : `"${msg.messageText}"`}`;
-
   const list = await listSiteProgressForMember(env.DB_ISSUES, actor, env, now);
   const pendingProg = list.rows.find((r) => r.site_name.trim().toLowerCase() === siteLower && r.approval_status !== "approved");
-
+  const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
+  const nudgeTpl = (env.META_WHATSAPP_NUDGE_TEMPLATE_NAME ?? "variqo_site_nudge_v1").trim() || "variqo_site_nudge_v1";
+  const tplParams = [sanitizeParam(`${defaultSite} — Site Update`, 100), sanitizeParam(body, 200), sanitizeParam(portalUrl, 200)];
   for (const m of members) {
-    const target = normalizePhoneE164(m.whatsapp_phone);
-    if (target === "" || target === senderNorm) continue;
-    if (m.role === "admin") {
-      if (media !== null) await sendNativeMedia(env, fetcher, target, media, body);
-      const btns = [{ id: `adm:reply_site:${defaultSite}`, title: `Reply to ${defaultSite}`.slice(0, 20) }];
-      if (pendingProg !== undefined && isFinalApprover(m)) {
-        btns.push({ id: `adm:approve:${pendingProg.report_id}`, title: `Approve ${defaultSite}`.slice(0, 20) });
-      }
-      await sendInteractiveButtons(env, fetcher, target, { body, buttons: btns });
-    } else if (m.role === "manager" || m.allowed_sites.some((s) => s.trim().toLowerCase() === siteLower)) {
-      if (media !== null) await sendNativeMedia(env, fetcher, target, media, body);
-      await sendNativeText(env, fetcher, target, body);
-    }
+    await relaySingleMemberMessage({ env, fetcher, m, senderNorm, siteLower, defaultSite, body, pendingProg, media, tplParams, nudgeTpl, now });
   }
   await sendNativeText(env, fetcher, msg.senderPhone, "Shared with the admin team.");
   return true;

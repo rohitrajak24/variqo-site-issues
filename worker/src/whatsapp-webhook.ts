@@ -18,6 +18,7 @@ import { listActiveMemberContacts, type MemberRow } from "./members";
 import { tryHandleProgressReviewWebhook } from "./progress-workflow";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import briefDispatchByProviderMsgSql from "./sql/brief_dispatch_by_provider_msg.sql";
+import clientMessageByWaIdSql from "./sql/client_message_by_wa_id.sql";
 import clientMessagesInsertSql from "./sql/client_messages_insert.sql";
 import clientMessagesRecentSql from "./sql/client_messages_recent.sql";
 import { normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
@@ -28,6 +29,16 @@ import { recordMetaStatusFailures, sendAdminSitePdfActions, tryHandleCeoCallActi
 import { tryHandleManagerWhatsappCommand } from "./whatsapp-manager";
 import { sendSiteIssuesMenu, tryHandleSiteIssueAction } from "./whatsapp-site-issues-flow";
 import { tryHandleAdminIssueSubmitAndProgress, tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
+import {
+  buildRoleLabel,
+  isIgnoredNoiseMessage,
+  isRegisteredTeamMember,
+  logIgnoredUnknownSender,
+  matchSender,
+  normalizePhone,
+  recordIgnoredInboundAudit,
+  type MatchedSender,
+} from "./whatsapp-sender-gate";
 
 export interface ClientWhatsappMessageRow {
   readonly msg_id: string;
@@ -59,11 +70,7 @@ interface ParsedInboundMessage {
   readonly mediaId: string;
   readonly mediaFilename: string;
   readonly mediaMime: string;
-}
-
-function normalizePhone(raw: string): string {
-  const digits = raw.replaceAll(/\D+/g, "");
-  return digits === "" ? "" : `+${digits}`;
+  readonly frequentlyForwarded: boolean;
 }
 
 export function verifyMetaWebhook(url: URL, env: WorkerEnv): Response {
@@ -144,6 +151,7 @@ function parseSingleMessage(m: Record<string, unknown>, profileName: string): Pa
     mediaId: media.mediaId,
     mediaFilename: media.mediaFilename,
     mediaMime: media.mediaMime,
+    frequentlyForwarded: ctxObj?.["frequently_forwarded"] === true,
   };
 }
 
@@ -174,23 +182,6 @@ function extractInboundMessages(rawBody: string): ParsedInboundMessage[] {
     }
   }
   return out;
-}
-
-function matchSender(
-  phone: string,
-  profileName: string,
-  channels: readonly WhatsappChannel[],
-  env: WorkerEnv,
-): { readonly role: "ceo" | "gm" | "unknown"; readonly name: string; readonly channelKey: string; readonly sitesCsv: string; readonly allowedSites: readonly string[] } {
-  const ceo = channels.find((c) => normalizePhone(c.ceo_target) === phone);
-  if (ceo !== undefined) {
-    return { role: "ceo", name: ceo.ceo_name, channelKey: ceo.channel_key, sitesCsv: ceo.allowed_sites.join(", "), allowedSites: ceo.allowed_sites };
-  }
-  const gmTarget = normalizePhone(env.GM_PLANNING_TARGET ?? "");
-  if (gmTarget !== "" && gmTarget === phone) {
-    return { role: "gm", name: (env.GM_PLANNING_NAME ?? "Mr. Rakesh More").trim() || "Mr. Rakesh More", channelKey: "gm_planning", sitesCsv: "All Sites", allowedSites: [] };
-  }
-  return { role: "unknown", name: profileName || phone, channelKey: "", sitesCsv: "", allowedSites: [] };
 }
 
 function collectAllKnownSites(channels: readonly WhatsappChannel[], members: readonly MemberRow[]): string[] {
@@ -227,9 +218,10 @@ async function resolveReplySites(opts: {
   readonly replyToMsgId: string;
   readonly messageText: string;
   readonly senderRole: "ceo" | "gm" | "unknown";
+  readonly isRegisteredClient: boolean;
   readonly candidateSites: readonly string[];
 }): Promise<string[]> {
-  if (opts.senderRole === "unknown" || opts.candidateSites.length === 0) return [];
+  if ((!opts.isRegisteredClient && opts.senderRole === "unknown") || opts.candidateSites.length === 0) return [];
   const canonicalByLower = new Map(opts.candidateSites.map((s) => [s.toLowerCase(), s] as const));
   if (opts.replyToMsgId !== "") {
     const row = await opts.db.prepare(briefDispatchByProviderMsgSql).bind(opts.replyToMsgId).first<{ scope_label: string }>();
@@ -239,7 +231,7 @@ async function resolveReplySites(opts: {
   }
   const byText = matchSitesInText(opts.messageText, opts.candidateSites);
   if (byText.length > 0) return byText;
-  return opts.senderRole === "ceo" ? [...opts.candidateSites] : [];
+  return opts.senderRole === "gm" ? [] : [...opts.candidateSites];
 }
 
 function mergeReplyRecipients(
@@ -293,12 +285,6 @@ interface InboundWebhookContext {
   readonly env: WorkerEnv;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
-}
-
-function buildRoleLabel(senderRole: "ceo" | "gm" | "unknown", routedSitesCsv: string, matchedSites: readonly string[]): string {
-  if (senderRole === "ceo") return `CEO (${routedSitesCsv})`;
-  if (senderRole === "gm") return matchedSites.length > 0 ? `Planning GM (${routedSitesCsv})` : "Planning GM (All Sites)";
-  return "Client Contact";
 }
 
 function classifyReply(m: ParsedInboundMessage): { readonly isButton: boolean; readonly isAck: boolean; readonly isCallPartnerEd: boolean } {
@@ -486,7 +472,7 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
 
 async function tryHandleCeoSelfService(
   m: ParsedInboundMessage,
-  sender: ReturnType<typeof matchSender>,
+  sender: MatchedSender,
   candidateSites: readonly string[],
   ctx: InboundWebhookContext,
 ): Promise<boolean> {
@@ -524,21 +510,51 @@ async function tryHandleInternalTeamWebhook(m: ParsedInboundMessage, ctx: Inboun
   return tryHandleSiteTeamWebhook(m, ctx.members, ctx.channels, ctx.env, ctx.now, ctx.fetcher);
 }
 
+async function shouldIgnoreInboundMessage(m: ParsedInboundMessage, sender: MatchedSender, ctx: InboundWebhookContext): Promise<boolean> {
+  if (!isRegisteredTeamMember(ctx.members, m.senderPhone) && !sender.isRegisteredClient) {
+    logIgnoredUnknownSender(m.senderPhone, m.waMessageId, m.messageType);
+    return true;
+  }
+  if (isIgnoredNoiseMessage(m.messageType, m.frequentlyForwarded)) {
+    const action = m.frequentlyForwarded ? "whatsapp_viral_forward_ignored" : "whatsapp_unsupported_ignored";
+    await recordIgnoredInboundAudit(ctx.env.DB_ISSUES, ctx.now, m.senderPhone, action, m.waMessageId, {
+      profile_name: m.profileName,
+      message_type: m.messageType,
+      frequently_forwarded: m.frequentlyForwarded,
+    });
+    return true;
+  }
+  return false;
+}
+
 async function processSingleInboundMessage(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<void> {
+  const sender = matchSender(m.senderPhone, m.profileName, ctx.channels, ctx.env);
+  if (await shouldIgnoreInboundMessage(m, sender, ctx)) return;
   await recordInboundSession(ctx.env.DB_ISSUES, m.senderPhone, ctx.now);
   if (await tryHandleInternalTeamWebhook(m, ctx)) return;
   const { channels, members, leadership, env, now, fetcher } = ctx;
   const portalUrl = (env.PUBLIC_BASE_URL ?? "https://tools.variqo.in/issues").replace(/\/+$/, "");
   const urgentTpl = (env.META_WHATSAPP_URGENT_TEMPLATE_NAME ?? "variqo_client_reply_urgent_v1").trim() || "variqo_client_reply_urgent_v1";
-  const sender = matchSender(m.senderPhone, m.profileName, channels, env);
-  const candidateSites = sender.role === "ceo" ? sender.allowedSites : sender.role === "gm" ? collectAllKnownSites(channels, members) : [];
+  const candidateSites = sender.role === "gm" ? collectAllKnownSites(channels, members) : sender.allowedSites;
   if (await tryHandleCeoSelfService(m, sender, candidateSites, ctx)) return;
-  const matchedSites = await resolveReplySites({ db: env.DB_ISSUES, replyToMsgId: m.replyToMsgId, messageText: m.messageText, senderRole: sender.role, candidateSites });
+  const existing = await env.DB_ISSUES.prepare(clientMessageByWaIdSql).bind(m.waMessageId).first<{ msg_id: string }>();
+  if (existing !== null) {
+    console.info(JSON.stringify({ level: "info", event: "whatsapp_duplicate_ignored", wa_message_id: m.waMessageId, msg_id: existing.msg_id }));
+    return;
+  }
+  const matchedSites = await resolveReplySites({
+    db: env.DB_ISSUES,
+    replyToMsgId: m.replyToMsgId,
+    messageText: m.messageText,
+    senderRole: sender.role,
+    isRegisteredClient: sender.isRegisteredClient,
+    candidateSites,
+  });
   const recipients = mergeReplyRecipients(leadership, members, matchedSites);
   const routedSitesCsv = matchedSites.length > 0 ? matchedSites.join(", ") : sender.sitesCsv;
   const media = await downloadMetaMedia(env, m, sender.name, now, fetcher);
   const mediaUrl = media.photoKey !== "" ? await createSignedPhotoUrl(env, media.photoKey, now) : "";
-  const roleLabel = buildRoleLabel(sender.role, routedSitesCsv, matchedSites);
+  const roleLabel = buildRoleLabel(sender.role, sender.isRegisteredClient, routedSitesCsv, matchedSites);
   const replyKind = classifyReply(m);
   const alert = buildReplyAlertPayload({ senderName: sender.name, roleLabel, senderPhone: m.senderPhone, messageText: m.messageText, mediaFilename: media.filename, mediaUrl, portalUrl, isAck: replyKind.isAck, isCallPartnerEd: replyKind.isCallPartnerEd });
   const attachments: EmailAttachment[] = media.bytes !== undefined ? [{ filename: media.filename, bytes: media.bytes, contentType: media.mime }] : [];

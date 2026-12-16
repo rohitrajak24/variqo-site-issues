@@ -354,6 +354,7 @@ DBM (MT): 4000 / 1500 / 200`;
     }
 
     // 4. Virtual site group message from Neha -> Non-final admin Rohit does NOT get Approve button; Vinay & Prasoon DO
+    await postWa(waEnv, fetcher, PHONES.vinay, waTxt("Hi"));
     const beforeRelay = sent.length;
     await postWa(waEnv, fetcher, PHONES.nehaSlb, waTxt("Need 2nd weighbridge verification"));
     const relayBatch = sent.slice(beforeRelay);
