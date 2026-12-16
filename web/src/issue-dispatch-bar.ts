@@ -10,7 +10,7 @@ export interface IssueDispatchBarOpts {
   readonly sites?: readonly string[];
   readonly getTargetSite: () => string;
   readonly onPickSite?: (site: string) => void;
-  readonly onApprove?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string) => Promise<SiteIssueApprovalRow>;
+  readonly onApprove?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string, audience?: IssueAudience) => Promise<SiteIssueApprovalRow>;
   readonly onSend?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
   readonly onSubmitApproval?: (siteName: string) => Promise<IssuePdfSendResult>;
   readonly onDownloadPdf?: (siteName: string) => void;
@@ -48,20 +48,23 @@ function renderApprovalBadge(badgeEl: HTMLElement, site: string, row: SiteIssueA
     return;
   }
   badgeEl.className = "badge badge-med";
-  badgeEl.textContent = `${site || "Site"}: Awaiting Vinay Sir / Prasoon Sir approval`;
+  badgeEl.textContent = `${site || "Site"}: Awaiting Vinay Sir, Prasoon Sir & Prince Sir approval`;
 }
 
 function wireApproveButtons(
   opts: IssueDispatchBarOpts,
+  audSel: HTMLSelectElement,
   statusEl: HTMLElement,
 ): { readonly approveBtn: HTMLButtonElement; readonly feedbackBtn: HTMLButtonElement; readonly revokeBtn: HTMLButtonElement } {
   const approveBtn = btn("btn btn-resolve", ["Approve & Send PDF"], () => {
     const site = opts.getTargetSite();
     if (!site || opts.onApprove === undefined) return;
-    const msg = `Approve ${site} Site Issue Sheet and automatically send PDF to CEO & GM now (with copy to all admins)?`;
+    const aud = (audSel.value || "ceo") as IssueAudience;
+    const audLabel = AUDIENCE_LABELS[aud] ?? "CEO & GM";
+    const msg = `Approve ${site} Site Issue Sheet and automatically send PDF to ${audLabel} now (with copy to all admins)?`;
     if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
     approveBtn.disabled = true;
-    void opts.onApprove(site, "approved").then(
+    void opts.onApprove(site, "approved", undefined, aud).then(
       (saved) => {
         const tail = saved.dispatch_summary ? ` — ${saved.dispatch_summary}` : "";
         opts.onReload(`Approved ${saved.site_name} PDF${tail}`);
@@ -145,14 +148,14 @@ function buildSiteSubmitButton(
   const submitBtn = btn("btn btn-main", ["Send for Approval"], () => {
     const site = getTargetSite();
     if (!site || onSubmitApproval === undefined) return;
-    const msg = `Send ${site} Site Issue Sheet PDF to the admin team for Vinay Sir & Prasoon Sir approval now?`;
+    const msg = `Send ${site} Site Issue Sheet PDF to the admin team for Vinay Sir, Prasoon Sir & Prince Sir approval now?`;
     if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(msg)) return;
     submitBtn.disabled = true;
     void onSubmitApproval(site).then(
       (res) => {
         submitBtn.disabled = false;
         const okCount = res.results.filter((r) => r.status === "sent" || r.status === "queued").length;
-        onReload(`Sent ${site} PDF to the admin team for Vinay Sir & Prasoon Sir approval (${okCount}/${res.results.length})`);
+        onReload(`Sent ${site} PDF to the admin team for Vinay Sir, Prasoon Sir & Prince Sir approval (${okCount}/${res.results.length})`);
       },
       (err: unknown) => { submitBtn.disabled = false; statusEl.textContent = errorText(err); statusEl.hidden = false; },
     );
@@ -182,7 +185,7 @@ export function buildSiteSubmitApprovalBar(opts: {
   const sync = (): void => {
     const site = opts.getTargetSite();
     if (siteSel !== null && site !== "") siteSel.value = site;
-    badgeEl.textContent = `${site || "Site"}: Ready for Vinay Sir & Prasoon Sir approval`;
+    badgeEl.textContent = `${site || "Site"}: Ready for Vinay Sir, Prasoon Sir & Prince Sir approval`;
     submitBtn.disabled = site === "";
     if (pdfBtn !== null) pdfBtn.disabled = site === "";
   };
@@ -214,32 +217,33 @@ function syncControlsState(opts: {
 }): void {
   const approved = opts.row?.status === "approved";
   const canApprove = opts.isFinalApprover && opts.hasApprove;
+  const noSite = opts.site === "";
   opts.approveBtn.hidden = !canApprove || approved;
   opts.approveBtn.disabled = false;
-  opts.approveBtn.textContent = opts.site ? `Approve & Send ${opts.site} PDF` : "Approve & Send PDF";
+  opts.approveBtn.textContent = noSite ? "Approve & Send PDF" : `Approve & Send ${opts.site} PDF`;
   opts.feedbackBtn.hidden = !canApprove;
-  opts.feedbackBtn.disabled = opts.site === "";
+  opts.feedbackBtn.disabled = noSite;
   opts.revokeBtn.hidden = !canApprove || !approved;
   opts.revokeBtn.disabled = false;
   opts.submitBtn.hidden = opts.isFinalApprover || approved || !opts.hasSubmitApproval;
-  opts.submitBtn.disabled = opts.site === "";
-  opts.audSel.hidden = !approved || !opts.hasSend;
+  opts.submitBtn.disabled = noSite;
+  opts.audSel.hidden = !(approved ? opts.hasSend : canApprove);
   opts.sendCeoBtn.hidden = !opts.hasSend || !approved;
-  opts.sendCeoBtn.disabled = !approved || opts.site === "";
+  opts.sendCeoBtn.disabled = !approved || noSite;
   opts.sendCeoBtn.textContent = opts.row?.last_sent_utc ? "Resend PDF" : "Send PDF";
-  opts.sendCeoBtn.title = approved ? "Send approved PDF now" : "Requires final approval from Vinay Sir or Prasoon Sir";
-  if (opts.pdfBtn !== null) opts.pdfBtn.disabled = opts.site === "";
+  opts.sendCeoBtn.title = approved ? "Send approved PDF now" : "Requires final approval from Vinay Sir, Prasoon Sir, or Prince Sir";
+  if (opts.pdfBtn !== null) opts.pdfBtn.disabled = noSite;
 }
 
 export function buildIssuePdfDispatchBar(opts: IssueDispatchBarOpts): { readonly node: HTMLElement; readonly sync: () => void } {
   const badgeEl = el("span", { class: "badge badge-med", "data-issue-approval-badge": "true" }, []);
   const statusEl = el("p", { class: "prog-card-feedback", hidden: "" });
-  const { approveBtn, feedbackBtn, revokeBtn } = wireApproveButtons(opts, statusEl);
+  const audSel = buildAudienceSelect();
+  const { approveBtn, feedbackBtn, revokeBtn } = wireApproveButtons(opts, audSel, statusEl);
   const submitBtn = buildSiteSubmitButton(opts.getTargetSite, opts.onSubmitApproval, statusEl, opts.onReload);
   const pdfBtn = opts.onDownloadPdf !== undefined
     ? btn("btn btn-pdf-inline", ["Download PDF"], () => opts.onDownloadPdf!(opts.getTargetSite()), { "data-action": "export-pdf" })
     : null;
-  const audSel = buildAudienceSelect();
   const siteList = opts.sites ?? [];
   const siteSel = siteList.length > 1
     ? sel({ name: "dispatch_site", class: "pdf-dispatch-site", "aria-label": "Select site PDF" }, siteList.map((s) => [s, s] as const))

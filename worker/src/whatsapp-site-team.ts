@@ -315,6 +315,7 @@ async function handleSiteCommonControls(opts: {
     return handleNoIssuesCheckin(env, fetcher, actor, msg.senderPhone, now);
   }
   if (id === "site:issues" || /^(issues|edit issues|manage issues|update issues)$/i.test(txt)) {
+    await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "", "", "", now, "");
     await sendSiteIssuesMenu(env, fetcher, actor, msg.senderPhone, defaultSite, now, actor.allowedSites);
     return true;
   }
@@ -331,10 +332,11 @@ async function handleSiteCommonControls(opts: {
   }
   if (id === "site:reply_admin") {
     await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "site_reply_admin", "", defaultSite, now, "");
-    await sendNativeText(env, fetcher, msg.senderPhone, "Send your message or voice note for Vinay & Prasoon sir:");
+    await sendNativeText(env, fetcher, msg.senderPhone, "Send your message or voice note for Vinay, Prasoon & Prince sir:");
     return true;
   }
   if (/^(hi|hello|menu|help)$/i.test(txt)) {
+    await setWhatsappSessionPending(env.DB_ISSUES, msg.senderPhone, "", "", "", now, "");
     await sendInteractiveButtons(env, fetcher, msg.senderPhone, {
       body: `Hi ${firstName(actor.name)} (${defaultSite}):`,
       buttons: [
@@ -365,6 +367,9 @@ export async function tryHandleSiteTeamWebhook(
   const session = await getWhatsappSession(env.DB_ISSUES, senderPhone);
 
   if (await handleSiteCommonControls({ msg, actor, defaultSite, env, now, fetcher })) return true;
+  if (session?.pending_action === "site_reply_admin") {
+    return relayVirtualSiteGroupMessage({ env, fetcher, actor, members, defaultSite, msg, now });
+  }
   if (await tryHandleSiteIssueAction({ msg, actor, channels, session, defaultSite, allSites: actor.allowedSites, env, now, fetcher })) return true;
   if (await tryHandleSharedProgressFlow({ msg, actor, session, knownSites: actor.allowedSites, env, now, fetcher })) return true;
   return relayVirtualSiteGroupMessage({ env, fetcher, actor, members, defaultSite, msg, now });

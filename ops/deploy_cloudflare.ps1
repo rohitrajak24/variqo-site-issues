@@ -6,7 +6,8 @@
 [CmdletBinding()]
 param(
     [switch]$Execute,
-    [switch]$CreateDatabase
+    [switch]$CreateDatabase,
+    [switch]$SkipSmokeTest
 )
 
 Set-StrictMode -Version Latest
@@ -42,4 +43,21 @@ if (-not $Execute) {
 foreach ($s in $Steps) {
     Invoke-Expression $s
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if (-not $SkipSmokeTest) {
+    Write-Output "=== Post-Deploy Live Smoke Probes (tools.variqo.in) ==="
+    $checks = @(
+        @{ Name = "WhatsApp webhook Access bypass"; Url = "https://tools.variqo.in/api/issues/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=smoke&hub.challenge=1"; Expected = "403" },
+        @{ Name = "Signed attachment HMAC route"; Url = "https://tools.variqo.in/api/issues/attachments/smoke?sig=smoke&exp=1"; Expected = "401" },
+        @{ Name = "Internal API Access gate"; Url = "https://tools.variqo.in/api/issues/forms/site_issues"; Expected = "302" }
+    )
+    foreach ($chk in $checks) {
+        $code = (& curl.exe -s -o NUL -w "%{http_code}" $chk.Url).Trim()
+        if ($code -ne $chk.Expected) {
+            Write-Error "Smoke check failed for $($chk.Name): expected HTTP $($chk.Expected), got HTTP $code ($($chk.Url))"
+            exit 1
+        }
+        Write-Output "ok       $($chk.Name) -> HTTP $code"
+    }
 }

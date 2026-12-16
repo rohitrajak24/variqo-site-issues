@@ -1,7 +1,8 @@
-// WhatsApp notifications & audit copies for all Admins and final approvers (Vinay Sir & Prasoon Sir).
+// WhatsApp notifications & audit copies for all Admins and final approvers (Vinay Sir, Prasoon Sir & Prince Sir).
 import { resolveAllAdminContacts, type AdminWhatsappContact } from "./approval-gate";
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { newAutoId } from "./automation-helpers";
+import { formatAdminChangesSummary } from "./brief-formatter";
 import type { MemberRow } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
 import { buildProgressPdfBytes } from "./progress-pdf-generator";
@@ -133,33 +134,25 @@ async function sendSingleIssueSubmissionAlert(opts: {
   readonly admin: AdminWhatsappContact;
   readonly siteName: string;
   readonly asOn: string;
-  readonly sender: string;
   readonly openCount: number;
+  readonly changesToday: number;
   readonly pdfBytes: Uint8Array;
   readonly filename: string;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }> {
-  const { env, admin, siteName, asOn, sender, openCount, pdfBytes, filename, now, fetcher } = opts;
+  const { env, admin, siteName, asOn, openCount, changesToday, pdfBytes, filename, now, fetcher } = opts;
   const portalUrl = basePortalUrl(env);
   const dateLbl = formatShortDate(asOn);
   const isApprover = admin.isFinalApprover;
-  const messageText = isApprover
-    ? `${siteName} — Site Issue Sheet (${dateLbl}) by ${sender} (${openCount} open).`
-    : `FYI: ${siteName} — Site Issue Sheet (${dateLbl}) by ${sender} (${openCount} open).`;
-  const templateParams = isApprover
-    ? [
-        sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
-        sanitizeParam(`${sender} submitted (${openCount} open).`, 220),
-        sanitizeParam('Send "Hi" for Approve / Hold buttons.', 220),
-        sanitizeParam(portalUrl, 220),
-      ]
-    : [
-        sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
-        sanitizeParam(`${sender} submitted (${openCount} open).`, 220),
-        sanitizeParam("Pending final approval.", 220),
-        sanitizeParam(portalUrl, 220),
-      ];
+  const summary = formatAdminChangesSummary(changesToday, openCount);
+  const messageText = `${siteName} — Site Issue Sheet (${dateLbl}) · ${summary}.`;
+  const templateParams = [
+    sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
+    sanitizeParam(`${summary}.`, 220),
+    sanitizeParam(isApprover ? 'Send "Hi" to Approve or Give Feedback.' : "Pending final approval.", 220),
+    sanitizeParam(portalUrl, 220),
+  ];
   const res = await sendSmartWhatsapp(
     env,
     {
@@ -184,7 +177,7 @@ async function sendSingleIssueSubmissionAlert(opts: {
   }
   if (isApprover && res.usedFreeWindow) {
     await sendInteractiveButtons(env, fetcher, admin.phone, {
-      body: `Approve ${siteName} Site Issue Sheet?`,
+      body: `Approve ${siteName} Site Issue Sheet (${summary})?`,
       buttons: [
         { id: `adm:approve_issue:${siteName}`, title: "Approve" },
         { id: `adm:changes_issue:${siteName}`, title: "Hold / Feedback" },
@@ -201,18 +194,18 @@ export async function notifyApproversOfSiteIssueSubmission(opts: {
   readonly asOn: string;
   readonly actorName: string;
   readonly openCount: number;
+  readonly changesToday?: number;
   readonly pdfBytes: Uint8Array;
   readonly filename: string;
   readonly now: Date;
   readonly fetcher: KeyFetcher;
 }): Promise<Array<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }>> {
-  const { env, members, siteName, asOn, actorName, openCount, pdfBytes, filename, now, fetcher } = opts;
+  const { env, members, siteName, asOn, openCount, changesToday = 0, pdfBytes, filename, now, fetcher } = opts;
   const admins = resolveAllAdminContacts(members);
   if (admins.length === 0) return [];
-  const sender = actorName.trim() || "Site Team";
   const results: Array<{ readonly recipient_name: string; readonly target: string; readonly status: string; readonly error_detail: string }> = [];
   for (const admin of admins) {
-    results.push(await sendSingleIssueSubmissionAlert({ env, admin, siteName, asOn, sender, openCount, pdfBytes, filename, now, fetcher }));
+    results.push(await sendSingleIssueSubmissionAlert({ env, admin, siteName, asOn, openCount, changesToday, pdfBytes, filename, now, fetcher }));
   }
   return results;
 }

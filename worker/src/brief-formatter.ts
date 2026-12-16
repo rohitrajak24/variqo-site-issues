@@ -1,5 +1,6 @@
 // Pure short 1-sentence site-wise WhatsApp & Email message formatters for 09:00, 09:30, and 10:00 AM IST briefs.
 import type { SiteComplianceItem, SiteComplianceSummary } from "./compliance";
+import { istToday } from "./dates";
 import { formatShortDate } from "./pdf-card-draw";
 import type { SiteIssueRow } from "./site-issues";
 import { sanitizeParam } from "./whatsapp-dispatch";
@@ -9,6 +10,23 @@ export interface BriefAttachmentRef {
   readonly filename: string;
   readonly siteName: string;
   readonly signedUrl: string;
+}
+
+export function countTodayIssueChanges(rows: readonly SiteIssueRow[], asOn: string): number {
+  let count = 0;
+  for (const r of rows) {
+    const ts = Date.parse(r.entered_utc);
+    if (Number.isFinite(ts) && istToday(new Date(ts)) === asOn) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function formatAdminChangesSummary(changesToday: number, totalOpen: number): string {
+  const chgWord = changesToday === 1 ? "change" : "changes";
+  const issWord = totalOpen === 1 ? "issue" : "issues";
+  return `${changesToday} ${chgWord} today · ${totalOpen} total ${issWord}`;
 }
 
 export function formatExecutiveClientBrief(opts: {
@@ -24,23 +42,20 @@ export function formatExecutiveClientBrief(opts: {
 }): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const closed = opts.closedRows ?? [];
   const open = opts.rows.length;
-  const highCount = opts.rows.filter((r) => r.criticality === "High").length;
   const headingTag = opts.isWeeklySummary ? "Weekly Site Issue Sheet" : "Site Issue Sheet";
   const dateLbl = formatShortDate(opts.asOn);
-  const summarySentence =
-    open === 0
-      ? closed.length > 0
-        ? `All clear (${closed.length} closed recently).`
-        : "All clear today."
-      : `${open} open${highCount > 0 ? ` (${highCount} High)` : ""}${closed.length > 0 ? `, ${closed.length} closed` : ""}.`;
+  const summaryLine =
+    open === 0 && closed.length > 0
+      ? `All clear (${closed.length} closed recently).`
+      : `Site issues update for ${opts.scopeTitle} (${open === 0 ? "all clear" : `${open} total`}).`;
 
-  const messageText = `${opts.scopeTitle} — ${headingTag} (${dateLbl}) attached.`;
+  const messageText = `Site Issue Sheet for ${opts.scopeTitle} (${dateLbl}) attached.`;
 
   const templateParams = [
     sanitizeParam(`${opts.scopeTitle} — ${headingTag} (${dateLbl})`, 140),
-    sanitizeParam(summarySentence, 220),
+    sanitizeParam(summaryLine, 220),
     sanitizeParam("PDF attached above.", 220),
-    sanitizeParam("Reply here anytime.", 220),
+    sanitizeParam("Reply or tap Call for Vinay Sir, Prasoon Sir, or Projects.", 220),
   ];
   return { messageText, templateParams };
 }
@@ -67,14 +82,16 @@ export function formatSiteLeadershipReviewBrief(
   readyCount: number,
   heldCount: number,
   portalUrl: string,
+  changesToday = 0,
 ): { readonly messageText: string; readonly templateParams: readonly string[] } {
   const dateLbl = formatShortDate(asOn);
   const heldPart = heldCount > 0 ? `, ${heldCount} held` : "";
-  const messageText = `${siteName} — Site Issue Sheet (${dateLbl}) · ${readyCount} open${heldPart}.`;
+  const summary = formatAdminChangesSummary(changesToday, readyCount);
+  const messageText = `${siteName} — Site Issue Sheet (${dateLbl}) · ${summary}${heldPart}.`;
   const templateParams = [
     sanitizeParam(`${siteName} — Site Issue Sheet (${dateLbl})`, 140),
-    sanitizeParam(`${readyCount} open${heldPart} — ready for review.`, 220),
-    sanitizeParam('Send "Hi" for Approve / Hold buttons.', 220),
+    sanitizeParam(`${summary}${heldPart}.`, 220),
+    sanitizeParam('Send "Hi" to Approve or Give Feedback.', 220),
     sanitizeParam(portalUrl, 220),
   ];
   return { messageText, templateParams };

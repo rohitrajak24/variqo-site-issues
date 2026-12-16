@@ -1,4 +1,5 @@
 // Daily Site Progress persistence (append-only D1), PNG scorecard R2 cache & WhatsApp dispatch.
+import { FINAL_APPROVER_LABEL } from "./approval-gate";
 import { sendApproverCopyPdf } from "./approver-notify";
 import { canWriteSiteData, hasAllSiteReadScope, type KeyFetcher, type TeamMember, type WorkerEnv } from "./auth";
 import { formatDailyProgressClientBrief } from "./brief-formatter";
@@ -516,7 +517,7 @@ export async function sendSiteProgressWhatsapp(
   const report = toOutReport(raw, env);
   const toExternal = EXTERNAL_AUDIENCES.has(audience);
   if (toExternal && report.approval_status !== "approved") {
-    throw new HttpError(409, "approval_required", "Final approval from Vinay Sir or Prasoon Sir is required before sending to CEO.");
+    throw new HttpError(409, "approval_required", `Final approval from ${FINAL_APPROVER_LABEL} is required before sending to CEO.`);
   }
   const targets = await resolveProgressTargets(env, member, report.site_name, audience);
   if (toExternal && targets.length === 0) {

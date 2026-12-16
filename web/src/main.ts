@@ -14,6 +14,7 @@ import {
   type SiteIssuesApi,
 } from "./client";
 import { btn, el } from "./dom";
+import { buildAdminHealthBanner } from "./health-banner";
 import { ApiError, errorText } from "./forms-common";
 import { siteIssuesCard } from "./forms-site-issues";
 import { mobileBottomNav, tabLabel, type WorkspaceTab } from "./mobile-nav";
@@ -489,7 +490,10 @@ function buildAdminPanels(
     onShowIssues: () => tabs.showTab("issues"),
     onSeeAllReplies: () => openDrawer("replies"),
   });
-  return [tabs.panelFor("overview", [overview]), tabs.panelFor("issues", [card]), adminPanel];
+  const healthBanner = isAdmin
+    ? buildAdminHealthBanner({ auditLogs, whatsappState, automationState, onOpenDrawer: openDrawer })
+    : null;
+  return [tabs.panelFor("overview", [...(healthBanner === null ? [] : [healthBanner]), overview]), tabs.panelFor("issues", [card]), adminPanel];
 }
 
 async function renderDashboardScreen(

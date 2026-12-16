@@ -856,8 +856,13 @@ function handleMockWaAdmin(
         reload: () => {},
         isFinalApprover: false,
         issueApprovals: [],
-        onApprovePdf: async (site, decision, feedback) => {
-          approvedCalls.push(feedback === undefined ? { site, decision } : { site, decision, feedback });
+        onApprovePdf: async (site, decision, feedback, audience) => {
+          approvedCalls.push({
+            site,
+            decision,
+            ...(feedback === undefined ? {} : { feedback }),
+            ...(audience === undefined ? {} : { audience }),
+          });
           return { site_name: site, approval_date: "2026-12-04", status: decision === "approved" ? "approved" : "revoked", approved_by: "partner@variqo.in", approved_by_name: "Vinay Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
         },
         onSendIssuePdf: async (site, audience) => {
@@ -868,12 +873,12 @@ function handleMockWaAdmin(
       null,
       [],
     );
-    expect(nonApprover.querySelector('[data-issue-approval-badge]')?.textContent).toContain("Awaiting Vinay Sir / Prasoon Sir approval");
+    expect(nonApprover.querySelector('[data-issue-approval-badge]')?.textContent).toContain("Awaiting Vinay Sir, Prasoon Sir & Prince Sir approval");
     expect((nonApprover.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement).hidden).toBe(true);
     expect((nonApprover.querySelector('button[data-action="feedback-issue-pdf"]') as HTMLButtonElement).hidden).toBe(true);
     expect((nonApprover.querySelector('button[data-action="send-issue-ceo"]') as HTMLButtonElement).disabled).toBe(true);
 
-    // Vinay Sir / Prasoon Sir sees Approve + Hold / Feedback buttons while pending
+    // Vinay Sir / Prasoon Sir / Prince Sir sees Approve + audience selector + Hold / Feedback buttons while pending
     const approverPending = siteIssuesCard(
       LIST,
       true,
@@ -882,8 +887,13 @@ function handleMockWaAdmin(
         reload: () => {},
         isFinalApprover: true,
         issueApprovals: [],
-        onApprovePdf: async (site, decision, feedback) => {
-          approvedCalls.push(feedback === undefined ? { site, decision } : { site, decision, feedback });
+        onApprovePdf: async (site, decision, feedback, audience) => {
+          approvedCalls.push({
+            site,
+            decision,
+            ...(feedback === undefined ? {} : { feedback }),
+            ...(audience === undefined ? {} : { audience }),
+          });
           return { site_name: site, approval_date: "2026-12-04", status: decision === "approved" ? "approved" : "revoked", approved_by: "ed@variqo.in", approved_by_name: "Prasoon Sir", approved_utc: "2026-12-04T09:00:00Z", last_sent_utc: "", last_sent_by: "" };
         },
         onSendIssuePdf: async (site, audience) => {
@@ -899,8 +909,10 @@ function handleMockWaAdmin(
 
     const appBtn = approverPending.querySelector('button[data-action="approve-issue-pdf"]') as HTMLButtonElement;
     const fbBtn = approverPending.querySelector('button[data-action="feedback-issue-pdf"]') as HTMLButtonElement;
+    const pendingAudSel = approverPending.querySelector('select[name="issue_send_audience"]') as HTMLSelectElement;
     expect(appBtn.hidden).toBe(false);
     expect(fbBtn.hidden).toBe(false);
+    expect(pendingAudSel.hidden).toBe(false);
     const prevPromptFb = window.prompt;
     window.prompt = () => "Update pier cap ETA";
     try {
@@ -912,6 +924,7 @@ function handleMockWaAdmin(
     const prevConfirmApp = window.confirm;
     window.confirm = () => true;
     try {
+      pendingAudSel.value = "ceo_only";
       appBtn.click();
       await new Promise((r) => setTimeout(r, 0));
     } finally {
@@ -919,7 +932,7 @@ function handleMockWaAdmin(
     }
     expect(approvedCalls).toEqual([
       { site: "Jaipur Corridor", decision: "feedback", feedback: "Update pier cap ETA" },
-      { site: "Jaipur Corridor", decision: "approved" },
+      { site: "Jaipur Corridor", decision: "approved", audience: "ceo_only" },
     ]);
 
     // Once approved, any admin can send/resend to Both (CEO + GM), CEO only, or GM only

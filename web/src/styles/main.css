@@ -638,6 +638,36 @@ textarea {
   font-weight: 500;
 }
 
+.health-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--high-soft);
+  border: 1px solid var(--high-line);
+  color: var(--high);
+}
+
+.health-banner-head {
+  margin-bottom: 6px;
+  font-size: 0.92rem;
+}
+
+.health-banner-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.health-banner-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
 /* ---------- Buttons ---------- */
 
 .btn {

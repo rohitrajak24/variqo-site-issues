@@ -51,6 +51,31 @@ export function parseMetaSendResponse(status: number, ok: boolean, body: Record<
   return { ok: false, retryable: status >= 500 || status === 429, providerMsgId: "", errorDetail: detail };
 }
 
+export async function fetchWithMetaRetry(
+  fetcher: KeyFetcher,
+  url: string,
+  init: RequestInit,
+  maxAttempts = 3,
+): Promise<Response> {
+  let lastRes: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetcher(url, init);
+      lastRes = res;
+      if (res.status !== 429 && res.status < 500) return res;
+    } catch {
+      lastRes = new Response(JSON.stringify({ error: { message: "meta_network_error" } }), {
+        status: 503,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (attempt < maxAttempts) {
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+    }
+  }
+  return lastRes ?? new Response("{}", { status: 503 });
+}
+
 export async function uploadMetaMedia(
   cfg: MetaCfg,
   media: WhatsappMediaAttachment,
@@ -63,7 +88,7 @@ export async function uploadMetaMedia(
   copy.set(media.bytes);
   form.append("file", new Blob([copy.buffer], { type: media.mimeType }), media.filename);
 
-  const res = await fetcher(`https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/media`, {
+  const res = await fetchWithMetaRetry(fetcher, `https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/media`, {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.token}` },
     body: form,
@@ -124,7 +149,7 @@ export async function dispatchMetaTemplate(
     mediaId = up.mediaId;
   }
   const components = buildTemplateComponents(input.templateParams, input.mediaAttachment, mediaId);
-  const res = await fetcher(`https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
+  const res = await fetchWithMetaRetry(fetcher, `https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
     body: JSON.stringify({

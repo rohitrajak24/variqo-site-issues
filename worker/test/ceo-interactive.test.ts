@@ -122,7 +122,9 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
       gmName: "Mr. Rakesh More",
       attachments: [],
     });
+    expect(fmt.messageText).toContain("SLB, LBG");
     expect(fmt.messageText).not.toMatch(/https?:\/\//i);
+    expect(fmt.templateParams.join(" ")).toContain("Vinay Sir, Prasoon Sir, or Projects");
     expect(fmt.templateParams.join(" ")).not.toMatch(/https?:\/\//i);
   });
 
@@ -150,10 +152,11 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
     const noCeoWeb = await handleRequest(new Request("https://issues.example/api/v2/ceo/brief?scope=ceo_pawan_int"), waEnv, { now: () => TUE_NOW });
     expect(noCeoWeb.status).toBe(401);
 
-    // Seed Partner & ED phone numbers alongside Rohit
+    // Seed Partner, ED & Projects phone numbers alongside Rohit
     await env.DB_ISSUES.batch([
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("partner@variqo.in", "Partner", "admin", "+919811100101", TUE_NOW.toISOString()),
       env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("ed@variqo.in", "ED", "admin", "+919811100102", TUE_NOW.toISOString()),
+      env.DB_ISSUES.prepare("INSERT OR REPLACE INTO team_members (email, name, role, active, whatsapp_phone, created_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)").bind("projects@variqo.in", "Prince Sir", "admin", "+919811100103", TUE_NOW.toISOString()),
     ]);
 
     const waSent: CapturedWaMsg[] = [];
@@ -197,6 +200,21 @@ describe("100% WhatsApp-Native CEO & GM Experience (Zero Web URLs)", () => {
     const callReply = waSent.find((m) => m.to === "919822200021" && m.type === "text" && m.textBody.includes("Partner & ED"));
     expect(callReply?.textBody).toContain("+919811100101");
     expect(callReply?.textBody).toContain("+919811100102");
+    expect(callReply?.textBody).toContain("+919811100103");
+
+    // 3b) CEO taps "Call Leadership" -> picks "Call Projects" -> alerts Prince Sir + replies with Prince Sir's number
+    const beforeCallMenu = waSent.length;
+    expect((await postHook("919822200021", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "ceo:call_menu", title: "Call Leadership" } } })).status).toBe(200);
+    const callMenuMsg = waSent.slice(beforeCallMenu).find((m) => m.to === "919822200021" && m.type === "interactive");
+    expect(callMenuMsg).toBeDefined();
+
+    const beforeProjCall = waSent.length;
+    expect((await postHook("919822200021", { type: "interactive", interactive: { type: "button_reply", button_reply: { id: "ceo:call:projects", title: "Call Projects" } } })).status).toBe(200);
+    const projSlice = waSent.slice(beforeProjCall);
+    expect(projSlice.some((m) => m.to === "919811100103" && (m.textBody.includes("Prince Sir (Projects)") || m.tplParams.includes("Prince Sir (Projects)")))).toBe(true);
+    const ceoProjReply = projSlice.find((m) => m.to === "919822200021" && m.type === "text");
+    expect(ceoProjReply?.textBody).toContain("Prince Sir (Projects)");
+    expect(ceoProjReply?.textBody).toContain("+919811100103");
 
     // Self-service menu taps ("Select Site", "SLB") must NOT bloat client_whatsapp_messages
     const savedClientMsgs = await env.DB_ISSUES.prepare("SELECT message_text FROM client_whatsapp_messages").all<{ message_text: string }>();

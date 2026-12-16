@@ -58,8 +58,9 @@ export function loginCard(
     children.push(el("p", { class: "state-error", role: "alert" }, [AUTH_ERRORS[authError] ?? `Sign-in failed (${authError}).`]));
   }
   if (config.microsoft_enabled) {
+    const apiPrefix = typeof window !== "undefined" && window.location.pathname.startsWith("/issues") ? "/api/issues" : "/api/v2";
     children.push(
-      el("a", { class: "btn btn-main btn-link", href: "/api/v2/auth/microsoft/start", "data-action": "ms-login" }, [
+      el("a", { class: "btn btn-main btn-link", href: `${apiPrefix}/auth/microsoft/start`, "data-action": "ms-login" }, [
         "Sign in with Microsoft (@variqo.in)",
       ]),
     );

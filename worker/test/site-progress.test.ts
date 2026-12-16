@@ -461,9 +461,9 @@ describe("Daily Site Progress API, PNG Scorecard & Meta WhatsApp Dispatch", () =
     );
     expect(engSub.status).toBe(200);
     const subSlice = waBodies.slice(beforeSub);
-    expect(subSlice.some((b) => b.includes("919800007701") && b.includes("SAB — Site Issue Sheet") && b.includes("SAB Engineer submitted"))).toBe(true);
-    expect(subSlice.some((b) => b.includes("919800007702") && b.includes("SAB — Site Issue Sheet") && b.includes("SAB Engineer submitted"))).toBe(true);
-    expect(subSlice.some((b) => b.includes("919800007703") && b.includes("SAB — Site Issue Sheet") && b.includes("SAB Engineer submitted"))).toBe(true);
+    expect(subSlice.some((b) => b.includes("919800007701") && b.includes("SAB — Site Issue Sheet") && /\d+ changes? today/.test(b) && b.includes("total issue"))).toBe(true);
+    expect(subSlice.some((b) => b.includes("919800007702") && b.includes("SAB — Site Issue Sheet") && /\d+ changes? today/.test(b) && b.includes("total issue"))).toBe(true);
+    expect(subSlice.some((b) => b.includes("919800007703") && b.includes("SAB — Site Issue Sheet") && /\d+ changes? today/.test(b) && b.includes("total issue"))).toBe(true);
 
     // 5c. Fresh Daily Progress submit from Web immediately notifies ALL admins (Vinay, Prasoon & FYI to Rohit) with PDF
     const beforeFreshProg = waBodies.length;

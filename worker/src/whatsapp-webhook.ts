@@ -24,6 +24,7 @@ import { normalizeTransport, sanitizeParam } from "./whatsapp-dispatch";
 import { firstName, sendInteractiveButtons, sendNativeText } from "./whatsapp-interactive-ui";
 import { fetchAllChannels, type WhatsappChannel } from "./whatsapp-routes";
 import { getWhatsappSession, recordInboundSession, sendSmartWhatsapp, setWhatsappSessionPending } from "./whatsapp-session";
+import { recordMetaStatusFailures, sendAdminSitePdfActions, tryHandleCeoCallAction } from "./whatsapp-call-routing";
 import { tryHandleManagerWhatsappCommand } from "./whatsapp-manager";
 import { sendSiteIssuesMenu, tryHandleSiteIssueAction } from "./whatsapp-site-issues-flow";
 import { tryHandleAdminIssueSubmitAndProgress, tryHandleSiteTeamWebhook } from "./whatsapp-site-team";
@@ -303,8 +304,8 @@ function buildRoleLabel(senderRole: "ceo" | "gm" | "unknown", routedSitesCsv: st
 function classifyReply(m: ParsedInboundMessage): { readonly isButton: boolean; readonly isAck: boolean; readonly isCallPartnerEd: boolean } {
   const isButton = m.messageType === "button";
   const txt = m.messageText.trim();
-  const isAck = isButton && /^noted\b/i.test(txt);
-  const isCallPartnerEd = isButton && /call partner|call.*ed|call me/i.test(txt);
+  const isAck = (isButton && /^noted\b/i.test(txt)) || m.buttonId === "ceo:noted";
+  const isCallPartnerEd = isButton && /call partner|call.*ed|call.*projects?|call.*prince|call.*vinay|call.*prasoo?n|call me/i.test(txt);
   return { isButton, isAck, isCallPartnerEd };
 }
 
@@ -406,6 +407,12 @@ async function forwardInboundAlerts(opts: {
   return waStatuses.join(", ") || "no_targets";
 }
 
+function requestedIssuesSiteFilter(buttonId: string, txt: string): string | null {
+  if (buttonId.startsWith("adm:site_issues:")) return buttonId.slice(16);
+  const open = buttonId === "adm:issues_menu" || buttonId === "site:issues" || /^(issues|manage issues|edit issues|update issues)$/i.test(txt);
+  return open ? "" : null;
+}
+
 async function tryHandleAdminIssues(
   m: ParsedInboundMessage,
   admin: MemberRow,
@@ -421,31 +428,17 @@ async function tryHandleAdminIssues(
     await sendNativeText(ctx.env, ctx.fetcher, m.senderPhone, "Cancelled.");
     return true;
   }
-  if (
-    m.buttonId === "adm:issues_menu" ||
-    m.buttonId === "site:issues" ||
-    /^(issues|manage issues|edit issues|update issues)$/i.test(txt)
-  ) {
-    await sendSiteIssuesMenu(ctx.env, ctx.fetcher, actor, m.senderPhone, "", ctx.now, allSites);
+  const siteFilter = requestedIssuesSiteFilter(m.buttonId, txt);
+  if (siteFilter !== null) {
+    if (hasPendingIssue) await setWhatsappSessionPending(ctx.env.DB_ISSUES, m.senderPhone, "", "", "", ctx.now, "");
+    await sendSiteIssuesMenu(ctx.env, ctx.fetcher, actor, m.senderPhone, "", ctx.now, allSites, { siteFilter });
     return true;
   }
-  if (await tryHandleAdminIssueSubmitAndProgress({ msg: m, actor, session, allSites, env: ctx.env, now: ctx.now, fetcher: ctx.fetcher })) {
+  const handleIssue = m.buttonId.startsWith("iss_") || (hasPendingIssue && !m.buttonId.startsWith("site:submit_") && !m.buttonId.startsWith("prog_"));
+  if (handleIssue && (await tryHandleSiteIssueAction({ msg: m, actor, channels: ctx.channels, session, defaultSite: allSites[0] ?? "", allSites, env: ctx.env, now: ctx.now, fetcher: ctx.fetcher }))) {
     return true;
   }
-  if (m.buttonId.startsWith("iss_") || hasPendingIssue) {
-    return tryHandleSiteIssueAction({
-      msg: m,
-      actor,
-      channels: ctx.channels,
-      session,
-      defaultSite: allSites[0] ?? "",
-      allSites,
-      env: ctx.env,
-      now: ctx.now,
-      fetcher: ctx.fetcher,
-    });
-  }
-  return false;
+  return tryHandleAdminIssueSubmitAndProgress({ msg: m, actor, session, allSites, env: ctx.env, now: ctx.now, fetcher: ctx.fetcher });
 }
 
 async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhookContext): Promise<boolean> {
@@ -470,6 +463,7 @@ async function tryHandleAdminCommand(m: ParsedInboundMessage, ctx: InboundWebhoo
   const pickedSite = allSites.find((s) => s.trim().toLowerCase() === txt.toLowerCase());
   if (pickedSite !== undefined) {
     await sendSingleSiteIssuePdf(ctx.env, scope, pickedSite, m.senderPhone, ctx.now, ctx.fetcher);
+    await sendAdminSitePdfActions(ctx.env, ctx.fetcher, admin, pickedSite, ctx.now);
     return true;
   }
   const buttons = isFinalApprover(admin)
@@ -497,6 +491,9 @@ async function tryHandleCeoSelfService(
   ctx: InboundWebhookContext,
 ): Promise<boolean> {
   if (sender.role !== "ceo" && sender.role !== "gm") return false;
+  if (await tryHandleCeoCallAction({ msg: m, sender, members: ctx.members, leadership: ctx.leadership, env: ctx.env, now: ctx.now, fetcher: ctx.fetcher })) {
+    return true;
+  }
   const txt = m.messageText.trim();
   const scope: WhatsappScopeTarget = {
     scopeKey: sender.channelKey || "gm_planning",
@@ -504,7 +501,7 @@ async function tryHandleCeoSelfService(
     recipientName: sender.name,
     allowedSites: sender.role === "ceo" ? sender.allowedSites : null,
   };
-  if (/^(select site|sites|check a site)$/i.test(txt)) {
+  if (m.buttonId === "ceo:check_site" || /^(select site|sites|check a site)$/i.test(txt)) {
     await sendScopedSiteListMenu(ctx.env, scope, candidateSites, m.senderPhone, ctx.now, ctx.fetcher);
     return true;
   }
@@ -570,16 +567,27 @@ export async function handleIncomingMetaWebhook(
   if (!sigOk) {
     throw new HttpError(403, "forbidden", "Invalid Meta webhook signature");
   }
+  await recordMetaStatusFailures(env.DB_ISSUES, rawBody, now);
   const msgs = extractInboundMessages(rawBody);
   if (msgs.length === 0) {
     return new Response(JSON.stringify({ status: "ignored", count: 0 }), { status: 200, headers: { "content-type": "application/json" } });
   }
   const [channels, members] = await Promise.all([fetchAllChannels(env.DB_ISSUES), listActiveMemberContacts(env.DB_ISSUES)]);
   const leadership = resolveLeadershipContacts(env, members);
+  let failed = 0;
   for (const m of msgs) {
-    await processSingleInboundMessage(m, { channels, members, leadership, env, now, fetcher });
+    try {
+      await processSingleInboundMessage(m, { channels, members, leadership, env, now, fetcher });
+    } catch (err) {
+      failed += 1;
+      const errText = err instanceof Error ? err.message : String(err);
+      await env.DB_ISSUES.prepare(auditLogInsertSql)
+        .bind(now.toISOString(), m.senderPhone, "whatsapp_webhook_error", m.waMessageId, JSON.stringify({ error: errText.slice(0, 300) }))
+        .run()
+        .catch(() => {});
+    }
   }
-  return new Response(JSON.stringify({ status: "processed", count: msgs.length }), { status: 200, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify({ status: "processed", count: msgs.length, failed }), { status: 200, headers: { "content-type": "application/json" } });
 }
 
 export async function listClientMessages(

@@ -9,6 +9,7 @@ output/
 *.sqlite-shm
 
 # Tooling & build outputs
+.wrangler/
 node_modules/
 web/dist/
 worker/.wrangler/

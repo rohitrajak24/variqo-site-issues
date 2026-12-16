@@ -17,9 +17,9 @@ export interface ManagerInboundInput {
   readonly buttonId: string;
 }
 
-const MANAGER_WRITE_PREFIXES = ["iss_", "prog_", "adm:approve", "adm:changes", "adm:reply_site", "adm:pending", "adm:issues", "site:submit"];
+const MANAGER_WRITE_PREFIXES = ["iss_", "prog_", "adm:approve", "adm:changes", "adm:reply_site", "adm:pending", "adm:issues", "adm:site_issues", "adm:resend", "site:submit"];
 const MANAGER_WRITE_IDS = new Set(["site:issues", "site:no_issues", "site:prog_menu", "site:reply_admin"]);
-const MANAGER_WRITE_TEXT_RE = /^(approve|approved|hold|held|reject|rejected|issues|manage issues|edit issues|update issues|progress|fix progress|edit progress|update progress|delete|pending approvals?|approvals?)\b/i;
+const MANAGER_WRITE_TEXT_RE = /^(approve|approved|hold|held|reject|rejected|send|resend|issues|manage issues|edit issues|update issues|progress|fix progress|edit progress|update progress|delete|pending approvals?|approvals?)\b/i;
 
 export function isManagerWriteAttempt(txt: string, buttonId: string): boolean {
   return (

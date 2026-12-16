@@ -243,7 +243,7 @@ export interface SiteIssuesApi {
   readonly reviewProgress?: (reportId: string, decision: "approved" | "held" | "rejected", feedback?: string) => Promise<ProgressReportRow>;
   readonly sendProgressWhatsapp?: (reportId: string, audience: ProgressAudience) => Promise<ProgressSendResult>;
   readonly listIssueApprovals?: () => Promise<{ readonly as_on: string; readonly approvals: readonly SiteIssueApprovalRow[] }>;
-  readonly approveIssuePdf?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string) => Promise<SiteIssueApprovalRow>;
+  readonly approveIssuePdf?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string, audience?: IssueAudience) => Promise<SiteIssueApprovalRow>;
   readonly sendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
   readonly submitIssueForApproval?: (siteName: string) => Promise<IssuePdfSendResult>;
 }
@@ -603,11 +603,12 @@ export function createSiteIssuesApi(fetcher: Fetcher = (u, init) => fetch(u, ini
     sendProgressWhatsapp: (reportId: string, audience: ProgressAudience) =>
       callApi(fetcher, "/progress/send", "POST", parseProgressSendResult, { report_id: reportId, audience }),
     listIssueApprovals: () => callApi(fetcher, "/admin/issues/approvals", "GET", parseIssueApprovalsList),
-    approveIssuePdf: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string) =>
+    approveIssuePdf: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string, audience?: IssueAudience) =>
       callApi(fetcher, "/admin/issues/approve", "POST", parseIssueApproveResponse, {
         site_name: siteName,
         decision,
         ...(feedback === undefined ? {} : { feedback }),
+        ...(audience === undefined ? {} : { audience }),
       }),
     sendIssuePdf: (siteName: string, audience: IssueAudience) =>
       callApi(fetcher, "/admin/issues/send", "POST", parseIssuePdfSendResult, { site_name: siteName, audience }),

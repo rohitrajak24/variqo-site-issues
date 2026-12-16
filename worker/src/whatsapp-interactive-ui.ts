@@ -1,7 +1,7 @@
 // Shared Meta Cloud API interactive buttons, list menus, media senders, and friendly first-name helper.
 import type { KeyFetcher, WorkerEnv } from "./auth";
 import { deliverWhatsappDirect, normalizeTransport, type DirectWhatsappOutcome } from "./whatsapp-dispatch";
-import { resolveMetaConfig, uploadMetaMedia, type WhatsappMediaAttachment } from "./whatsapp-meta";
+import { fetchWithMetaRetry, resolveMetaConfig, uploadMetaMedia, type WhatsappMediaAttachment } from "./whatsapp-meta";
 import { isWithinFreeWindow } from "./whatsapp-session";
 
 export interface QuickReplyButton {
@@ -35,7 +35,7 @@ export async function postMetaRaw(
     return { ok: false, wamid: "" };
   }
   try {
-    const res = await fetcher(`https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
+    const res = await fetchWithMetaRetry(fetcher, `https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
       method: "POST",
       headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
       body: JSON.stringify({ messaging_product: "whatsapp", to: phone.replace(/^\+/, ""), ...payload }),

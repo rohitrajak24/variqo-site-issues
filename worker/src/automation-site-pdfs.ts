@@ -9,7 +9,7 @@ import {
   type LoadedAttachment,
   type PendingDispatchRecord,
 } from "./automation-helpers";
-import { formatExecutiveClientBrief, formatSiteLeadershipReviewBrief } from "./brief-formatter";
+import { countTodayIssueChanges, formatExecutiveClientBrief, formatSiteLeadershipReviewBrief } from "./brief-formatter";
 import type { EmailAttachment } from "./email-dispatch";
 import type { MemberRow } from "./members";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
@@ -98,6 +98,24 @@ export function mergeEmailAttachments(
   return out;
 }
 
+async function maybeSendClientQuickButtons(
+  env: WorkerEnv,
+  fetcher: KeyFetcher,
+  target: string,
+  site: string,
+  usedFreeWindow: boolean,
+): Promise<void> {
+  if (!usedFreeWindow || target.trim() === "" || target.endsWith("@g.us")) return;
+  await sendInteractiveButtons(env, fetcher, target, {
+    body: `Need anything on ${site}?`,
+    buttons: [
+      { id: "ceo:noted", title: "Noted" },
+      { id: "ceo:check_site", title: "Check a Site" },
+      { id: "ceo:call_menu", title: "Call Leadership" },
+    ],
+  });
+}
+
 export async function dispatchSingleCeoSite(opts: {
   readonly env: WorkerEnv;
   readonly site: string;
@@ -154,6 +172,7 @@ export async function dispatchSingleCeoSite(opts: {
     now,
   );
   const attRecords = await sendSiteAttachmentsOnWhatsapp(env, { scopeKey: channel.channel_key, scopeLabel: site, recipientName: channel.ceo_name, recipientRole: "ceo", target: channel.ceo_target, otherCeoSites: otherSites, loaded, r2Key }, fetcher, now);
+  await maybeSendClientQuickButtons(env, fetcher, channel.ceo_target, site, waRes.usedFreeWindow);
   const waRecord = buildDispatchRecord(waId, { scopeKey: `${channel.channel_key}_${siteSlugLower(site)}`, scopeLabel: site, recipientName: channel.ceo_name, channel: "whatsapp", target: channel.ceo_target, r2Key, issueCount: scopedRows.length, highCount }, waRes);
   return { records: [waRecord, ...attRecords], pdf: { filename: pdfFilename, bytes: pdfBytes }, loaded };
 }
@@ -204,6 +223,7 @@ export async function dispatchSingleGmSite(opts: {
     );
     records.push(buildDispatchRecord(waId, { scopeKey: `gm_${siteSlugLower(site)}`, scopeLabel: site, recipientName: gmTarget.name, channel: "whatsapp", target: gmTarget.target, r2Key, issueCount: scopedRows.length, highCount }, waRes));
     records.push(...(await sendSiteAttachmentsOnWhatsapp(env, { scopeKey: "gm_planning", scopeLabel: site, recipientName: gmTarget.name, recipientRole: "cc", target: gmTarget.target, otherCeoSites: [], loaded, r2Key }, fetcher, now)));
+    await maybeSendClientQuickButtons(env, fetcher, gmTarget.target, site, waRes.usedFreeWindow);
   }
   return { records, pdf: { filename: pdfFilename, bytes: pdfBytes }, loaded };
 }
@@ -298,7 +318,8 @@ export async function dispatchLeadershipSiteReviewPdfs(opts: {
     const hasActivity = siteReady.length > 0 || siteHeld.length > 0 || siteClosed.length > 0;
     const alreadyApproved = approvedSites?.has(site.trim().toLowerCase()) ?? false;
     if (!hasActivity || alreadyApproved) continue;
-    const fmt = formatSiteLeadershipReviewBrief(site, asOn, siteReady.length, siteHeld.length, portalUrl);
+    const changesToday = countTodayIssueChanges([...siteReady, ...siteHeld, ...siteClosed], asOn);
+    const fmt = formatSiteLeadershipReviewBrief(site, asOn, siteReady.length, siteHeld.length, portalUrl, changesToday);
     const highCount = siteReady.filter((r) => r.criticality === "High").length;
     for (const leader of waTargets) {
       const isApprover = approverPhones?.has(normalizePhoneE164(leader.target)) ?? false;

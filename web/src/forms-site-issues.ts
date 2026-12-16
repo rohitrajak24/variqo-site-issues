@@ -38,7 +38,7 @@ export interface SiteIssuesActions {
   readonly exportPdf?: (filename: string, bytes: Uint8Array) => void;
   readonly isFinalApprover?: boolean;
   readonly issueApprovals?: readonly SiteIssueApprovalRow[];
-  readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string) => Promise<SiteIssueApprovalRow>;
+  readonly onApprovePdf?: (siteName: string, decision: "approved" | "revoked" | "feedback", feedback?: string, audience?: IssueAudience) => Promise<SiteIssueApprovalRow>;
   readonly onSendIssuePdf?: (siteName: string, audience: IssueAudience) => Promise<IssuePdfSendResult>;
   readonly onSubmitApproval?: (siteName: string) => Promise<IssuePdfSendResult>;
   readonly siteExecMap?: Readonly<Record<string, SiteExecEntry>>;
@@ -361,7 +361,7 @@ function createIssuesEditor(
             ? "Update saved"
             : actions.isFinalApprover === true
               ? "Issue saved. Tap 'Approve & Send PDF' when ready."
-              : "Issue saved. Tap 'Send for Approval' when ready to notify admins for Vinay Sir & Prasoon Sir approval.",
+              : "Issue saved. Tap 'Send for Approval' when ready to notify admins for Vinay Sir, Prasoon Sir & Prince Sir approval.",
         ),
       ...(actions.uploadPhoto === undefined ? {} : { uploadPhoto: actions.uploadPhoto }),
     },

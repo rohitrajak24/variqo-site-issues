@@ -5,6 +5,7 @@ import { hasAllSiteReadScope, type KeyFetcher, type WorkerEnv } from "./auth";
 import { isRecentlyClosed } from "./automation";
 import { loadSignedAttachmentMap, newAutoId } from "./automation-helpers";
 import { filterSingleSiteRows, siteSlug } from "./automation-site-pdfs";
+import { countTodayIssueChanges, formatAdminChangesSummary } from "./brief-formatter";
 import { istToday } from "./dates";
 import type { MemberRow } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
@@ -83,9 +84,10 @@ export async function sendSingleIssueApprovalCard(
   const signedUrls = await loadSignedAttachmentMap(env, [...readyRows, ...closedRows], now);
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn: list.as_on, rows: readyRows, closedRows, showCeoCol: false, attachmentUrls: signedUrls });
   const filename = `Site_Issue_Sheet_${siteSlug(siteName)}_${list.as_on}.pdf`;
-  await sendNativeMedia(env, fetcher, phone, { bytes: pdfBytes, mimeType: "application/pdf", filename }, `${siteName} — Site Issue Sheet (${formatShortDate(list.as_on)})`);
+  const summary = formatAdminChangesSummary(countTodayIssueChanges([...readyRows, ...closedRows], list.as_on), readyRows.length);
+  await sendNativeMedia(env, fetcher, phone, { bytes: pdfBytes, mimeType: "application/pdf", filename }, `${siteName} — ${summary}.`);
   await sendInteractiveButtons(env, fetcher, phone, {
-    body: `Approve ${siteName} Site Issue Sheet (${readyRows.length} open)?`,
+    body: `Approve ${siteName} (${summary})?`,
     buttons: [
       { id: `adm:approve_issue:${siteName}`, title: "Approve" },
       { id: `adm:changes_issue:${siteName}`, title: "Hold / Feedback" },

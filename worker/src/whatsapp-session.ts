@@ -4,7 +4,7 @@ import whatsappSessionGetSql from "./sql/whatsapp_session_get.sql";
 import whatsappSessionSetPendingSql from "./sql/whatsapp_session_set_pending.sql";
 import whatsappSessionUpsertSql from "./sql/whatsapp_session_upsert.sql";
 import { deliverWhatsappDirect, normalizeTransport, type DirectWhatsappOutcome } from "./whatsapp-dispatch";
-import { resolveMetaConfig, uploadMetaMedia, type WhatsappMediaAttachment } from "./whatsapp-meta";
+import { fetchWithMetaRetry, resolveMetaConfig, uploadMetaMedia, type WhatsappMediaAttachment } from "./whatsapp-meta";
 import { findCrossCeoLeak } from "./whatsapp-routes";
 
 const FREE_WINDOW_MS = 23.5 * 3600 * 1000;
@@ -80,7 +80,7 @@ async function postFreeNativeMessage(
   } else {
     payload = { type: "text", text: { body: messageText.slice(0, 4000) } };
   }
-  const res = await fetcher(`https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
+  const res = await fetchWithMetaRetry(fetcher, `https://graph.facebook.com/${cfg.version}/${cfg.phoneId}/messages`, {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", to, ...payload }),

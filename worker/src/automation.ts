@@ -344,7 +344,7 @@ export async function runSiteNudgeJob(
     await maybeRecordEmailDispatch({
       env,
       req: { to: leadership.emails, subject: `[Variqo 9:00 AM Compliance] ${flagged.length} site(s) pending or incomplete`, text: leadFmt.messageText.replaceAll("*", "") },
-      meta: { scopeKey: "leadership_nudge", scopeLabel: "09:00 AM Leadership Compliance Alert", recipientName: "Vinay Sir / Prasoon Sir / Rohit", target: leadership.emails.join(", "), r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high },
+      meta: { scopeKey: "leadership_nudge", scopeLabel: "09:00 AM Leadership Compliance Alert", recipientName: "Vinay Sir / Prasoon Sir / Prince Sir / Rohit", target: leadership.emails.join(", "), r2Key: "", issueCount: compliance.total_open, highCount: compliance.total_high },
       now,
       fetcher,
       records: dispatches,
@@ -407,7 +407,7 @@ export async function runLeadershipDigestJob(
       text: fmt.messageText.replaceAll("*", ""),
       ...(reviewRes.emailPdfs.length > 0 ? { attachments: reviewRes.emailPdfs } : {}),
     },
-    meta: { scopeKey: "leadership_digest", scopeLabel: "09:30 AM Leadership Pre-Send Review", recipientName: "Vinay Sir / Prasoon Sir / Rohit", target: leadership.emails.join(", "), r2Key: reviewRes.firstR2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length },
+    meta: { scopeKey: "leadership_digest", scopeLabel: "09:30 AM Leadership Pre-Send Review", recipientName: "Vinay Sir / Prasoon Sir / Prince Sir / Rohit", target: leadership.emails.join(", "), r2Key: reviewRes.firstR2Key, issueCount: readyRows.length, highCount: readyRows.filter((r) => r.criticality === "High").length },
     now,
     fetcher,
     records: dispatches,

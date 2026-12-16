@@ -1,4 +1,5 @@
 // Full-field interactive WhatsApp editing for Site Issues (Site Team + Admins).
+import { isFinalApprover } from "./approval-gate";
 import type { KeyFetcher, TeamMember, WorkerEnv } from "./auth";
 import { isRealDate, istToday } from "./dates";
 import { listSiteIssuesForMember, saveSiteIssue, type SiteIssueRow } from "./site-issues";
@@ -169,12 +170,16 @@ export async function saveEditedIssueField(opts: {
   }
   const payload = buildUpdatedPayload(row, field, clean, channels);
   const saved = await saveSiteIssue(env.DB_ISSUES, actor, JSON.stringify(payload), now);
+  const actionBtn =
+    actor.role === "admin" && isFinalApprover(actor)
+      ? { id: `adm:approve_issue:${saved.entry.site_name}`, title: "Approve & Send" }
+      : { id: `site:submit_issues:${saved.entry.site_name}`, title: "Send for Approval" };
   await sendInteractiveButtons(env, fetcher, phone, {
     body: `Updated ${EDITABLE_FIELD_LABELS[field]} on ${saved.entry.site_name}.`,
     buttons: [
       { id: `iss_edit_menu:${saved.entry.entry_id}`, title: "Edit More" },
-      { id: `site:submit_issues:${saved.entry.site_name}`, title: "Send for Approval" },
-      { id: "site:issues", title: "All Issues" },
+      actionBtn,
+      { id: `iss_site:${saved.entry.site_name}`, title: `${saved.entry.site_name} Issues`.slice(0, 20) },
     ],
   });
 }

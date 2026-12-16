@@ -43,6 +43,7 @@ import {
   sendSingleIssueApprovalCard,
 } from "./whatsapp-approvals-flow";
 import { sendNativeText } from "./whatsapp-interactive-ui";
+import { handleResendIssueFromWhatsapp } from "./whatsapp-call-routing";
 import { getWhatsappSession, normalizePhoneE164, setWhatsappSessionPending } from "./whatsapp-session";
 
 export type InboundProgressMsg = AdminInboundMsg;
@@ -252,6 +253,10 @@ async function handleApprovalCardButton(
     await handleApproveIssueFromWhatsapp(env, reviewer, members, id.slice(18), now, fetcher);
     return true;
   }
+  if (id.startsWith("adm:resend_issue:")) {
+    await handleResendIssueFromWhatsapp({ env, reviewer, siteName: id.slice(17), now, fetcher });
+    return true;
+  }
   if (id.startsWith("adm:changes_issue:")) {
     await promptIssueChangesRequired(env, fetcher, reviewer, id.slice(18), now);
     return true;
@@ -362,6 +367,12 @@ function parseDecisionPayload(raw: string): "held" | "rejected" {
 
 const EXIT_SESSION_WORDS = /^(preview|brief|status|view full pdf|pdf|full pdf|sites|select site|pending approvals?|approvals?|approve|hold\s*\/\s*(give\s+)?feedback|changes?\s+required|cancel)$/i;
 
+function matchIssueSendTarget(buttonId: string, txt: string): string | null {
+  if (buttonId !== "" || /^send\s+for\s+approval$/i.test(txt)) return null;
+  const m = /^(?:re)?send\s+(?:issues?\s+)?(.+)$/i.exec(txt);
+  return m?.[1] ?? null;
+}
+
 async function tryHandleQuickApprovalText(opts: {
   readonly txt: string;
   readonly msg: AdminInboundMsg;
@@ -376,6 +387,11 @@ async function tryHandleQuickApprovalText(opts: {
   const issueApproveMatch = /^approve\s+issues?\s+(.+)$/i.exec(txt);
   if (issueApproveMatch !== null) {
     await handleApproveIssueFromWhatsapp(env, reviewer, members, issueApproveMatch[1]!, now, fetcher);
+    return true;
+  }
+  const sendSite = matchIssueSendTarget(msg.buttonId, txt);
+  if (sendSite !== null) {
+    await handleResendIssueFromWhatsapp({ env, reviewer, siteName: sendSite, now, fetcher });
     return true;
   }
   if (/^(hold\s*\/\s*(give\s+)?feedback|changes?\s+required)$/i.test(txt)) {

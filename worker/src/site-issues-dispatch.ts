@@ -11,6 +11,7 @@ import { HttpError } from "./http";
 import { listActiveMemberContacts } from "./members";
 import { formatShortDate } from "./pdf-card-draw";
 import { buildVariqoIssuesPdfBytes } from "./pdf-generator";
+import { countTodayIssueChanges } from "./brief-formatter";
 import { listSiteIssues, type SiteIssueRow } from "./site-issues";
 import auditLogInsertSql from "./sql/audit_log_insert.sql";
 import siteIssueApprovalGetSql from "./sql/site_issue_approval_get.sql";
@@ -336,7 +337,12 @@ async function resolveApprovalDecisionInput(
   actor: TeamMember,
   rawBody: string,
   now: Date,
-): Promise<{ readonly siteName: string; readonly decision: "approved" | "revoked" | "feedback"; readonly feedback: string }> {
+): Promise<{
+  readonly siteName: string;
+  readonly decision: "approved" | "revoked" | "feedback";
+  readonly feedback: string;
+  readonly audience: IssueDispatchAudience;
+}> {
   if (!isFinalApprover(actor)) {
     throw new HttpError(403, "forbidden", `Only ${FINAL_APPROVER_LABEL} can grant final approval.`);
   }
@@ -349,7 +355,10 @@ async function resolveApprovalDecisionInput(
   if (rawDecision !== "approved" && rawDecision !== "revoked" && rawDecision !== "feedback") {
     throw new HttpError(400, "bad_entry", "decision must be 'approved', 'revoked', or 'feedback'");
   }
-  return { siteName, decision: rawDecision, feedback: strField(body, "feedback") };
+  const rawAud = strField(body, "audience");
+  const aud = normalizeIssueSendAudience(rawAud);
+  const audience: IssueDispatchAudience = aud === "self" ? "both" : aud;
+  return { siteName, decision: rawDecision, feedback: strField(body, "feedback"), audience };
 }
 
 export async function setSiteIssueApproval(
@@ -359,7 +368,7 @@ export async function setSiteIssueApproval(
   now: Date,
   fetcher: KeyFetcher,
 ): Promise<{ readonly status: "saved"; readonly approval: SiteIssueApprovalRow; readonly dispatch?: IssueAutoDispatchOutcome; readonly feedback_notified?: number }> {
-  const { siteName, decision, feedback } = await resolveApprovalDecisionInput(env, actor, rawBody, now);
+  const { siteName, decision, feedback, audience } = await resolveApprovalDecisionInput(env, actor, rawBody, now);
   const actorName = actor.name.trim() || actor.email;
   if (decision === "feedback") {
     return handleWebIssueFeedbackDecision({ env, actor, actorName, siteName, feedback, now, fetcher });
@@ -378,7 +387,7 @@ export async function setSiteIssueApproval(
   ]);
   const dispatch =
     decision === "approved"
-      ? await dispatchApprovedIssueForSite({ env, actor, siteName, approvedByName: actorName, audience: "both", auditAction: "issue_pdf_auto_send", throwIfUnconfigured: false, now, fetcher })
+      ? await dispatchApprovedIssueForSite({ env, actor, siteName, approvedByName: actorName, audience, auditAction: "issue_pdf_auto_send", throwIfUnconfigured: false, now, fetcher })
       : undefined;
   await notifyAdminsIfNoExternalDispatch({ env, actor, actorName, siteName, decision, dispatch, now, fetcher });
   const row = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
@@ -489,7 +498,7 @@ export async function sendSiteIssuePdfManual(
   const asOn = istToday(now);
   const approval = await env.DB_ISSUES.prepare(siteIssueApprovalGetSql).bind(siteName, asOn).first<SiteIssueApprovalRow>();
   if (approval === null || approval.status !== "approved" || !isFinalApprover({ email: approval.approved_by })) {
-    throw new HttpError(409, "approval_required", "Final approval from Vinay Sir or Prasoon Sir is required before sending this site PDF to CEO.");
+    throw new HttpError(409, "approval_required", `Final approval from ${FINAL_APPROVER_LABEL} is required before sending this site PDF to CEO.`);
   }
   const out = await dispatchApprovedIssueForSite({
     env,
@@ -538,7 +547,8 @@ export async function submitSiteIssueForApproval(
   const pdfBytes = buildVariqoIssuesPdfBytes({ scopeLabel: siteName, asOn: issuesRes.as_on, rows: readyRows, closedRows, showCeoCol: false, attachmentUrls: signedUrls });
   const filename = `Site_Issue_Sheet_${siteSlug(siteName)}_${issuesRes.as_on}.pdf`;
   const actorName = actor.name.trim() || actor.email;
-  const results = await notifyApproversOfSiteIssueSubmission({ env, members, siteName, asOn: issuesRes.as_on, actorName, openCount: readyRows.length, pdfBytes, filename, now, fetcher });
+  const changesToday = countTodayIssueChanges([...readyRows, ...closedRows], issuesRes.as_on);
+  const results = await notifyApproversOfSiteIssueSubmission({ env, members, siteName, asOn: issuesRes.as_on, actorName, openCount: readyRows.length, changesToday, pdfBytes, filename, now, fetcher });
   await env.DB_ISSUES.prepare(auditLogInsertSql)
     .bind(now.toISOString(), actor.email, "issue_sheet_submitted_for_approval", `${siteName}/${issuesRes.as_on}`, JSON.stringify({ site_name: siteName, open_count: readyRows.length, notified: results.length }))
     .run();

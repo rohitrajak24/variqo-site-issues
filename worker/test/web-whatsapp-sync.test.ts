@@ -232,9 +232,9 @@ describe("Web <-> WhatsApp End-to-End Cross-Sync", () => {
     const beforeAdminSubmit = sent.length;
     await postWa(waEnv, fetcher, PHONES.rohit, waBtn("site:submit_issues:SLB", "Send for Approval"));
     const submitBatch = sent.slice(beforeAdminSubmit);
-    // All 4 admins get the PDF; ONLY Vinay & Prasoon receive Approve + Hold / Feedback buttons
+    // All 4 admins get the PDF with concise changes-today + total-issues copy; ONLY Vinay & Prasoon receive Approve + Hold / Feedback buttons
     for (const phone of [PHONES.vinay, PHONES.prasoon, PHONES.rohit, PHONES.niyati]) {
-      expect(submitBatch.some((m) => m.to === stripPhone(phone) && m.hasDoc)).toBe(true);
+      expect(submitBatch.some((m) => m.to === stripPhone(phone) && m.hasDoc && m.textBody.includes("1 change today · 1 total issue"))).toBe(true);
     }
     const vinayBtns = submitBatch.filter((m) => m.to === stripPhone(PHONES.vinay)).flatMap((m) => m.buttonIds);
     const rohitBtns = submitBatch.filter((m) => m.to === stripPhone(PHONES.rohit)).flatMap((m) => m.buttonIds);
@@ -537,5 +537,80 @@ async function seedMultiSiteCronRoster(): Promise<string> {
     const resolvedRow = webResolved.rows.find((r) => r.issue === "Steel bar testing pending");
     expect(resolvedRow?.resolved).toBe(1);
     expect(resolvedRow?.action_required).toBe("Close gate pass");
+  });
+
+  it("supports admin manual site PDF actions, WhatsApp resend, Web approve with ceo_only audience, and Meta status failure audit", async () => {
+    await resetMutableSyncTables();
+    await seedRoster();
+    const { sent, fetcher } = makeWaCapture();
+    const waEnv = localEnv("partner@variqo.in");
+
+    await apiJson("/api/v2/forms/site_issues", "amit.slb@variqo.in", {
+      method: "POST",
+      body: { site_name: "SLB", issue: "Subgrade compaction test pending", criticality: "High" },
+    });
+
+    // 1. Final approver picks SLB PDF on WhatsApp before approval -> gets PDF + Approve & Send button
+    const beforePickPending = sent.length;
+    await postWa(waEnv, fetcher, PHONES.vinay, waTxt("SLB"));
+    const pickPendingSlice = sent.slice(beforePickPending).filter((m) => m.to === stripPhone(PHONES.vinay));
+    expect(pickPendingSlice.some((m) => m.hasDoc)).toBe(true);
+    expect(pickPendingSlice.flatMap((m) => m.buttonIds)).toContain("adm:approve_issue:SLB");
+
+    // 2. Web Approve with audience="ceo_only" sends ONLY to CEO (not GM)
+    const beforeCeoOnlyApp = sent.length;
+    const ceoOnlyAppRes = await apiJson("/api/v2/admin/issues/approve", "partner@variqo.in", {
+      method: "POST",
+      fetcher,
+      body: { site_name: "SLB", decision: "approved", audience: "ceo_only" },
+    });
+    expect(ceoOnlyAppRes.status).toBe(200);
+    const ceoOnlySlice = sent.slice(beforeCeoOnlyApp);
+    expect(ceoOnlySlice.some((m) => m.to === stripPhone(PHONES.ceoSaravanan) && m.hasDoc)).toBe(true);
+    expect(ceoOnlySlice.some((m) => m.to === stripPhone(PHONES.gm))).toBe(false);
+
+    // 3. Admin picks SLB PDF after approval -> gets Resend to CEO & GM button and can resend anytime via WhatsApp
+    const beforePickApproved = sent.length;
+    await postWa(waEnv, fetcher, PHONES.rohit, waTxt("SLB"));
+    const pickAppSlice = sent.slice(beforePickApproved).filter((m) => m.to === stripPhone(PHONES.rohit));
+    expect(pickAppSlice.some((m) => m.hasDoc)).toBe(true);
+    expect(pickAppSlice.flatMap((m) => m.buttonIds)).toContain("adm:resend_issue:SLB");
+
+    const beforeResend = sent.length;
+    await postWa(waEnv, fetcher, PHONES.rohit, waBtn("adm:resend_issue:SLB", "Resend to CEO & GM"));
+    const resendSlice = sent.slice(beforeResend);
+    expect(resendSlice.some((m) => m.to === stripPhone(PHONES.ceoSaravanan) && m.hasDoc)).toBe(true);
+    expect(resendSlice.some((m) => m.to === stripPhone(PHONES.gm) && m.hasDoc)).toBe(true);
+    expect(sent.at(-1)?.textBody).toContain("Done — SLB Site Issue Sheet sent to CEO & GM");
+
+    // 4. Meta webhook statuses[] failure payload records whatsapp_delivery_failed in audit_log
+    const statusHookRes = await handleRequest(
+      new Request("https://issues.example/api/v2/whatsapp/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entry: [{
+            changes: [{
+              value: {
+                statuses: [{
+                  id: "wamid.fail_123",
+                  status: "failed",
+                  recipient_id: "919811100091",
+                  errors: [{ code: 131042, title: "Business eligibility payment issue" }],
+                }],
+              },
+            }],
+          }],
+        }),
+      }),
+      waEnv,
+      { now: () => NOW, keyFetcher: fetcher },
+    );
+    expect(statusHookRes.status).toBe(200);
+    const failAudit = await TEST_ENV.DB_ISSUES.prepare(
+      "SELECT actor, action, entry_id, detail FROM audit_log WHERE action = 'whatsapp_delivery_failed' ORDER BY audit_id DESC LIMIT 1",
+    ).first<{ actor: string; action: string; entry_id: string; detail: string }>();
+    expect(failAudit?.action).toBe("whatsapp_delivery_failed");
+    expect(failAudit?.detail).toContain("131042");
   });
 });
